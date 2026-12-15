@@ -31,26 +31,9 @@ public class ExecController {
 
     @GetMapping("/allowed-commands")
     public ResponseEntity<Map<String, List<String>>> allowedCommands() {
-        List<String> allowed = Arrays.asList(
-                "ls", "dir", "pwd", "echo", "cat", "type", "head", "tail", "wc",
-                "find", "grep", "tree",
-                "mkdir", "touch", "cp", "mv",
-                "date", "whoami", "hostname",
-                "git", "python", "python3", "node", "npm"
-        );
-        List<String> blocked = Arrays.asList(
-                "rm", "del", "rmdir", "Remove-Item",
-                "curl", "wget",
-                "pip", "pip3", "poetry", "uv",
-                "docker", "docker-compose",
-                "format", "fdisk", "mkfs",
-                "shutdown", "reboot", "halt",
-                "net", "netsh", "iptables",
-                "sudo", "su", "runas"
-        );
         Map<String, List<String>> result = new HashMap<>();
-        result.put("allowed", allowed);
-        result.put("blocked", blocked);
+        result.put("allowed", new ArrayList<>(CommandService.ALLOWED_COMMANDS));
+        result.put("blocked", new ArrayList<>(CommandService.BLOCKED_COMMANDS));
         return ResponseEntity.ok(result);
     }
 }

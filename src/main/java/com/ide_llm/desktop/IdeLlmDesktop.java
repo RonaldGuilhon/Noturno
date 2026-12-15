@@ -77,6 +77,14 @@ public class IdeLlmDesktop extends Application {
     private VBox recentProjectsBox;
     private VBox recentProjectsBoxHome;
     private String activeNav = "explorer";
+    private String terminalCwd; // null = workspace root
+
+    // Real terminal (local shell)
+    private Process terminalProcess;
+    private java.io.BufferedWriter terminalWriter;
+    private Thread terminalReaderThread;
+    private volatile boolean terminalAlive = false;
+    private final Object terminalLock = new Object();
 
     private static final String RECENTS_FILE = System.getProperty("user.home") + File.separator + ".ide_llm_recents.txt";
 
@@ -100,10 +108,14 @@ public class IdeLlmDesktop extends Application {
         installShortcuts(scene);
 
         primaryStage.setScene(scene);
+        primaryStage.setOnCloseRequest(e -> {
+            stopTerminalShell(false);
+        });
         primaryStage.show();
 
         showSidePanel("explorer");
         log("IDE iniciada.");
+        startTerminalShell();
         log("Ollama roda por tras (backend local). Clique em Conectar para validar.");
         refreshWorkspace();
         refreshModels();
@@ -126,6 +138,8 @@ public class IdeLlmDesktop extends Application {
         workspaceLabel = new Label("Nenhuma pasta aberta");
         workspaceLabel.getStyleClass().add("workspace-pill");
         workspaceLabel.setMaxWidth(520);
+        workspaceLabel.setTooltip(new Tooltip("Clique para abrir uma pasta"));
+        workspaceLabel.setOnMouseClicked(e -> openFolderPicker());
 
         Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
 
@@ -243,7 +257,7 @@ public class IdeLlmDesktop extends Application {
         explorerPanel = buildExplorerPanel();
         searchPanel = buildPlaceholderPanel("BUSCA", "Busca no projeto", "A busca global no workspace sera conectada aqui. Use o Explorador e o Terminal (grep) enquanto isso.", "Abrir terminal", () -> { showBottomDock(); terminalInput.requestFocus(); });
         gitPanel = buildPlaceholderPanel("GIT", "Controle de versão", "Integração Git visual planejada. Use o terminal integrado para comandos git no projeto aberto.", "Focar terminal", () -> { showBottomDock(); terminalInput.setText("git status"); terminalInput.requestFocus(); });
-        extensionsPanel = buildPlaceholderPanel("EXTENSÕES", "Extensões", "Gerenciador de extensões planejado. A arquitetura atual foca no n?cleo IDE + Ollama local.", null, null);
+        extensionsPanel = buildPlaceholderPanel("EXTENS?ES", "Extens?es", "Gerenciador de extens?es planejado. A arquitetura atual foca no n?cleo IDE + Ollama local.", null, null);
         projectsPanel = buildProjectsPanel();
         settingsPanel = buildSettingsPanel();
 
@@ -313,6 +327,7 @@ public class IdeLlmDesktop extends Application {
 
         workspaceFooterLabel = new Label("Nenhuma pasta aberta");
         workspaceFooterLabel.getStyleClass().add("muted");
+        workspaceFooterLabel.setTooltip(new Tooltip("Pasta atual do workspace"));
         workspaceFooterLabel.setPadding(new Insets(10, 14, 12, 14));
         workspaceFooterLabel.setWrapText(true);
 
@@ -402,7 +417,7 @@ public class IdeLlmDesktop extends Application {
         refreshModels.getStyleClass().add("ghost-btn");
         refreshModels.setOnAction(e -> refreshModels());
 
-        Label hint = new Label("Dica: para abrir pastas do Windows, rode o backend localmente (java -jar). No Docker, o workspace padrão ? /data/workspace.");
+        Label hint = new Label("Dica: para abrir pastas do Windows, rode o backend localmente (java -jar). No Docker, o workspace padr?o ? /data/workspace.");
         hint.getStyleClass().add("muted");
         hint.setWrapText(true);
 
@@ -554,17 +569,23 @@ public class IdeLlmDesktop extends Application {
         terminalArea.setWrapText(false);
         terminalArea.getStyleClass().add("terminal-area");
         terminalInput = new TextField();
-        terminalInput.setPromptText("Comando (ex: dir, git status, node -v) — Enter para executar");
+        terminalInput.setPromptText("Terminal real (shell local) ? digite comandos e pressione Enter");
         terminalInput.setOnAction(e -> runTerminalCommand());
-        Button runBtn = new Button("Executar");
+        Button runBtn = new Button("Enviar");
         runBtn.getStyleClass().add("primary-cta");
         runBtn.setOnAction(e -> runTerminalCommand());
         Button clearTerm = new Button("Limpar");
         clearTerm.getStyleClass().add("ghost-btn");
         clearTerm.setOnAction(e -> terminalArea.clear());
-        Label promptMark = new Label("❯");
+        Button restartTerm = new Button("Reiniciar");
+        restartTerm.getStyleClass().add("ghost-btn");
+        restartTerm.setOnAction(e -> restartTerminalShell());
+        Button stopTerm = new Button("Parar (Ctrl+C)");
+        stopTerm.getStyleClass().add("ghost-btn");
+        stopTerm.setOnAction(e -> interruptTerminal());
+        Label promptMark = new Label("?");
         promptMark.getStyleClass().add("prompt-mark");
-        HBox termRow = new HBox(8, promptMark, terminalInput, runBtn, clearTerm);
+        HBox termRow = new HBox(8, promptMark, terminalInput, runBtn, clearTerm, restartTerm, stopTerm);
         HBox.setHgrow(terminalInput, Priority.ALWAYS);
         termRow.setAlignment(Pos.CENTER_LEFT);
         termRow.getStyleClass().add("terminal-input-row");
@@ -572,10 +593,6 @@ public class IdeLlmDesktop extends Application {
         VBox.setVgrow(terminalArea, Priority.ALWAYS);
         Tab termTab = new Tab("Terminal", termBox);
 
-        outputArea = new TextArea();
-        outputArea.setEditable(false);
-        outputArea.setWrapText(true);
-        outputArea.getStyleClass().add("output-area");
         Tab outTab = new Tab("Saída", outputArea);
 
         TextArea problems = new TextArea("Nenhum problema detectado.\n\nUse o Chat IA para analisar erros e stack traces.");
@@ -867,12 +884,17 @@ public class IdeLlmDesktop extends Application {
             }
             sortTree(root);
             explorer.setRoot(root);
+            explorer.refresh();
             String rootText = (rootPath != null && !rootPath.isEmpty() ? rootPath : "Workspace") + " (" + items.size() + " itens)";
             if (workspaceFooterLabel != null) workspaceFooterLabel.setText(rootText);
             if (workspaceLabel != null && rootPath != null && !rootPath.isEmpty()) workspaceLabel.setText(rootPath);
             status("Workspace atualizado (" + items.size() + " itens)");
+            // keep root label in sync, but do not recurse into refreshWorkspace()
             refreshWorkspaceRootLabel();
-        }, err -> log("[erro workspace] " + err.getMessage()));
+        }, err -> {
+            log("[erro workspace] " + err.getMessage());
+            showError("Workspace", "Falha ao carregar workspace.\n" + err.getMessage());
+        });
     }
 
     private String currentWorkspaceRoot;
@@ -922,6 +944,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void setWorkspaceRoot(final String path) {
+        log("[workspace] solicitando abertura: " + path);
         runAsync("Abrindo pasta...", new Task<String>() {
             @Override protected String call() throws Exception {
                 String json = "{\"path\":" + jsonQuote(path) + "}";
@@ -931,6 +954,12 @@ public class IdeLlmDesktop extends Application {
             String root = extractJsonString(result, "root");
             if (root == null) root = path;
             currentWorkspaceRoot = root;
+            terminalCwd = root; // terminal segue a pasta aberta
+            // se shell real estiver ativo, muda para a pasta aberta
+            if (terminalAlive && terminalWriter != null) {
+                if (isWindows()) sendToTerminalRaw("Set-Location -LiteralPath " + psQuote(root));
+                else sendToTerminalRaw("cd " + shQuote(root));
+            }
             saveRecent(root);
             log("[workspace] aberto: " + root);
             status("Pasta aberta: " + root);
@@ -938,6 +967,11 @@ public class IdeLlmDesktop extends Application {
             if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
             refreshWorkspace();
             showSidePanel("explorer");
+            if (explorer != null && explorer.getRoot() != null) {
+                explorer.getRoot().setExpanded(true);
+                explorer.getSelectionModel().select(explorer.getRoot());
+                explorer.refresh();
+            }
         }, err -> showError("Erro ao abrir pasta", err.getMessage()));
     }
 
@@ -997,7 +1031,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void updateBreadcrumb(String path) {
-        if (breadcrumbLabel != null) breadcrumbLabel.setText(path == null ? "Pronto para começar" : path.replace('/', '?').replace('\\', '?'));
+        if (breadcrumbLabel != null) breadcrumbLabel.setText(path == null ? "Pronto para come?ar" : path.replace('/', '?').replace('\\', '?'));
         if (contextChipLabel != null) {
             contextChipLabel.setText(path == null ? "Contexto: workspace" : "Contexto: " + shortName(path));
         }
@@ -1265,28 +1299,236 @@ public class IdeLlmDesktop extends Application {
     // --------------------- Terminal ---------------------
 
     private void runTerminalCommand() {
-        final String cmd = terminalInput.getText().trim();
-        if (cmd.isEmpty()) return;
+        final String cmd = terminalInput.getText();
+        if (cmd == null) return;
+        String trimmed = cmd.trim();
+        if (trimmed.isEmpty()) {
+            // send empty line to shell to get prompt back
+            ensureTerminalShell();
+            sendToTerminal("");
+            terminalInput.clear();
+            return;
+        }
         terminalInput.clear();
-        appendTerminal("> " + cmd + "\n");
-        runAsync("Executando...", new Task<String>() {
-            @Override protected String call() throws Exception {
-                String json = "{\"command\":" + jsonQuote(cmd) + "}";
-                return httpSend(apiBase() + "/exec", "POST", json, true);
+
+        // local convenience
+        String lower = trimmed.toLowerCase();
+        if (lower.equals("cls") || lower.equals("clear-screen")) {
+            terminalArea.clear();
+            return;
+        }
+
+        ensureTerminalShell();
+        sendToTerminal(cmd);
+    }
+
+    private void ensureTerminalShell() {
+        synchronized (terminalLock) {
+            if (terminalAlive && terminalProcess != null) {
+                try {
+                    // Java 8: no isAlive(); use exitValue() probe
+                    terminalProcess.exitValue();
+                    // if we got here, process exited
+                    terminalAlive = false;
+                } catch (IllegalThreadStateException stillRunning) {
+                    return;
+                }
             }
-        }, result -> {
-            String output = extractJsonString(result, "output");
-            String exit = extractJsonRaw(result, "exitCode");
-            if (output == null || output.isEmpty()) output = "(sem saida)";
-            appendTerminal(output + "\n");
-            appendTerminal("[exit " + (exit == null ? "?" : exit) + "]\n");
-        }, err -> appendTerminal("[erro exec] " + err.getMessage() + "\n"));
+        }
+        startTerminalShell();
+    }
+
+    private void startTerminalShell() {
+        synchronized (terminalLock) {
+            stopTerminalShell(false);
+            try {
+                String cwd = terminalCwd;
+                if (cwd == null || cwd.trim().isEmpty()) cwd = getCurrentWorkspaceRootCached();
+                if (cwd == null || cwd.trim().isEmpty()) cwd = System.getProperty("user.home");
+                File dir = new File(cwd);
+                if (!dir.exists() || !dir.isDirectory()) dir = new File(System.getProperty("user.home"));
+
+                List<String> cmd = buildShellCommand();
+                ProcessBuilder pb = new ProcessBuilder(cmd);
+                pb.directory(dir);
+                pb.redirectErrorStream(true);
+                // keep environment (PATH etc.)
+                Map<String, String> env = pb.environment();
+                env.putIfAbsent("TERM", "xterm-256color");
+
+                terminalProcess = pb.start();
+                terminalWriter = new java.io.BufferedWriter(new java.io.OutputStreamWriter(terminalProcess.getOutputStream(), StandardCharsets.UTF_8));
+                terminalAlive = true;
+                terminalCwd = dir.getAbsolutePath();
+
+                final Process proc = terminalProcess;
+                terminalReaderThread = new Thread(new Runnable() {
+                    @Override public void run() {
+                        try (BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                            char[] buf = new char[2048];
+                            int n;
+                            while ((n = reader.read(buf)) != -1) {
+                                final String chunk = new String(buf, 0, n);
+                                javafx.application.Platform.runLater(new Runnable() {
+                                    @Override public void run() { appendTerminal(chunk); }
+                                });
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            int code = -1;
+                            try { code = proc.waitFor(); } catch (Exception ignored2) {}
+                            final int exitCode = code;
+                            synchronized (terminalLock) {
+                                if (terminalProcess == proc) terminalAlive = false;
+                            }
+                            javafx.application.Platform.runLater(new Runnable() {
+                                @Override public void run() {
+                                    appendTerminal("\n[shell encerrado, exit " + exitCode + "]\n");
+                                    status("Terminal encerrado");
+                                }
+                            });
+                        }
+                    }
+                }, "ide-llm-terminal-reader");
+                terminalReaderThread.setDaemon(true);
+                terminalReaderThread.start();
+
+                appendTerminal("[terminal real iniciado: " + String.join(" ", cmd) + "]\n");
+                appendTerminal("[cwd] " + dir.getAbsolutePath() + "\n");
+                status("Terminal pronto");
+
+                // For PowerShell, set UTF-8 output to avoid garbled chars
+                if (isWindows() && cmd.get(0).toLowerCase().contains("powershell")) {
+                    sendToTerminalRaw("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8");
+                }
+            } catch (Exception e) {
+                terminalAlive = false;
+                appendTerminal("[erro ao iniciar shell] " + e.getMessage() + "\n");
+                showError("Terminal", "N?o foi poss?vel iniciar o shell: " + e.getMessage());
+            }
+        }
+    }
+
+    private List<String> buildShellCommand() {
+        List<String> cmd = new ArrayList<String>();
+        if (isWindows()) {
+            // Prefer PowerShell; fallback cmd.exe
+            File ps = findExecutable("powershell.exe");
+            if (ps != null) {
+                cmd.add(ps.getAbsolutePath());
+                cmd.add("-NoLogo");
+                cmd.add("-NoExit");
+                cmd.add("-ExecutionPolicy");
+                cmd.add("Bypass");
+            } else {
+                cmd.add("cmd.exe");
+            }
+        } else {
+            String shell = System.getenv("SHELL");
+            if (shell == null || shell.trim().isEmpty()) shell = "/bin/bash";
+            cmd.add(shell);
+            cmd.add("-i");
+        }
+        return cmd;
+    }
+
+    private File findExecutable(String name) {
+        String path = System.getenv("PATH");
+        if (path == null) return null;
+        String[] parts = path.split(File.pathSeparator);
+        for (String p : parts) {
+            File f = new File(p, name);
+            if (f.exists() && f.isFile()) return f;
+        }
+        // common locations
+        File sys = new File("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+        if (sys.exists()) return sys;
+        return null;
+    }
+
+    private boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase().contains("win");
+    }
+
+    private String psQuote(String s) {
+        if (s == null) return "''";
+        return "'" + s.replace("'", "''") + "'";
+    }
+
+    private String shQuote(String s) {
+        if (s == null) return "''";
+        return "'" + s.replace("'", "'\"'\"'") + "'";
+    }
+
+    private void sendToTerminal(String command) {
+        sendToTerminalRaw(command);
+        // keep a local hint of cwd when user uses cd (best-effort)
+        String t = command == null ? "" : command.trim();
+        if (t.toLowerCase().startsWith("cd ") || t.toLowerCase().equals("cd")) {
+            // best effort: update terminalCwd if absolute path; shell is the real source of truth
+            String arg = t.length() > 2 ? t.substring(2).trim() : "";
+            if (arg.toLowerCase().startsWith("/d ")) arg = arg.substring(3).trim();
+            if ((arg.startsWith("\"") && arg.endsWith("\"")) || (arg.startsWith("'") && arg.endsWith("'"))) {
+                arg = arg.substring(1, arg.length()-1);
+            }
+            if (!arg.isEmpty()) {
+                File f = new File(arg);
+                if (f.isAbsolute() && f.isDirectory()) terminalCwd = f.getAbsolutePath();
+            }
+        }
+    }
+
+    private void sendToTerminalRaw(String command) {
+        synchronized (terminalLock) {
+            if (!terminalAlive || terminalWriter == null) {
+                appendTerminal("[shell n?o est? em execu??o. Clique em Reiniciar.]\n");
+                return;
+            }
+            try {
+                terminalWriter.write(command == null ? "" : command);
+                terminalWriter.write("\r\n");
+                terminalWriter.flush();
+            } catch (Exception e) {
+                appendTerminal("[erro ao enviar para shell] " + e.getMessage() + "\n");
+                terminalAlive = false;
+            }
+        }
+    }
+
+    private void restartTerminalShell() {
+        appendTerminal("\n[reiniciando terminal...]\n");
+        startTerminalShell();
+    }
+
+    private void stopTerminalShell(boolean showMsg) {
+        synchronized (terminalLock) {
+            terminalAlive = false;
+            Process p = terminalProcess;
+            terminalProcess = null;
+            if (terminalWriter != null) {
+                try { terminalWriter.close(); } catch (Exception ignored) {}
+                terminalWriter = null;
+            }
+            if (p != null) {
+                try { p.destroy(); } catch (Exception ignored) {}
+                try { p.destroyForcibly(); } catch (Exception ignored) {}
+            }
+        }
+        if (showMsg) appendTerminal("[shell interrompido]\n");
+    }
+
+    private void interruptTerminal() {
+        // Without ConPTY, true Ctrl+C is limited. Best-effort: destroy and restart? or send Ctrl+C char.
+        // Sending 0x03 works only in PTY; on piped process it may not interrupt. We destroy current process and restart.
+        appendTerminal("\n[interrompendo processo do shell...]\n");
+        stopTerminalShell(false);
+        startTerminalShell();
     }
 
     // --------------------- Status/connection ---------------------
 
     private void checkStatus() {
-        runAsync("Testando conexao...", new Task<String>() {
+        runAsync("Testando conex?o...", new Task<String>() {
             @Override protected String call() throws Exception { return httpGet(apiBase() + "/chat/status", false); }
         }, result -> {
             String available = extractJsonString(result, "available");
@@ -1527,7 +1769,17 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void appendChat(String who, String text) { chatHistory.appendText("[" + who + "]\n" + text + "\n\n"); }
-    private void appendTerminal(String text) { terminalArea.appendText(text); }
+    private void appendTerminal(String text) {
+        if (text == null) return;
+        terminalArea.appendText(stripAnsi(text));
+    }
+
+    private String stripAnsi(String s) {
+        // Remove common ANSI escape sequences (colors/cursor). Keeps output readable in TextArea.
+        return s.replaceAll("\u001B\\[[;\\d?]*[ -/]*[@-~]", "")
+                .replaceAll("\u001B\\][^\u0007]*(\u0007|\u001B\\\\)", "")
+                .replace("\r", "");
+    }
     private void log(String msg) { if (outputArea != null) outputArea.appendText(msg + "\n"); }
     private void status(String msg) { if (statusLabel != null) statusLabel.setText(msg); }
 

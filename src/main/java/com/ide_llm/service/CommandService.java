@@ -20,23 +20,28 @@ import java.util.regex.Pattern;
 @Service
 public class CommandService {
 
-    private static final List<String> ALLOWED_COMMANDS = Arrays.asList(
+    public static final List<String> ALLOWED_COMMANDS = Arrays.asList(
             "ls", "dir", "pwd", "echo", "cat", "type", "head", "tail", "wc",
             "find", "grep", "tree",
-            "mkdir", "touch", "cp", "mv",
-            "date", "whoami", "hostname",
-            "git", "python", "python3", "node", "npm"
+            "mkdir", "touch", "cp", "mv", "cd",
+            "date", "whoami", "hostname", "where", "which",
+            "git",
+            "python", "python3", "pip", "pip3",
+            "node", "npm", "npx", "ng", "yarn", "pnpm",
+            "mvn", "mvnw", "gradle", "gradlew",
+            "java", "javac",
+            "dotnet"
     );
 
-    private static final List<String> BLOCKED_COMMANDS = Arrays.asList(
-            "rm", "del", "rmdir", "Remove-Item",
+    public static final List<String> BLOCKED_COMMANDS = Arrays.asList(
+            "rm", "del", "rmdir", "remove-item",
             "curl", "wget",
-            "pip", "pip3", "poetry", "uv",
             "docker", "docker-compose",
             "format", "fdisk", "mkfs",
             "shutdown", "reboot", "halt",
-            "net", "netsh", "iptables",
-            "sudo", "su", "runas"
+            "net", "netsh", "iptables", "reg",
+            "sudo", "su", "runas",
+            "powershell", "pwsh", "cmd"
     );
 
     private static final Pattern COMMAND_PATTERN = Pattern.compile("^[a-zA-Z0-9_\\-\\.\\/\\\\]+");
@@ -67,7 +72,7 @@ public class CommandService {
             cmdName = cmdName.substring(0, cmdName.lastIndexOf("."));
         }
 
-        if (BLOCKED_COMMANDS.contains(cmdName)) {
+        if (BLOCKED_COMMANDS.contains(cmdName.toLowerCase())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN,
                     "Command blocked for security: " + cmdName);
         }
@@ -85,8 +90,10 @@ public class CommandService {
                 candidate = workspaceRoot.resolve(candidate);
             }
             candidate = candidate.toAbsolutePath().normalize();
-            if (candidate.startsWith(workspaceRoot) && java.nio.file.Files.isDirectory(candidate)) {
+            if (java.nio.file.Files.isDirectory(candidate)) {
                 cwd = candidate;
+            } else {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "cwd does not exist: " + candidate);
             }
         }
 
@@ -129,18 +136,29 @@ public class CommandService {
 
     private List<String> buildCommandArgs(String command, String cmdName) {
         boolean isWindows = System.getProperty("os.name", "").toLowerCase().contains("win");
-        if (isWindows && isWindowsShellBuiltin(cmdName)) {
+        if (isWindows) {
+            // On Windows, run via cmd.exe to support built-ins and .cmd/.bat shims (npm, ng, npx, mvn, etc.)
+            // Block basic shell chaining/redirection to reduce abuse risk.
+            if (containsUnsafeShellChars(command)) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Shell operators are not allowed (use one command at a time).");
+            }
             List<String> args = new ArrayList<>();
             args.add("cmd.exe");
             args.add("/c");
             args.add(command);
             return args;
         }
+        if (containsUnsafeShellChars(command)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                    "Shell operators are not allowed (use one command at a time).");
+        }
         return parseCommand(command);
     }
 
-    private boolean isWindowsShellBuiltin(String cmdName) {
-        return Arrays.asList("dir", "echo", "type", "mkdir", "pwd", "whoami", "date", "hostname", "tree", "find", "cat", "ls").contains(cmdName);
+    private boolean containsUnsafeShellChars(String command) {
+        // allow letters/numbers/space/._-\/:"'= and common path chars; block chaining/redirection/subshell
+        return command.matches(".*[&|;<>`].*") || command.contains("$(");
     }
 
     private List<String> parseCommand(String command) {
