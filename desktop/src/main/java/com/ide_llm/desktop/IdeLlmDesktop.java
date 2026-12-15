@@ -36,6 +36,9 @@ public class IdeLlmDesktop extends Application {
     private static final String SYSTEM_PROMPT =
             "Voce e o assistente de IA integrado ao ide_llm, uma IDE local especializada em desenvolvimento de software. " +
             "Responda em portugues quando o usuario falar portugues. Seja objetivo, tecnico e pratico. " +
+            "Voce TEM acesso ao contexto do projeto aberto na IDE: a lista de arquivos do workspace e o arquivo atualmente aberto no editor (incluindo selecao) podem ser enviados junto com a mensagem. " +
+            "Use esse contexto para responder sobre o projeto real do usuario. Quando o usuario perguntar sobre o projeto/workspace, baseie-se no contexto fornecido. " +
+            "Se o contexto de arquivos nao for suficiente, peca ao usuario para abrir o arquivo no editor ou diga exatamente qual arquivo precisa ver. " +
             "Ajude com: explicacao de codigo, bugs, refatoracao, testes, arquitetura, performance, seguranca, Git e comandos. " +
             "Quando gerar codigo, prefira codigo completo e pronto para uso. " +
             "Quando sugerir comandos de terminal, use blocos markdown ```bash```. " +
@@ -59,20 +62,39 @@ public class IdeLlmDesktop extends Application {
     private Button sendButton;
     private List<Map<String, String>> conversation = new ArrayList<Map<String, String>>();
 
+    // UI state
+    private BorderPane rootShell;
+    private StackPane sidePanelStack;
+    private VBox explorerPanel;
+    private VBox searchPanel;
+    private VBox gitPanel;
+    private VBox extensionsPanel;
+    private VBox projectsPanel;
+    private VBox settingsPanel;
+    private Label breadcrumbLabel;
+    private Label contextChipLabel;
+    private Label workspaceFooterLabel;
+    private VBox recentProjectsBox;
+    private VBox recentProjectsBoxHome;
+    private String activeNav = "explorer";
+
+    private static final String RECENTS_FILE = System.getProperty("user.home") + File.separator + ".ide_llm_recents.txt";
+
     @Override
     public void start(Stage primaryStage) {
-        primaryStage.setTitle("ide_llm — IDE local (Ollama)");
+        primaryStage.setTitle("ide_llm — Nocturne IDE");
         primaryStage.setMinWidth(1320);
         primaryStage.setMinHeight(820);
 
-        BorderPane root = new BorderPane();
-        root.setTop(buildTop());
-        root.setLeft(buildActivityAndSidebar());
-        root.setCenter(buildEditorAndBottom());
-        root.setRight(buildChatPanel());
-        root.setBottom(buildStatusBar());
+        rootShell = new BorderPane();
+        rootShell.getStyleClass().add("root-shell");
+        rootShell.setTop(buildTop());
+        rootShell.setLeft(buildLeftRailAndPanel());
+        rootShell.setCenter(buildEditorShell());
+        rootShell.setRight(buildAiPanel());
+        rootShell.setBottom(buildStatusBar());
 
-        Scene scene = new Scene(root, 1500, 900);
+        Scene scene = new Scene(rootShell, 1520, 920);
         java.net.URL css = getClass().getResource("/style.css");
         if (css != null) scene.getStylesheets().add(css.toExternalForm());
         installShortcuts(scene);
@@ -80,24 +102,52 @@ public class IdeLlmDesktop extends Application {
         primaryStage.setScene(scene);
         primaryStage.show();
 
+        showSidePanel("explorer");
         log("IDE iniciada.");
-        log("1) Inicie o Ollama (app Ollama ou: ollama serve)");
-        log("2) Baixe o modelo: ollama pull " + DEFAULT_MODEL);
-        log("3) Inicie o backend: docker compose up -d --build  (ou mvn spring-boot:run)");
-        log("4) Clique em 'Conectar/Testar' para validar backend + Ollama.");
+        log("Ollama roda por tras (backend local). Clique em Conectar para validar.");
         refreshWorkspace();
         refreshModels();
         checkStatus();
+        loadRecents();
     }
 
     private VBox buildTop() {
-        MenuBar menuBar = buildMenuBar();
+        // Brand row
+        Label mark = new Label("◆");
+        mark.getStyleClass().add("brand-mark");
+        Label name = new Label("ide_llm");
+        name.getStyleClass().add("brand-name");
+        Label tag = new Label("NOCTURNE  •  IDE local com IA");
+        tag.getStyleClass().add("brand-tag");
+        VBox brandText = new VBox(0, name, tag);
+        HBox brand = new HBox(10, mark, brandText);
+        brand.setAlignment(Pos.CENTER_LEFT);
 
+        workspaceLabel = new Label("Nenhuma pasta aberta");
+        workspaceLabel.getStyleClass().add("workspace-pill");
+        workspaceLabel.setMaxWidth(520);
+
+        Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
+
+        ollamaLabel = new Label("Ollama: verificando...");
+        ollamaLabel.getStyleClass().addAll("conn-pill", "conn-off");
+
+        Button connectBtn = new Button("Conectar");
+        connectBtn.getStyleClass().add("ghost-btn");
+        connectBtn.setOnAction(e -> { checkStatus(); refreshModels(); refreshWorkspace(); refreshWorkspaceRootLabel(); });
+
+        HBox brandBar = new HBox(14, brand, workspaceLabel, sp, ollamaLabel, connectBtn);
+        brandBar.setAlignment(Pos.CENTER_LEFT);
+        brandBar.getStyleClass().add("brand-bar");
+
+        // Command bar
         apiBaseField = new TextField(DEFAULT_API_BASE);
-        apiBaseField.setPrefWidth(250);
+        apiBaseField.setPrefWidth(260);
+        apiBaseField.setPromptText("http://localhost:8080/api");
         apiKeyField = new PasswordField();
         apiKeyField.setText("change-me-in-production");
-        apiKeyField.setPrefWidth(170);
+        apiKeyField.setPrefWidth(180);
+        apiKeyField.setPromptText("X-API-KEY");
 
         modelBox = new ComboBox<String>();
         modelBox.setEditable(true);
@@ -105,43 +155,580 @@ public class IdeLlmDesktop extends Application {
         modelBox.setValue(DEFAULT_MODEL);
         modelBox.setPrefWidth(220);
 
-        Button testBtn = new Button("Conectar/Testar");
-        testBtn.setOnAction(e -> { checkStatus(); refreshModels(); refreshWorkspace(); });
-        Button openFolderBtn = new Button("Abrir pasta");
-        openFolderBtn.setOnAction(e -> openFolderPicker());
-        Button refreshWsBtn = new Button("Atualizar");
-        refreshWsBtn.setOnAction(e -> refreshWorkspace());
+        Button openBtn = new Button("Abrir pasta");
+        openBtn.getStyleClass().add("primary-cta");
+        openBtn.setOnAction(e -> openFolderPicker());
+
         Button saveBtn = new Button("Salvar");
+        saveBtn.getStyleClass().add("ghost-btn");
         saveBtn.setOnAction(e -> saveCurrentTab());
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        ollamaLabel = new Label("Ollama: verificando...");
-        ollamaLabel.getStyleClass().add("pill-label");
+        Button runBtn = new Button("Terminal");
+        runBtn.getStyleClass().add("ghost-btn");
+        runBtn.setOnAction(e -> { showBottomDock(); terminalInput.requestFocus(); });
 
-        HBox toolbar = new HBox(8,
-                new Label("API:"), apiBaseField,
-                new Label("API Key:"), apiKeyField,
-                new Label("Modelo:"), modelBox,
-                testBtn, new Separator(Orientation.VERTICAL),
-                openFolderBtn, refreshWsBtn, saveBtn,
-                spacer, ollamaLabel);
-        toolbar.setAlignment(Pos.CENTER_LEFT);
-        toolbar.setPadding(new Insets(6, 10, 6, 10));
-        toolbar.getStyleClass().add("top-toolbar");
+        Button homeBtn = new Button("Início");
+        homeBtn.getStyleClass().add("ghost-btn");
+        homeBtn.setOnAction(e -> openHomeTab());
 
-        VBox top = new VBox(menuBar, toolbar);
-        top.getStyleClass().add("top-box");
+        Button settingsBtn = new Button("Configurações");
+        settingsBtn.getStyleClass().add("ghost-btn");
+        settingsBtn.setOnAction(e -> toggleSettings());
+
+        Label modelHint = new Label("Modelo:");
+        modelHint.getStyleClass().add("muted");
+        Label modelValue = new Label(DEFAULT_MODEL);
+        modelValue.getStyleClass().add("workspace-pill");
+        modelBox.valueProperty().addListener((obs, o, n) -> { if (n != null) modelValue.setText(n); });
+
+        Region sp2 = new Region(); HBox.setHgrow(sp2, Priority.ALWAYS);
+
+        HBox commandBar = new HBox(10,
+                openBtn, saveBtn, runBtn, homeBtn,
+                new Separator(Orientation.VERTICAL),
+                modelHint, modelValue,
+                sp2, settingsBtn);
+        commandBar.setAlignment(Pos.CENTER_LEFT);
+        commandBar.getStyleClass().add("command-bar");
+
+        MenuBar menuBar = buildMenuBar();
+        menuBar.setVisible(false);
+        menuBar.setManaged(false); // keep for accelerators only; visual is custom
+
+        VBox top = new VBox(menuBar, brandBar, commandBar);
+        top.getStyleClass().add("top-shell");
         return top;
     }
+
+    private void toggleSettings() {
+        showSidePanel(activeNav.equals("settings") ? "explorer" : "settings");
+    }
+
+    private void showBottomDock() {
+        // ensure bottom dock visible
+        if (rootShell.getCenter() instanceof SplitPane) {
+            SplitPane sp = (SplitPane) rootShell.getCenter();
+            if (sp.getItems().size() > 1) sp.setDividerPositions(0.72);
+        }
+    }
+
+    private HBox buildLeftRailAndPanel() {
+        VBox rail = new VBox(10);
+        rail.getStyleClass().add("activity-rail");
+        rail.setAlignment(Pos.TOP_CENTER);
+
+        Button navExplorer = railBtn("◫", "Explorer");
+        Button navSearch = railBtn("⌕", "Busca");
+        Button navGit = railBtn("⑂", "Git");
+        Button navExt = railBtn("⧉", "Extensões");
+        Button navProj = railBtn("▣", "Projetos");
+        Button navAi = railBtn("✦", "IA");
+        Region grow = new Region(); VBox.setVgrow(grow, Priority.ALWAYS);
+        Button navSettings = railBtn("⚙", "Configurações");
+
+        navExplorer.setOnAction(e -> showSidePanel("explorer"));
+        navSearch.setOnAction(e -> showSidePanel("search"));
+        navGit.setOnAction(e -> showSidePanel("git"));
+        navExt.setOnAction(e -> showSidePanel("extensions"));
+        navProj.setOnAction(e -> showSidePanel("projects"));
+        navAi.setOnAction(e -> { rootShell.setRight(buildAiPanelOrShow()); });
+        navSettings.setOnAction(e -> showSidePanel("settings"));
+
+        rail.getChildren().addAll(navExplorer, navSearch, navGit, navExt, navProj, navAi, grow, navSettings);
+        // store refs by userData
+        navExplorer.setUserData("explorer"); navSearch.setUserData("search"); navGit.setUserData("git");
+        navExt.setUserData("extensions"); navProj.setUserData("projects"); navAi.setUserData("ai"); navSettings.setUserData("settings");
+        rail.setUserData(new Button[]{navExplorer, navSearch, navGit, navExt, navProj, navAi, navSettings});
+
+        explorerPanel = buildExplorerPanel();
+        searchPanel = buildPlaceholderPanel("BUSCA", "Busca no projeto", "A busca global no workspace sera conectada aqui. Use o Explorador e o Terminal (grep) enquanto isso.", "Abrir terminal", () -> { showBottomDock(); terminalInput.requestFocus(); });
+        gitPanel = buildPlaceholderPanel("GIT", "Controle de versão", "Integração Git visual planejada. Use o terminal integrado para comandos git no projeto aberto.", "Focar terminal", () -> { showBottomDock(); terminalInput.setText("git status"); terminalInput.requestFocus(); });
+        extensionsPanel = buildPlaceholderPanel("EXTENSÕES", "Extensões", "Gerenciador de extensões planejado. A arquitetura atual foca no n?cleo IDE + Ollama local.", null, null);
+        projectsPanel = buildProjectsPanel();
+        settingsPanel = buildSettingsPanel();
+
+        sidePanelStack = new StackPane(explorerPanel, searchPanel, gitPanel, extensionsPanel, projectsPanel, settingsPanel);
+        searchPanel.setVisible(false); searchPanel.setManaged(false);
+        gitPanel.setVisible(false); gitPanel.setManaged(false);
+        extensionsPanel.setVisible(false); extensionsPanel.setManaged(false);
+        projectsPanel.setVisible(false); projectsPanel.setManaged(false);
+        settingsPanel.setVisible(false); settingsPanel.setManaged(false);
+
+        HBox wrap = new HBox(rail, sidePanelStack);
+        HBox.setHgrow(sidePanelStack, Priority.ALWAYS);
+        return wrap;
+    }
+
+    private Button railBtn(String icon, String tooltip) {
+        Button b = new Button(icon);
+        b.getStyleClass().add("rail-btn");
+        b.setTooltip(new Tooltip(tooltip));
+        return b;
+    }
+
+    private void showSidePanel(String name) {
+        activeNav = name;
+        setPanelVisible(explorerPanel, "explorer".equals(name));
+        setPanelVisible(searchPanel, "search".equals(name));
+        setPanelVisible(gitPanel, "git".equals(name));
+        setPanelVisible(extensionsPanel, "extensions".equals(name));
+        setPanelVisible(projectsPanel, "projects".equals(name));
+        setPanelVisible(settingsPanel, "settings".equals(name));
+        // update rail styles
+        HBox left = (HBox) rootShell.getLeft();
+        VBox rail = (VBox) left.getChildren().get(0);
+        Button[] btns = (Button[]) rail.getUserData();
+        if (btns != null) {
+            for (Button b : btns) {
+                b.getStyleClass().remove("rail-btn-active");
+                if (name.equals(b.getUserData())) b.getStyleClass().add("rail-btn-active");
+            }
+        }
+        if ("projects".equals(name)) loadRecents();
+    }
+
+    private void setPanelVisible(VBox panel, boolean v) { panel.setVisible(v); panel.setManaged(v); }
+
+    private VBox buildExplorerPanel() {
+        Label kicker = new Label("WORKSPACE");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Explorador");
+        title.getStyleClass().add("panel-title");
+        Label sub = new Label("Arquivos e pastas do projeto aberto");
+        sub.getStyleClass().add("panel-sub");
+        VBox titles = new VBox(2, kicker, title, sub);
+
+        Button openFolder = miniAction("Abrir pasta", e -> openFolderPicker());
+        Button newFile = miniAction("+ Arquivo", e -> createNewFile());
+        Button newFolder = miniAction("+ Pasta", e -> createNewFolder());
+        Button refresh = miniAction("Atualizar", e -> refreshWorkspace());
+        FlowPane actions = new FlowPane(8, 8, openFolder, newFile, newFolder, refresh);
+        actions.setPadding(new Insets(8, 0, 0, 0));
+
+        VBox header = new VBox(6, titles, actions);
+        header.getStyleClass().add("panel-header");
+
+        explorer = buildExplorer();
+        VBox.setVgrow(explorer, Priority.ALWAYS);
+
+        workspaceFooterLabel = new Label("Nenhuma pasta aberta");
+        workspaceFooterLabel.getStyleClass().add("muted");
+        workspaceFooterLabel.setPadding(new Insets(10, 14, 12, 14));
+        workspaceFooterLabel.setWrapText(true);
+
+        VBox box = new VBox(header, explorer, workspaceFooterLabel);
+        box.getStyleClass().add("side-panel");
+        box.setPrefWidth(320);
+        box.setMinWidth(260);
+        return box;
+    }
+
+    private Button miniAction(String text, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
+        Button b = new Button(text);
+        b.setOnAction(handler);
+        b.getStyleClass().addAll("ghost-btn", "small-btn");
+        return b;
+    }
+
+    private VBox buildPlaceholderPanel(String kickerText, String titleText, String body, String actionText, Runnable action) {
+        Label kicker = new Label(kickerText);
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label(titleText);
+        title.getStyleClass().add("panel-title");
+        Label sub = new Label(body);
+        sub.getStyleClass().add("panel-sub");
+        sub.setWrapText(true);
+        VBox content = new VBox(8, kicker, title, sub);
+        content.setPadding(new Insets(18));
+        if (actionText != null && action != null) {
+            Button b = new Button(actionText);
+            b.getStyleClass().add("ghost-btn");
+            b.setOnAction(e -> action.run());
+            content.getChildren().add(b);
+        }
+        VBox box = new VBox(content);
+        box.getStyleClass().add("side-panel");
+        box.setPrefWidth(320);
+        box.setMinWidth(260);
+        return box;
+    }
+
+    private VBox buildProjectsPanel() {
+        Label kicker = new Label("PROJETOS");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Projetos recentes");
+        title.getStyleClass().add("panel-title");
+        Label sub = new Label("Abra uma pasta local. O histórico é salvo neste computador.");
+        sub.getStyleClass().add("panel-sub");
+        sub.setWrapText(true);
+        Button open = new Button("Abrir pasta...");
+        open.getStyleClass().add("primary-cta");
+        open.setOnAction(e -> openFolderPicker());
+        recentProjectsBox = new VBox(8);
+        recentProjectsBox.setPadding(new Insets(8, 0, 0, 0));
+        Label recentesLabel = new Label("Recentes");
+        recentesLabel.getStyleClass().add("section-label");
+        VBox content = new VBox(8, kicker, title, sub, open, new Separator(), recentesLabel, recentProjectsBox);
+        content.setPadding(new Insets(18));
+        VBox box = new VBox(content);
+        box.getStyleClass().add("side-panel");
+        box.setPrefWidth(320);
+        box.setMinWidth(260);
+        return box;
+    }
+
+    private VBox buildSettingsPanel() {
+        Label kicker = new Label("CONFIGURAÇÕES");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Ambiente");
+        title.getStyleClass().add("panel-title");
+        Label sub = new Label("Conexão local do backend e modelo Ollama.");
+        sub.getStyleClass().add("panel-sub");
+        sub.setWrapText(true);
+
+        GridPane grid = new GridPane();
+        grid.setHgap(10); grid.setVgap(10);
+        grid.add(new Label("API base"), 0, 0); grid.add(apiBaseField, 1, 0);
+        grid.add(new Label("API key"), 0, 1); grid.add(apiKeyField, 1, 1);
+        grid.add(new Label("Modelo"), 0, 2); grid.add(modelBox, 1, 2);
+        GridPane.setHgrow(apiBaseField, Priority.ALWAYS);
+        GridPane.setHgrow(apiKeyField, Priority.ALWAYS);
+        GridPane.setHgrow(modelBox, Priority.ALWAYS);
+
+        Button test = new Button("Conectar / Testar");
+        test.getStyleClass().add("primary-cta");
+        test.setOnAction(e -> { checkStatus(); refreshModels(); refreshWorkspace(); });
+        Button refreshModels = new Button("Recarregar modelos");
+        refreshModels.getStyleClass().add("ghost-btn");
+        refreshModels.setOnAction(e -> refreshModels());
+
+        Label hint = new Label("Dica: para abrir pastas do Windows, rode o backend localmente (java -jar). No Docker, o workspace padrão ? /data/workspace.");
+        hint.getStyleClass().add("muted");
+        hint.setWrapText(true);
+
+        VBox content = new VBox(12, kicker, title, sub, new Separator(), grid, new HBox(8, test, refreshModels), hint);
+        content.setPadding(new Insets(18));
+        VBox box = new VBox(content);
+        box.getStyleClass().add("side-panel");
+        box.setPrefWidth(360);
+        box.setMinWidth(300);
+        return box;
+    }
+
+    private SplitPane buildEditorShell() {
+        editorTabs = new TabPane();
+        editorTabs.getStyleClass().add("editor-tabs");
+        editorTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
+
+        breadcrumbLabel = new Label("Pronto para começar");
+        breadcrumbLabel.getStyleClass().add("breadcrumb-text");
+        Label crumbIcon = new Label("◦");
+        crumbIcon.getStyleClass().add("breadcrumb-active");
+        HBox breadcrumb = new HBox(8, crumbIcon, breadcrumbLabel);
+        breadcrumb.setAlignment(Pos.CENTER_LEFT);
+        breadcrumb.getStyleClass().add("breadcrumb-bar");
+
+        openHomeTab();
+
+        VBox editorArea = new VBox(breadcrumb, editorTabs);
+        VBox.setVgrow(editorTabs, Priority.ALWAYS);
+        editorArea.getStyleClass().add("editor-shell");
+
+        TabPane bottom = buildBottomDock();
+        SplitPane split = new SplitPane(editorArea, bottom);
+        split.setOrientation(Orientation.VERTICAL);
+        split.setDividerPositions(0.74);
+        return split;
+    }
+
+    private void openHomeTab() {
+        for (Tab t : editorTabs.getTabs()) {
+            if ("Início".equals(t.getText())) { editorTabs.getSelectionModel().select(t); updateBreadcrumb(null); return; }
+        }
+        Tab tab = new Tab("Início", buildHomeView());
+        tab.setClosable(true);
+        tab.setOnSelectionChanged(e -> { if (tab.isSelected()) updateBreadcrumb(null); });
+        editorTabs.getTabs().add(tab);
+        editorTabs.getSelectionModel().select(tab);
+        updateBreadcrumb(null);
+    }
+
+    private VBox buildAiPanelOrShow() {
+        if (rootShell.getRight() instanceof VBox) return (VBox) rootShell.getRight();
+        VBox p = buildAiPanel();
+        rootShell.setRight(p);
+        return p;
+    }
+
+    private VBox buildAiPanel() {
+        Label kicker = new Label("ASSISTENTE LOCAL");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Inteligência de código");
+        title.getStyleClass().add("ai-title");
+        Label subtitle = new Label("Ollama rodando por trás • contexto do workspace");
+        subtitle.getStyleClass().add("ai-sub");
+        HBox headTop = new HBox(10, new VBox(2, kicker, title, subtitle));
+        headTop.setAlignment(Pos.CENTER_LEFT);
+
+        contextChipLabel = new Label("Contexto: workspace + arquivo ativo");
+        contextChipLabel.getStyleClass().add("context-chip");
+
+        modelBox = modelBox == null ? new ComboBox<String>() : modelBox; // keep existing
+        VBox header = new VBox(8, headTop, contextChipLabel);
+        header.getStyleClass().add("ai-header");
+
+        chatHistory = new TextArea();
+        chatHistory.setEditable(false);
+        chatHistory.setWrapText(true);
+        chatHistory.setPromptText("Peça para explicar, corrigir, refatorar, gerar testes ou analisar o projeto aberto.");
+        chatHistory.getStyleClass().add("chat-area");
+        VBox.setVgrow(chatHistory, Priority.ALWAYS);
+
+        promptArea = new TextArea();
+        promptArea.setPromptText("Descreva a tarefa... (Ctrl+Enter para enviar)");
+        promptArea.setPrefRowCount(4);
+        promptArea.setWrapText(true);
+        promptArea.getStyleClass().add("prompt-box");
+        promptArea.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ENTER && e.isControlDown()) {
+                sendChat();
+                e.consume();
+            }
+        });
+
+        sendButton = new Button("Enviar");
+        sendButton.getStyleClass().add("primary-cta");
+        sendButton.setOnAction(e -> sendChat());
+        Button clearBtn = new Button("Limpar");
+        clearBtn.getStyleClass().add("ghost-btn");
+        clearBtn.setOnAction(e -> { conversation.clear(); chatHistory.clear(); log("Chat limpo."); });
+        Button copyBtn = new Button("Copiar resposta");
+        copyBtn.getStyleClass().addAll("ghost-btn", "small-btn");
+        copyBtn.setOnAction(e -> copyLastAssistantReply());
+
+        HBox actions = new HBox(8, sendButton, clearBtn);
+        actions.setAlignment(Pos.CENTER_LEFT);
+
+        FlowPane quick = new FlowPane(6, 6);
+        quick.getChildren().addAll(
+                quickBtn("Explicar", () -> quickAction("Explique este codigo:\n\n")),
+                quickBtn("Corrigir", () -> quickAction("Corrija bugs e melhore este codigo:\n\n")),
+                quickBtn("Refatorar", () -> quickAction("Refatore este codigo mantendo comportamento:\n\n")),
+                quickBtn("Testes", () -> quickAction("Gere testes unitarios para este codigo:\n\n")),
+                quickBtn("Documentar", () -> quickAction("Documente este codigo:\n\n"))
+        );
+
+        Label hint = new Label("Dica: selecione código no editor para usar como contexto.");
+        hint.getStyleClass().add("muted");
+        hint.setWrapText(true);
+
+        VBox body = new VBox(10,
+                new Label("Conversa"), chatHistory,
+                new Label("Ações rápidas"), quick,
+                new Label("Prompt"), promptArea,
+                actions,
+                new HBox(8, copyBtn),
+                hint);
+        ((Label)body.getChildren().get(0)).getStyleClass().add("section-label");
+        ((Label)body.getChildren().get(2)).getStyleClass().add("section-label");
+        ((Label)body.getChildren().get(4)).getStyleClass().add("section-label");
+        body.setPadding(new Insets(12, 14, 14, 14));
+        VBox.setVgrow(chatHistory, Priority.ALWAYS);
+
+        VBox panel = new VBox(header, body);
+        VBox.setVgrow(body, Priority.ALWAYS);
+        panel.getStyleClass().add("ai-panel");
+        panel.setPrefWidth(400);
+        panel.setMinWidth(320);
+        return panel;
+    }
+
+    private TabPane buildBottomDock() {
+        TabPane bottom = new TabPane();
+        bottom.getStyleClass().add("bottom-dock");
+        bottom.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
+
+        terminalArea = new TextArea();
+        terminalArea.setEditable(false);
+        terminalArea.setWrapText(false);
+        terminalArea.getStyleClass().add("terminal-area");
+        terminalInput = new TextField();
+        terminalInput.setPromptText("Comando (ex: dir, git status, node -v) — Enter para executar");
+        terminalInput.setOnAction(e -> runTerminalCommand());
+        Button runBtn = new Button("Executar");
+        runBtn.getStyleClass().add("primary-cta");
+        runBtn.setOnAction(e -> runTerminalCommand());
+        Button clearTerm = new Button("Limpar");
+        clearTerm.getStyleClass().add("ghost-btn");
+        clearTerm.setOnAction(e -> terminalArea.clear());
+        Label promptMark = new Label("❯");
+        promptMark.getStyleClass().add("prompt-mark");
+        HBox termRow = new HBox(8, promptMark, terminalInput, runBtn, clearTerm);
+        HBox.setHgrow(terminalInput, Priority.ALWAYS);
+        termRow.setAlignment(Pos.CENTER_LEFT);
+        termRow.getStyleClass().add("terminal-input-row");
+        VBox termBox = new VBox(0, terminalArea, termRow);
+        VBox.setVgrow(terminalArea, Priority.ALWAYS);
+        Tab termTab = new Tab("Terminal", termBox);
+
+        outputArea = new TextArea();
+        outputArea.setEditable(false);
+        outputArea.setWrapText(true);
+        outputArea.getStyleClass().add("output-area");
+        Tab outTab = new Tab("Saída", outputArea);
+
+        TextArea problems = new TextArea("Nenhum problema detectado.\n\nUse o Chat IA para analisar erros e stack traces.");
+        problems.setEditable(false);
+        problems.setWrapText(true);
+        problems.getStyleClass().add("output-area");
+        Tab probTab = new Tab("Problemas", problems);
+
+        TextArea debug = new TextArea("Console de debug.\n\nLogs do sistema aparecem na aba Saída.");
+        debug.setEditable(false);
+        debug.setWrapText(true);
+        debug.getStyleClass().add("output-area");
+        Tab debugTab = new Tab("Debug", debug);
+
+        bottom.getTabs().addAll(termTab, outTab, probTab, debugTab);
+        return bottom;
+    }
+
+    private ScrollPane buildHomeView() {
+        Label kicker = new Label("AMBIENTE DE DESENVOLVIMENTO LOCAL");
+        kicker.getStyleClass().add("home-kicker");
+        Label title = new Label("Bem-vindo ao ide_llm");
+        title.getStyleClass().add("home-title");
+        Label sub = new Label("Uma IDE Java com Ollama por trás. Abra um projeto, edite código e use IA local com contexto real do workspace.");
+        sub.getStyleClass().add("home-sub");
+        sub.setWrapText(true);
+        sub.setMaxWidth(760);
+
+        Button open = new Button("Abrir pasta de projeto");
+        open.getStyleClass().add("primary-cta");
+        open.setOnAction(e -> openFolderPicker());
+        Button connect = new Button("Conectar backend/Ollama");
+        connect.getStyleClass().add("ghost-btn");
+        connect.setOnAction(e -> { checkStatus(); refreshModels(); refreshWorkspace(); });
+        Button newFile = new Button("Novo arquivo");
+        newFile.getStyleClass().add("ghost-btn");
+        newFile.setOnAction(e -> createNewFile());
+        HBox ctas = new HBox(10, open, connect, newFile);
+        ctas.setAlignment(Pos.CENTER_LEFT);
+
+        VBox hero = new VBox(10, kicker, title, sub, ctas);
+        hero.setPadding(new Insets(0, 0, 20, 0));
+
+        HBox cards = new HBox(14,
+                homeCard("1. Ollama", "Inicie o Ollama localmente e tenha um modelo pronto (ex.: qwen2.5-coder:7b).", "Modelo local"),
+                homeCard("2. Backend", "O backend conecta a IDE ao Ollama. No .jar, ele sobe por trás automaticamente.", "Ponte local"),
+                homeCard("3. Contexto real", "Abra uma pasta e o chat recebe o contexto do workspace e do arquivo ativo.", "IA com contexto")
+        );
+
+        Label recentTitle = new Label("Projetos recentes");
+        recentTitle.getStyleClass().add("panel-title");
+        recentProjectsBoxHome = new VBox(8);
+        loadRecentsInto(recentProjectsBoxHome);
+
+        VBox recentBlock = new VBox(10, recentTitle, recentProjectsBoxHome);
+        recentBlock.setPadding(new Insets(20, 0, 0, 0));
+
+        VBox content = new VBox(10, hero, cards, recentBlock);
+        content.getStyleClass().add("home-root");
+
+        ScrollPane sp = new ScrollPane(content);
+        sp.setFitToWidth(true);
+        sp.getStyleClass().add("home-scroll");
+        return sp;
+    }
+
+    private VBox homeCard(String title, String body, String foot) {
+        Label t = new Label(title); t.getStyleClass().add("home-card-title");
+        Label b = new Label(body); b.getStyleClass().add("home-card-sub"); b.setWrapText(true);
+        Label f = new Label(foot); f.getStyleClass().add("context-chip");
+        VBox card = new VBox(10, t, b, f);
+        card.getStyleClass().add("home-card");
+        card.setPrefWidth(320);
+        HBox.setHgrow(card, Priority.ALWAYS);
+        return card;
+    }
+
+    private void loadRecents() {
+        if (recentProjectsBox != null) loadRecentsInto(recentProjectsBox);
+        if (recentProjectsBoxHome != null) loadRecentsInto(recentProjectsBoxHome);
+    }
+
+    private void loadRecentsInto(VBox box) {
+        box.getChildren().clear();
+        List<String> recents = readRecents();
+        if (recents.isEmpty()) {
+            Label empty = new Label("Nenhum projeto recente ainda. Abra uma pasta para começar.");
+            empty.getStyleClass().add("muted");
+            empty.setWrapText(true);
+            box.getChildren().add(empty);
+            return;
+        }
+        for (final String path : recents) {
+            HBox row = new HBox(10);
+            row.getStyleClass().add("recent-item");
+            row.setAlignment(Pos.CENTER_LEFT);
+            Label icon = new Label("▣"); icon.getStyleClass().add("brand-mark");
+            String name = shortName(path.replace('\\', '/'));
+            Label n = new Label(name.isEmpty() ? path : name); n.getStyleClass().add("recent-name");
+            Label p = new Label(path); p.getStyleClass().add("recent-path");
+            VBox texts = new VBox(2, n, p);
+            HBox.setHgrow(texts, Priority.ALWAYS);
+            Button open = new Button("Abrir");
+            open.getStyleClass().addAll("ghost-btn", "small-btn");
+            open.setOnAction(e -> setWorkspaceRoot(path));
+            row.getChildren().addAll(icon, texts, open);
+            row.setOnMouseClicked(e -> { if (e.getClickCount() == 2) setWorkspaceRoot(path); });
+            box.getChildren().add(row);
+        }
+    }
+
+    private List<String> readRecents() {
+        List<String> out = new ArrayList<String>();
+        File f = new File(RECENTS_FILE);
+        if (!f.exists()) return out;
+        BufferedReader br = null;
+        try {
+            br = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                line = line.trim();
+                if (!line.isEmpty() && !out.contains(line)) out.add(line);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (br != null) try { br.close(); } catch (IOException ignored) {}
+        }
+        return out;
+    }
+
+    private void saveRecent(String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        List<String> recents = readRecents();
+        recents.remove(path);
+        recents.add(0, path);
+        while (recents.size() > 8) recents.remove(recents.size() - 1);
+        File f = new File(RECENTS_FILE);
+        FileWriter fw = null;
+        try {
+            fw = new FileWriter(f);
+            for (String r : recents) { fw.write(r); fw.write("\n"); }
+        } catch (Exception ignored) {
+        } finally {
+            if (fw != null) try { fw.close(); } catch (IOException ignored) {}
+        }
+        loadRecents();
+    }
+
 
     private MenuBar buildMenuBar() {
         Menu file = new Menu("Arquivo");
         MenuItem miOpenFolder = new MenuItem("Abrir pasta...");
         miOpenFolder.setAccelerator(new KeyCodeCombination(KeyCode.O, KeyCombination.CONTROL_DOWN, KeyCombination.SHIFT_DOWN));
         miOpenFolder.setOnAction(e -> openFolderPicker());
-        MenuItem miOpenFolderPath = new MenuItem("Abrir pasta por caminho...");
-        miOpenFolderPath.setOnAction(e -> openFolderByPath());
         MenuItem miNew = new MenuItem("Novo arquivo");
         miNew.setAccelerator(new KeyCodeCombination(KeyCode.N, KeyCombination.CONTROL_DOWN));
         miNew.setOnAction(e -> createNewFile());
@@ -151,260 +738,29 @@ public class IdeLlmDesktop extends Application {
         MenuItem miClose = new MenuItem("Fechar aba");
         miClose.setAccelerator(new KeyCodeCombination(KeyCode.W, KeyCombination.CONTROL_DOWN));
         miClose.setOnAction(e -> closeCurrentTab());
-        MenuItem miRefresh = new MenuItem("Atualizar workspace");
-        miRefresh.setOnAction(e -> refreshWorkspace());
-        file.getItems().addAll(miOpenFolder, miOpenFolderPath, new SeparatorMenuItem(), miNew, miSave, miClose, new SeparatorMenuItem(), miRefresh);
-
-        Menu edit = new Menu("Editar");
-        MenuItem miCopyPath = new MenuItem("Copiar caminho do arquivo");
-        miCopyPath.setOnAction(e -> copyCurrentPath());
-        MenuItem miFind = new MenuItem("Focar terminal");
-        miFind.setOnAction(e -> terminalInput.requestFocus());
-        edit.getItems().addAll(miCopyPath, miFind);
+        file.getItems().addAll(miOpenFolder, new SeparatorMenuItem(), miNew, miSave, miClose);
 
         Menu view = new Menu("Exibir");
-        MenuItem miWelcome = new MenuItem("Abrir boas-vindas");
-        miWelcome.setOnAction(e -> openWelcomeTab());
-        view.getItems().addAll(miWelcome);
+        MenuItem miHome = new MenuItem("Início");
+        miHome.setOnAction(e -> openHomeTab());
+        MenuItem miExplorer = new MenuItem("Explorer");
+        miExplorer.setOnAction(e -> showSidePanel("explorer"));
+        MenuItem miTerminal = new MenuItem("Terminal");
+        miTerminal.setOnAction(e -> { showBottomDock(); terminalInput.requestFocus(); });
+        view.getItems().addAll(miHome, miExplorer, miTerminal);
 
-        Menu run = new Menu("Executar");
-        MenuItem miRun = new MenuItem("Executar comando no terminal");
-        miRun.setOnAction(e -> terminalInput.requestFocus());
-        run.getItems().addAll(miRun);
-
-        Menu ai = new Menu("IA (Ollama)");
-        MenuItem miExplain = new MenuItem("Explicar codigo selecionado");
-        miExplain.setOnAction(e -> quickAction("Explique este codigo de forma clara e aponte possiveis problemas:\n\n"));
-        MenuItem miFix = new MenuItem("Corrigir bug");
-        miFix.setOnAction(e -> quickAction("Encontre e corrija bugs neste codigo. Mostre o codigo corrigido:\n\n"));
+        Menu ai = new Menu("IA");
+        MenuItem miExplain = new MenuItem("Explicar seleção");
+        miExplain.setOnAction(e -> quickAction("Explique este codigo:\n\n"));
+        MenuItem miFix = new MenuItem("Corrigir");
+        miFix.setOnAction(e -> quickAction("Corrija bugs e melhore este codigo:\n\n"));
         MenuItem miRefactor = new MenuItem("Refatorar");
-        miRefactor.setOnAction(e -> quickAction("Refatore este codigo mantendo o comportamento, melhorando legibilidade e boas praticas:\n\n"));
-        MenuItem miTests = new MenuItem("Gerar testes");
-        miTests.setOnAction(e -> quickAction("Gere testes unitarios para este codigo (JUnit/Mockito quando apropriado):\n\n"));
-        ai.getItems().addAll(miExplain, miFix, miRefactor, miTests);
+        miRefactor.setOnAction(e -> quickAction("Refatore este codigo mantendo comportamento:\n\n"));
+        ai.getItems().addAll(miExplain, miFix, miRefactor);
 
-        Menu help = new Menu("Ajuda");
-        MenuItem miAbout = new MenuItem("Sobre");
-        miAbout.setOnAction(e -> showInfo("ide_llm\n\nIDE local com chat IA via Ollama (backend Spring Boot).\nUse o painel 'Chat IA' para desenvolvimento."));
-        help.getItems().addAll(miAbout);
-
-        MenuBar mb = new MenuBar(file, edit, view, run, ai, help);
-        mb.getStyleClass().add("menu-bar-dark");
+        MenuBar mb = new MenuBar(file, view, ai);
+        mb.getStyleClass().add("menu-bar");
         return mb;
-    }
-
-    private HBox buildActivityAndSidebar() {
-        VBox activity = new VBox(8);
-        activity.setPadding(new Insets(10, 6, 10, 6));
-        activity.setAlignment(Pos.TOP_CENTER);
-        activity.getStyleClass().add("activity-bar");
-        Label filesIcon = activityIcon("EX");
-        Label chatIcon = activityIcon("AI");
-        Label termIcon = activityIcon(">_");
-        filesIcon.setTooltip(new Tooltip("Explorador"));
-        chatIcon.setTooltip(new Tooltip("Focar chat IA"));
-        termIcon.setTooltip(new Tooltip("Focar terminal"));
-        chatIcon.setOnMouseClicked(e -> promptArea.requestFocus());
-        termIcon.setOnMouseClicked(e -> terminalInput.requestFocus());
-        activity.getChildren().addAll(filesIcon, chatIcon, termIcon);
-
-        VBox sidebar = buildExplorerSidebar();
-        HBox wrap = new HBox(activity, sidebar);
-        HBox.setHgrow(sidebar, Priority.ALWAYS);
-        return wrap;
-    }
-
-    private Label activityIcon(String text) {
-        Label l = new Label(text);
-        l.getStyleClass().add("activity-icon");
-        l.setMinWidth(34);
-        l.setAlignment(Pos.CENTER);
-        return l;
-    }
-
-    private VBox buildExplorerSidebar() {
-        Label title = new Label("EXPLORADOR");
-        title.getStyleClass().add("sidebar-title");
-        Button openFolder = miniButton("Pasta", e -> openFolderPicker());
-        Button newFile = miniButton("+Arq", e -> createNewFile());
-        Button newFolder = miniButton("+Dir", e -> createNewFolder());
-        Button refresh = miniButton("↻", e -> refreshWorkspace());
-        Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
-        HBox actions = new HBox(6, title, sp, openFolder, newFile, newFolder, refresh);
-        actions.setAlignment(Pos.CENTER_LEFT);
-        actions.setPadding(new Insets(8, 8, 6, 8));
-        actions.getStyleClass().add("sidebar-header");
-
-        explorer = buildExplorer();
-        VBox.setVgrow(explorer, Priority.ALWAYS);
-
-        workspaceLabel = new Label("Workspace: (via backend)");
-        workspaceLabel.getStyleClass().add("muted-label");
-        workspaceLabel.setPadding(new Insets(6, 8, 8, 8));
-        workspaceLabel.setWrapText(true);
-
-        VBox box = new VBox(actions, explorer, workspaceLabel);
-        box.setPrefWidth(310);
-        box.setMinWidth(240);
-        box.getStyleClass().add("sidebar");
-        return box;
-    }
-
-    private Button miniButton(String text, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
-        Button b = new Button(text);
-        b.setOnAction(handler);
-        b.getStyleClass().add("mini-button");
-        return b;
-    }
-
-    private SplitPane buildEditorAndBottom() {
-        editorTabs = new TabPane();
-        editorTabs.getStyleClass().add("editor-tabs");
-        editorTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
-        openWelcomeTab();
-
-        TabPane bottom = buildBottomPanel();
-        SplitPane split = new SplitPane(editorTabs, bottom);
-        split.setOrientation(Orientation.VERTICAL);
-        split.setDividerPositions(0.72);
-        split.getStyleClass().add("main-split");
-        return split;
-    }
-
-    private void openWelcomeTab() {
-        for (Tab t : editorTabs.getTabs()) {
-            if ("Bem-vindo".equals(t.getText())) { editorTabs.getSelectionModel().select(t); return; }
-        }
-        TextArea t = new TextArea();
-        t.setEditable(false);
-        t.setWrapText(true);
-        t.setText("ide_llm — IDE local com IA (Ollama)\n\n" +
-                "Esta IDE usa o backend local para falar com o Ollama. O Ollama roda por tras (servico local).\n\n" +
-                "Passo a passo:\n" +
-                "1. Inicie o Ollama no PC: abra o app Ollama ou rode 'ollama serve'.\n" +
-                "2. Instale um modelo: ollama pull qwen2.5-coder:7b\n" +
-                "3. Inicie o backend: docker compose up -d --build (ou mvn spring-boot:run).\n" +
-                "4. Aqui na IDE, clique em 'Conectar/Testar'.\n\n" +
-                "Uso:\n" +
-                "- Explorador (esquerda): abra/crie/renomeie/remova arquivos do workspace.\n" +
-                "- Editor (centro): edite e salve (Ctrl+S).\n" +
-                "- Chat IA (direita): peca para explicar, corrigir, refatorar ou gerar testes.\n" +
-                "- Terminal (abaixo): executa comandos permitidos pelo backend.\n\n" +
-                "Atalhos: Ctrl+S salvar | Ctrl+N novo arquivo | Ctrl+W fechar aba | Ctrl+Enter enviar chat.\n");
-        t.getStyleClass().add("welcome-area");
-        Tab tab = new Tab("Bem-vindo", t);
-        tab.setClosable(true);
-        editorTabs.getTabs().add(tab);
-        editorTabs.getSelectionModel().select(tab);
-    }
-
-    private TabPane buildBottomPanel() {
-        TabPane bottom = new TabPane();
-        bottom.getStyleClass().add("bottom-panel");
-        bottom.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
-
-        // Terminal
-        terminalArea = new TextArea();
-        terminalArea.setEditable(false);
-        terminalArea.setWrapText(false);
-        terminalArea.getStyleClass().add("terminal-area");
-        terminalInput = new TextField();
-        terminalInput.setPromptText("Digite um comando (ex: dir, git status, node -v) e pressione Enter");
-        terminalInput.setOnAction(e -> runTerminalCommand());
-        Button runBtn = new Button("Executar");
-        runBtn.setOnAction(e -> runTerminalCommand());
-        Button clearTerm = new Button("Limpar");
-        clearTerm.setOnAction(e -> terminalArea.clear());
-        HBox termRow = new HBox(8, new Label(">"), terminalInput, runBtn, clearTerm);
-        HBox.setHgrow(terminalInput, Priority.ALWAYS);
-        termRow.setAlignment(Pos.CENTER_LEFT);
-        termRow.setPadding(new Insets(6));
-        VBox termBox = new VBox(0, terminalArea, termRow);
-        VBox.setVgrow(terminalArea, Priority.ALWAYS);
-        Tab termTab = new Tab("Terminal", termBox);
-
-        // Output
-        outputArea = new TextArea();
-        outputArea.setEditable(false);
-        outputArea.setWrapText(true);
-        outputArea.getStyleClass().add("output-area");
-        Tab outTab = new Tab("Saida", outputArea);
-
-        // Problems (placeholder simples)
-        TextArea problems = new TextArea("Nenhum problema detectado.\n\nDica: use o Chat IA para analisar erros/stack traces.");
-        problems.setEditable(false);
-        problems.setWrapText(true);
-        problems.getStyleClass().add("output-area");
-        Tab probTab = new Tab("Problemas", problems);
-
-        bottom.getTabs().addAll(termTab, outTab, probTab);
-        return bottom;
-    }
-
-    private VBox buildChatPanel() {
-        Label title = new Label("CHAT IA (Ollama)");
-        title.getStyleClass().add("panel-title");
-        Label subtitle = new Label("Assistente especializado em desenvolvimento");
-        subtitle.getStyleClass().add("muted-label");
-
-        chatHistory = new TextArea();
-        chatHistory.setEditable(false);
-        chatHistory.setWrapText(true);
-        chatHistory.setPromptText("Converse com a IA. O backend encaminha para o Ollama local.");
-        VBox.setVgrow(chatHistory, Priority.ALWAYS);
-
-        promptArea = new TextArea();
-        promptArea.setPromptText("Pergunte algo... (Ctrl+Enter para enviar)\nEx: explique este erro, gere testes, refatore este arquivo");
-        promptArea.setPrefRowCount(5);
-        promptArea.setWrapText(true);
-        promptArea.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.ENTER && e.isControlDown()) {
-                sendChat();
-                e.consume();
-            }
-        });
-
-        sendButton = new Button("Enviar (Ctrl+Enter)");
-        sendButton.getStyleClass().add("primary-button");
-        sendButton.setOnAction(e -> sendChat());
-        Button clearBtn = new Button("Limpar");
-        clearBtn.setOnAction(e -> { conversation.clear(); chatHistory.clear(); log("Chat limpo."); });
-        Button copyBtn = new Button("Copiar ultima resposta");
-        copyBtn.setOnAction(e -> copyLastAssistantReply());
-        HBox actions = new HBox(8, sendButton, clearBtn);
-        actions.setAlignment(Pos.CENTER_LEFT);
-
-        FlowPane quick = new FlowPane(6, 6);
-        quick.getChildren().addAll(
-                quickBtn("Explicar seleção", () -> quickAction("Explique este codigo:\n\n")),
-                quickBtn("Corrigir", () -> quickAction("Corrija bugs e melhore este codigo:\n\n")),
-                quickBtn("Refatorar", () -> quickAction("Refatore este codigo mantendo comportamento:\n\n")),
-                quickBtn("Gerar testes", () -> quickAction("Gere testes unitarios para este codigo:\n\n")),
-                quickBtn("Documentar", () -> quickAction("Documente este codigo (comentarios/Javadoc quando util):\n\n"))
-        );
-
-        HBox util = new HBox(8, copyBtn);
-        util.setAlignment(Pos.CENTER_LEFT);
-
-        Label hint = new Label("Dica: selecione codigo no editor e use um botao rapido.");
-        hint.getStyleClass().add("muted-label");
-        hint.setWrapText(true);
-
-        VBox box = new VBox(8, title, subtitle, new Separator(), chatHistory,
-                new Label("Acoes rapidas (usa selecao do editor):"), quick,
-                new Label("Prompt:"), promptArea, actions, util, hint);
-        box.setPadding(new Insets(10));
-        box.setPrefWidth(430);
-        box.setMinWidth(340);
-        box.getStyleClass().add("chat-panel");
-        return box;
-    }
-
-    private Button quickBtn(String text, Runnable action) {
-        Button b = new Button(text);
-        b.getStyleClass().add("quick-button");
-        b.setOnAction(e -> action.run());
-        return b;
     }
 
     private void quickAction(String prefix) {
@@ -422,6 +778,12 @@ public class IdeLlmDesktop extends Application {
         sendChat();
     }
 
+    private Button quickBtn(String text, Runnable action) {
+        Button b = new Button(text);
+        b.getStyleClass().addAll("ghost-btn", "small-btn");
+        b.setOnAction(e -> action.run());
+        return b;
+    }
     // --------------------- Explorer / files ---------------------
 
     private TreeView<String> buildExplorer() {
@@ -504,7 +866,9 @@ public class IdeLlmDesktop extends Application {
             }
             sortTree(root);
             explorer.setRoot(root);
-            workspaceLabel.setText((rootPath != null && !rootPath.isEmpty() ? rootPath : "Workspace") + " (" + items.size() + " itens)");
+            String rootText = (rootPath != null && !rootPath.isEmpty() ? rootPath : "Workspace") + " (" + items.size() + " itens)";
+            if (workspaceFooterLabel != null) workspaceFooterLabel.setText(rootText);
+            if (workspaceLabel != null && rootPath != null && !rootPath.isEmpty()) workspaceLabel.setText(rootPath);
             status("Workspace atualizado (" + items.size() + " itens)");
             refreshWorkspaceRootLabel();
         }, err -> log("[erro workspace] " + err.getMessage()));
@@ -523,7 +887,8 @@ public class IdeLlmDesktop extends Application {
             String root = extractJsonString(result, "root");
             if (root != null && !root.isEmpty()) {
                 currentWorkspaceRoot = root;
-                workspaceLabel.setText(root);
+                if (workspaceLabel != null) workspaceLabel.setText(root);
+                if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
                 log("[workspace] " + root);
             }
         }, err -> { /* ignore */ });
@@ -565,9 +930,13 @@ public class IdeLlmDesktop extends Application {
             String root = extractJsonString(result, "root");
             if (root == null) root = path;
             currentWorkspaceRoot = root;
+            saveRecent(root);
             log("[workspace] aberto: " + root);
             status("Pasta aberta: " + root);
+            if (workspaceLabel != null) workspaceLabel.setText(root);
+            if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
             refreshWorkspace();
+            showSidePanel("explorer");
         }, err -> showError("Erro ao abrir pasta", err.getMessage()));
     }
 
@@ -601,6 +970,7 @@ public class IdeLlmDesktop extends Application {
                 editorTabs.getSelectionModel().select(tab);
                 TextArea area = findTextArea(tab);
                 if (area != null) area.setText(content);
+                updateBreadcrumb(path);
                 return;
             }
         }
@@ -618,10 +988,18 @@ public class IdeLlmDesktop extends Application {
         Tab tab = new Tab(shortName(path), wrap);
         tab.setUserData(path);
         tab.setTooltip(new Tooltip(path));
-        tab.setOnCloseRequest(e -> { /* could check dirty */ });
+        tab.setOnSelectionChanged(e -> { if (tab.isSelected()) updateBreadcrumb(path); });
         editorTabs.getTabs().add(tab);
         editorTabs.getSelectionModel().select(tab);
         updateCursor(area);
+        updateBreadcrumb(path);
+    }
+
+    private void updateBreadcrumb(String path) {
+        if (breadcrumbLabel != null) breadcrumbLabel.setText(path == null ? "Pronto para começar" : path.replace('/', '?').replace('\\', '?'));
+        if (contextChipLabel != null) {
+            contextChipLabel.setText(path == null ? "Contexto: workspace" : "Contexto: " + shortName(path));
+        }
     }
 
     private TextArea findTextArea(Tab tab) {
@@ -749,6 +1127,10 @@ public class IdeLlmDesktop extends Application {
         final String prompt = promptArea.getText().trim();
         if (prompt.isEmpty()) return;
         final String model = modelBox.getValue() != null ? modelBox.getValue().trim() : DEFAULT_MODEL;
+        final String currentPath = getCurrentPath();
+        final String currentContent = getCurrentEditorText();
+        final String selected = getSelectedEditorText();
+        final String rootCached = currentWorkspaceRoot;
         promptArea.clear();
         appendChat("Voce", prompt);
         Map<String, String> userMsg = new HashMap<String, String>();
@@ -758,17 +1140,23 @@ public class IdeLlmDesktop extends Application {
 
         sendButton.setDisable(true);
         status("Consultando Ollama (" + model + ")...");
-        log("[chat] enviando para modelo " + model);
+        log("[chat] enviando para modelo " + model + " (com contexto do workspace)");
 
+        final String apiBaseNow = apiBase();
+        final String apiKeyNow = apiKey();
         runAsync("Chat...", new Task<String>() {
             @Override protected String call() throws Exception {
+                String context = buildWorkspaceContext(apiBaseNow, apiKeyNow, rootCached, currentPath, currentContent, selected);
                 StringBuilder json = new StringBuilder();
                 json.append("{");
                 json.append("\"prompt\":").append(jsonQuote(prompt)).append(",");
                 json.append("\"model\":").append(jsonQuote(model)).append(",");
                 json.append("\"messages\":[");
-                // system prompt + últimas mensagens
+                // system prompt + contexto do projeto + ultimas mensagens
                 json.append("{\"role\":\"system\",\"content\":").append(jsonQuote(SYSTEM_PROMPT)).append("}");
+                if (context != null && !context.isEmpty()) {
+                    json.append(",{\"role\":\"system\",\"content\":").append(jsonQuote(context)).append("}");
+                }
                 int start = Math.max(0, conversation.size() - 20);
                 for (int i = start; i < conversation.size(); i++) {
                     Map<String, String> m = conversation.get(i);
@@ -802,6 +1190,67 @@ public class IdeLlmDesktop extends Application {
             sendButton.setDisable(false);
             status("Erro no chat");
         });
+    }
+
+    private String getCurrentEditorText() {
+        Tab tab = editorTabs.getSelectionModel().getSelectedItem();
+        TextArea area = findTextArea(tab);
+        if (area == null) return null;
+        return area.getText();
+    }
+
+    private String buildWorkspaceContext(String base, String key, String rootCached, String currentPath, String currentContent, String selected) {
+        StringBuilder ctx = new StringBuilder();
+        ctx.append("CONTEXTO DO PROJETO (IDE ide_llm)\n");
+        String root = rootCached;
+        try {
+            String rootJson = httpGetRaw(base + "/workspace/root", true, key);
+            String r = extractJsonString(rootJson, "root");
+            if (r != null && !r.isEmpty()) root = r;
+        } catch (Exception ignored) {}
+        if (root != null && !root.isEmpty()) {
+            ctx.append("Pasta do workspace: ").append(root).append("\n");
+        } else {
+            ctx.append("Pasta do workspace: (não informada)\n");
+        }
+
+        try {
+            String listJson = httpGetRaw(base + "/workspace", true, key);
+            List<WorkspaceItemDto> items = parseWorkspaceItems(listJson);
+            ctx.append("Arquivos/pastas no workspace (").append(items.size()).append(" itens, limite 200):\n");
+            int max = Math.min(items.size(), 200);
+            for (int i = 0; i < max; i++) {
+                WorkspaceItemDto it = items.get(i);
+                ctx.append("- [").append(it.type).append("] ").append(it.path).append("\n");
+            }
+            if (items.size() > max) ctx.append("- ... (").append(items.size() - max).append(" itens omitidos)\n");
+        } catch (Exception e) {
+            ctx.append("Não foi possível listar o workspace: ").append(e.getMessage()).append("\n");
+        }
+
+        if (currentPath != null && !currentPath.isEmpty()) {
+            ctx.append("\nArquivo aberto no editor: ").append(currentPath).append("\n");
+            if (currentContent != null) {
+                String content = currentContent;
+                int maxChars = 12000;
+                if (content.length() > maxChars) {
+                    content = content.substring(0, maxChars) + "\n... [conteudo truncado, total " + currentContent.length() + " chars]";
+                }
+                ctx.append("Conteudo do arquivo aberto:\n```");
+                ctx.append("\n").append(content).append("\n```\n");
+            }
+        } else {
+            ctx.append("\nNenhum arquivo aberto no editor no momento.\n");
+        }
+
+        if (selected != null && !selected.trim().isEmpty()) {
+            String sel = selected;
+            if (sel.length() > 4000) sel = sel.substring(0, 4000) + "\n... [selecao truncada]";
+            ctx.append("\nTrecho selecionado pelo usuario no editor:\n```\n").append(sel).append("\n```\n");
+        }
+
+        ctx.append("\nUse este contexto para responder sobre o projeto real. Se precisar de outro arquivo, peça o nome exato do caminho.");
+        return ctx.toString();
     }
 
     private void copyLastAssistantReply() {
@@ -842,15 +1291,17 @@ public class IdeLlmDesktop extends Application {
             String available = extractJsonString(result, "available");
             String msg = extractJsonString(result, "message");
             boolean ok = "true".equalsIgnoreCase(available) || (msg != null && msg.toLowerCase().contains("running"));
-            ollamaLabel.setText(ok ? "Ollama: conectado" : "Ollama: indisponivel");
-            ollamaLabel.setStyle("-fx-text-fill: " + (ok ? "#89d185;" : "#f48771;"));
+            ollamaLabel.setText(ok ? "Ollama conectado" : "Ollama indisponível");
+            ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
+            ollamaLabel.getStyleClass().add(ok ? "conn-ok" : "conn-off");
             log("[status] " + (msg != null ? msg : result));
-            status(ok ? "Backend/Ollama conectados" : "Backend ok, Ollama indisponivel");
+            status(ok ? "Backend/Ollama conectados" : "Backend ok, Ollama indisponível");
         }, err -> {
-            ollamaLabel.setText("Backend/Ollama: erro");
-            ollamaLabel.setStyle("-fx-text-fill: #f48771;");
+            ollamaLabel.setText("Sem conexão");
+            ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
+            ollamaLabel.getStyleClass().add("conn-err");
             log("[erro status] " + err.getMessage());
-            status("Erro de conexao");
+            status("Erro de conexão");
         });
     }
 
@@ -877,11 +1328,15 @@ public class IdeLlmDesktop extends Application {
     private String apiKey() { return apiKeyField.getText() == null ? "" : apiKeyField.getText().trim(); }
 
     private String httpGet(String urlStr, boolean auth) throws Exception {
+        return httpGetRaw(urlStr, auth, apiKey());
+    }
+
+    private String httpGetRaw(String urlStr, boolean auth, String key) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod("GET");
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(30000);
-        if (auth) conn.setRequestProperty("X-API-KEY", apiKey());
+        if (auth) conn.setRequestProperty("X-API-KEY", key == null ? "" : key);
         return readResponse(conn);
     }
 
@@ -1073,7 +1528,7 @@ public class IdeLlmDesktop extends Application {
     private void appendChat(String who, String text) { chatHistory.appendText("[" + who + "]\n" + text + "\n\n"); }
     private void appendTerminal(String text) { terminalArea.appendText(text); }
     private void log(String msg) { if (outputArea != null) outputArea.appendText(msg + "\n"); }
-    private void status(String msg) { statusLabel.setText(msg); }
+    private void status(String msg) { if (statusLabel != null) statusLabel.setText(msg); }
 
     private void updateCursor(TextArea area) {
         if (area == null) { cursorLabel.setText(""); return; }
@@ -1088,6 +1543,7 @@ public class IdeLlmDesktop extends Application {
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.S, KeyCombination.CONTROL_DOWN), this::saveCurrentTab);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.CONTROL_DOWN), this::createNewFile);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.W, KeyCombination.CONTROL_DOWN), this::closeCurrentTab);
+        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.O, KeyCombination.CONTROL_DOWN, KeyCombination.SHIFT_DOWN), this::openFolderPicker);
     }
 
     private void copyToClipboard(String text) {
@@ -1102,13 +1558,15 @@ public class IdeLlmDesktop extends Application {
 
     private HBox buildStatusBar() {
         statusLabel = new Label("Pronto");
+        statusLabel.getStyleClass().add("status-text");
         cursorLabel = new Label("Ln 1, Col 1");
-        Label right = new Label("Ollama via backend local");
-        right.getStyleClass().add("muted-label");
+        cursorLabel.getStyleClass().add("status-text");
+        Label mode = new Label("NOCTURNE");
+        mode.getStyleClass().add("status-accent");
+        Label right = new Label("Ollama local");
+        right.getStyleClass().add("status-text");
         Region sp1 = new Region(); HBox.setHgrow(sp1, Priority.ALWAYS);
-        Region sp2 = new Region(); HBox.setHgrow(sp2, Priority.ALWAYS);
-        HBox bar = new HBox(12, statusLabel, sp1, cursorLabel, sp2, right);
-        bar.setPadding(new Insets(4, 10, 4, 10));
+        HBox bar = new HBox(14, mode, new Separator(Orientation.VERTICAL), statusLabel, sp1, cursorLabel, new Separator(Orientation.VERTICAL), right);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("status-bar");
         return bar;

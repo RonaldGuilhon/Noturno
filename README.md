@@ -23,7 +23,7 @@ A arquitetura e: **Desktop JavaFX** -> **Backend Spring Boot** -> **Ollama** (lo
 - Terminal integrado (executa comandos permitidos pelo backend/whitelist).
 - Seguranca: API Key (`X-API-KEY`), CORS restrito, whitelist de comandos, protecao contra path traversal.
 - Persistencia de historico em H2.
-- Empacotamento com Docker.
+- Empacotamento com Docker e build gerando `.jar` executavel.
 
 ## Estrutura
 
@@ -44,8 +44,8 @@ ide_llm/
 
 ### Pre-requisitos
 - **Ollama** instalado e rodando: https://ollama.com/download
-- **Docker Desktop** (para subir o backend) — ou Java 8 + Maven para rodar local
-- **JDK 8+ com JavaFX** para rodar o desktop (o JDK 8 da Oracle/Temurin inclui JavaFX)
+- **Java 8+** (para rodar o `.jar`/backend) e **JDK 8+ com JavaFX** (para a IDE desktop)
+- (Opcional) **Docker Desktop** para subir o backend em container
 
 ### 1) Iniciar o Ollama (por tras)
 
@@ -61,17 +61,19 @@ Verifique:
 curl.exe http://localhost:11434/api/tags
 ```
 
-### 2) Subir o backend
+### 2) Subir o backend (opcao A: arquivo .jar gerado)
+
+Gere o artefato:
 
 ```powershell
 cd c:\Users\rsimplicio\Documents\GitHub\ide_llm
-docker compose up -d --build
+mvn -DskipTests clean package
 ```
 
-Acompanhar logs:
+Isso gera `target/de-llm-java-2.0.0.jar`. Rode:
 
 ```powershell
-docker logs -f ide_llm-backend
+java -jar target/de-llm-java-2.0.0.jar
 ```
 
 Teste rapido:
@@ -81,13 +83,33 @@ curl.exe http://localhost:8080/api/chat/status
 curl.exe -H "X-API-KEY: change-me-in-production" http://localhost:8080/api/workspace
 ```
 
-### 3) Abrir a IDE desktop
+### 2b) Subir o backend (opcao B: Docker)
+
+```powershell
+docker compose up -d --build
+docker logs -f ide_llm-backend
+```
+
+### 3) Abrir a IDE
+
+Opcao A (recomendada, um unico arquivo): o proprio `.jar` abre o frontend (IDE JavaFX) e sobe o backend por tras.
+
+```powershell
+java -jar target\de-llm-java-2.0.0.jar
+```
+
+Modos uteis:
+
+```powershell
+java -jar target\de-llm-java-2.0.0.jar --server   # so backend (sem janela)
+java -jar target\de-llm-java-2.0.0.jar --desktop  # forca abrir a IDE
+```
+
+Opcao B (dev): rodar o modulo desktop separado:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\desktop\run.ps1
 ```
-
-O script compila o desktop e inicia a aplicacao JavaFX.
 
 ### 4) Usar a IDE
 
