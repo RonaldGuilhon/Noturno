@@ -138,6 +138,8 @@ public class IdeLlmDesktop extends Application {
         workspaceLabel = new Label("Nenhuma pasta aberta");
         workspaceLabel.getStyleClass().add("workspace-pill");
         workspaceLabel.setMaxWidth(520);
+        workspaceLabel.setTooltip(new Tooltip("Clique para abrir uma pasta"));
+        workspaceLabel.setOnMouseClicked(e -> openFolderPicker());
 
         Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
 
@@ -325,6 +327,7 @@ public class IdeLlmDesktop extends Application {
 
         workspaceFooterLabel = new Label("Nenhuma pasta aberta");
         workspaceFooterLabel.getStyleClass().add("muted");
+        workspaceFooterLabel.setTooltip(new Tooltip("Pasta atual do workspace"));
         workspaceFooterLabel.setPadding(new Insets(10, 14, 12, 14));
         workspaceFooterLabel.setWrapText(true);
 
@@ -390,11 +393,11 @@ public class IdeLlmDesktop extends Application {
     }
 
     private VBox buildSettingsPanel() {
-        Label kicker = new Label("CONFIGURAÇÕES");
+        Label kicker = new Label("CONFIGURA??ES");
         kicker.getStyleClass().add("panel-kicker");
         Label title = new Label("Ambiente");
         title.getStyleClass().add("panel-title");
-        Label sub = new Label("Conexão local do backend e modelo Ollama.");
+        Label sub = new Label("Conex?o local do backend e modelo Ollama.");
         sub.getStyleClass().add("panel-sub");
         sub.setWrapText(true);
 
@@ -432,7 +435,7 @@ public class IdeLlmDesktop extends Application {
         editorTabs.getStyleClass().add("editor-tabs");
         editorTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
 
-        breadcrumbLabel = new Label("Pronto para começar");
+        breadcrumbLabel = new Label("Pronto para come?ar");
         breadcrumbLabel.getStyleClass().add("breadcrumb-text");
         Label crumbIcon = new Label("◦");
         crumbIcon.getStyleClass().add("breadcrumb-active");
@@ -696,7 +699,11 @@ public class IdeLlmDesktop extends Application {
             open.getStyleClass().addAll("ghost-btn", "small-btn");
             open.setOnAction(e -> setWorkspaceRoot(path));
             row.getChildren().addAll(icon, texts, open);
-            row.setOnMouseClicked(e -> { if (e.getClickCount() == 2) setWorkspaceRoot(path); });
+            // clique ?nico abre (mais intuitivo); bot?o tamb?m abre
+            row.setOnMouseClicked(e -> {
+                if (e.getTarget() instanceof Button) return;
+                setWorkspaceRoot(path);
+            });
             box.getChildren().add(row);
         }
     }
@@ -881,12 +888,17 @@ public class IdeLlmDesktop extends Application {
             }
             sortTree(root);
             explorer.setRoot(root);
+            explorer.refresh();
             String rootText = (rootPath != null && !rootPath.isEmpty() ? rootPath : "Workspace") + " (" + items.size() + " itens)";
             if (workspaceFooterLabel != null) workspaceFooterLabel.setText(rootText);
             if (workspaceLabel != null && rootPath != null && !rootPath.isEmpty()) workspaceLabel.setText(rootPath);
             status("Workspace atualizado (" + items.size() + " itens)");
+            // keep root label in sync, but do not recurse into refreshWorkspace()
             refreshWorkspaceRootLabel();
-        }, err -> log("[erro workspace] " + err.getMessage()));
+        }, err -> {
+            log("[erro workspace] " + err.getMessage());
+            showError("Workspace", "Falha ao carregar workspace.\n" + err.getMessage());
+        });
     }
 
     private String currentWorkspaceRoot;
@@ -913,13 +925,23 @@ public class IdeLlmDesktop extends Application {
         DirectoryChooser chooser = new DirectoryChooser();
         chooser.setTitle("Selecionar pasta do projeto");
         try {
-            if (currentWorkspaceRoot != null) {
-                File cur = new File(currentWorkspaceRoot);
+            String base = currentWorkspaceRoot;
+            if (base == null || base.trim().isEmpty()) base = workspaceLabel != null ? workspaceLabel.getText() : null;
+            if (base != null && !"Nenhuma pasta aberta".equals(base)) {
+                File cur = new File(base);
                 if (cur.exists() && cur.isDirectory()) chooser.setInitialDirectory(cur);
             }
         } catch (Exception ignored) {}
-        File selected = chooser.showDialog(editorTabs.getScene() != null ? editorTabs.getScene().getWindow() : null);
-        if (selected == null) return;
+        javafx.stage.Window owner = null;
+        try {
+            if (rootShell != null && rootShell.getScene() != null) owner = rootShell.getScene().getWindow();
+            else if (editorTabs != null && editorTabs.getScene() != null) owner = editorTabs.getScene().getWindow();
+        } catch (Exception ignored) {}
+        File selected = chooser.showDialog(owner);
+        if (selected == null) {
+            status("Abertura de pasta cancelada.");
+            return;
+        }
         setWorkspaceRoot(selected.getAbsolutePath());
     }
 
@@ -936,14 +958,33 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void setWorkspaceRoot(final String path) {
+        final String requested = path == null ? "" : path.trim();
+        if (requested.isEmpty()) {
+            showError("Abrir pasta", "Informe um caminho de pasta v?lido.");
+            return;
+        }
+        log("[workspace] solicitando abertura: " + requested);
+        // feedback imediato na UI
+        status("Abrindo pasta: " + requested);
+        if (workspaceLabel != null) workspaceLabel.setText(requested);
+        if (workspaceFooterLabel != null) workspaceFooterLabel.setText(requested);
+        if (breadcrumbLabel != null) breadcrumbLabel.setText(requested);
+        showSidePanel("explorer");
+        if (explorer != null) {
+            TreeItem<String> loadingRoot = new TreeItem<String>(shortName(requested.replace('\\', '/')));
+            loadingRoot.setExpanded(true);
+            loadingRoot.getChildren().add(new TreeItem<String>("Carregando..."));
+            explorer.setRoot(loadingRoot);
+        }
+
         runAsync("Abrindo pasta...", new Task<String>() {
             @Override protected String call() throws Exception {
-                String json = "{\"path\":" + jsonQuote(path) + "}";
+                String json = "{\"path\":" + jsonQuote(requested) + "}";
                 return httpSend(apiBase() + "/workspace/root", "POST", json, true);
             }
         }, result -> {
             String root = extractJsonString(result, "root");
-            if (root == null) root = path;
+            if (root == null || root.trim().isEmpty()) root = requested;
             currentWorkspaceRoot = root;
             terminalCwd = root; // terminal segue a pasta aberta
             // se shell real estiver ativo, muda para a pasta aberta
@@ -956,11 +997,21 @@ public class IdeLlmDesktop extends Application {
             status("Pasta aberta: " + root);
             if (workspaceLabel != null) workspaceLabel.setText(root);
             if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
-            refreshWorkspace();
+            if (breadcrumbLabel != null) breadcrumbLabel.setText(root);
             showSidePanel("explorer");
-        }, err -> showError("Erro ao abrir pasta", err.getMessage()));
+            refreshWorkspace();            // carrega ?rvore do backend para a pasta rec?m-aberta
+            refreshWorkspaceRootLabel(); // confirma root real salvo no backend
+            if (explorer != null && explorer.getRoot() != null) {
+                explorer.getRoot().setExpanded(true);
+                explorer.getSelectionModel().select(explorer.getRoot());
+                explorer.refresh();
+            }
+        }, err -> {
+            log("[erro workspace/open] " + err.getMessage());
+            showError("Erro ao abrir pasta", err.getMessage() + "\n\nVerifique se o backend est? rodando e se a pasta existe.");
+            status("Falha ao abrir pasta");
+        });
     }
-
     private void sortTree(TreeItem<String> node) {
         Collections.sort(node.getChildren(), new Comparator<TreeItem<String>>() {
             @Override public int compare(TreeItem<String> a, TreeItem<String> b) {
@@ -1017,7 +1068,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void updateBreadcrumb(String path) {
-        if (breadcrumbLabel != null) breadcrumbLabel.setText(path == null ? "Pronto para come?ar" : path.replace('/', '?').replace('\\', '?'));
+        breadcrumbLabel = new Label("Pronto para come?ar");
         if (contextChipLabel != null) {
             contextChipLabel.setText(path == null ? "Contexto: workspace" : "Contexto: " + shortName(path));
         }
