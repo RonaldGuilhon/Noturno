@@ -32,7 +32,11 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return PUBLIC_PATHS.contains(request.getRequestURI());
+        String uri = request.getRequestURI();
+        for (String p : PUBLIC_PATHS) {
+            if (uri.equals(p) || uri.endsWith(p)) return true;
+        }
+        return false;
     }
 
     @Override
