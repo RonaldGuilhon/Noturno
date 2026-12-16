@@ -1,6 +1,9 @@
 package com.ide_llm.desktop;
 
 import javafx.application.Application;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
+import javafx.util.Duration;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
@@ -12,6 +15,10 @@ import javafx.scene.control.*;
 import javafx.scene.text.Text;
 import javafx.scene.text.TextAlignment;
 import javafx.scene.text.TextFlow;
+import javafx.scene.web.WebEngine;
+import javafx.scene.web.WebView;
+import javafx.concurrent.Worker;
+import netscape.javascript.JSObject;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
@@ -36,18 +43,43 @@ import java.util.regex.Pattern;
  */
 public class IdeLlmDesktop extends Application {
 
+    private static final class EditorWidget {
+        final WebView webView;
+        final WebEngine engine;
+        final String path;
+        String lastText = "";
+        volatile String currentText = "";
+        volatile String selectedText = "";
+        volatile int caretLine = 1;
+        volatile int caretCol = 1;
+        volatile boolean ready = false;
+
+        EditorWidget(WebView webView, WebEngine engine, String path) {
+            this.webView = webView;
+            this.engine = engine;
+            this.path = path;
+        }
+    }
+
+    private static final class ExplorerEntry {
+        final String name;
+        final String type; // file|directory
+        ExplorerEntry(String name, String type) { this.name = name; this.type = type; }
+        @Override public String toString() { return name; }
+    }
+
     private static final String DEFAULT_API_BASE = "http://localhost:8080/api";
     private static final String DEFAULT_MODEL = "qwen2.5-coder:7b";
     private static final String SYSTEM_PROMPT =
             "Voc? ? o assistente de IA integrado ao ide_llm, uma IDE local especializada em desenvolvimento de software. " +
-            "Responda em portugues quando o usuario falar portugues. Seja objetivo, tecnico e pratico. " +
+            "Seja objetivo, t?cnico e pr?tico. " +
             "Voc? TEM acesso ao contexto do projeto aberto na IDE: a lista de arquivos do workspace e o arquivo atualmente aberto no editor (incluindo sele??o) podem ser enviados junto com a mensagem. " +
-            "Use esse contexto para responder sobre o projeto real do usuario. Quando o usuario perguntar sobre o projeto/workspace, baseie-se no contexto fornecido. " +
-            "Se o contexto de arquivos nao for suficiente, peca ao usuario para abrir o arquivo no editor ou diga exatamente qual arquivo precisa ver. " +
-            "Ajude com: explicacao de codigo, bugs, refatoracao, testes, arquitetura, performance, seguranca, Git e comandos. " +
-            "Quando gerar codigo, prefira codigo completo e pronto para uso. " +
+            "Use esse contexto para responder sobre o projeto real do usu?rio. Quando o usu?rio perguntar sobre o projeto/workspace, baseie-se no contexto fornecido. " +
+            "Se o contexto de arquivos n?o for suficiente, pe?a ao usu?rio para abrir o arquivo no editor ou diga exatamente qual arquivo precisa ver. " +
+            "Ajude com: explica??o de c?digo, bugs, refatora??o, testes, arquitetura, performance, seguran?a, Git e comandos. " +
+            "Quando gerar c?digo, prefira c?digo completo e pronto para uso. " +
             "Quando sugerir comandos de terminal, use blocos markdown ```bash```. " +
-            "Quando sugerir alteracoes em arquivos, indique claramente o caminho do arquivo.";
+            "Quando sugerir altera??es em arquivos, indique claramente o caminho do arquivo.";
 
     private TextField apiBaseField;
     private PasswordField apiKeyField;
@@ -73,7 +105,10 @@ public class IdeLlmDesktop extends Application {
 
     // UI state
     private BorderPane rootShell;
+    private SplitPane mainSplit;
+    private VBox aiPanel;
     private StackPane sidePanelStack;
+    private Button[] railButtons;
     private VBox explorerPanel;
     private VBox searchPanel;
     private VBox gitPanel;
@@ -84,7 +119,6 @@ public class IdeLlmDesktop extends Application {
     private Label contextChipLabel;
     private Label workspaceFooterLabel;
     private Label chatModelLabel;
-    private Label chatStatusLabel;
     private Label chatContextLabel;
     private Label ctxLangLabel;
     private VBox recentProjectsBox;
@@ -102,6 +136,10 @@ public class IdeLlmDesktop extends Application {
 
     private static final String RECENTS_FILE = System.getProperty("user.home") + File.separator + ".ide_llm_recents.txt";
 
+    private static final String PREFS_FILE = System.getProperty("user.home") + File.separator + ".ide_llm_prefs.properties";
+    private final java.util.Properties uiPrefs = new java.util.Properties();
+    private ComboBox<String> languageBox;
+
     @Override
     public void start(Stage primaryStage) {
         primaryStage.setTitle("ide_llm — Nocturne IDE");
@@ -111,9 +149,18 @@ public class IdeLlmDesktop extends Application {
         rootShell = new BorderPane();
         rootShell.getStyleClass().add("root-shell");
         rootShell.setTop(buildTop());
-        rootShell.setLeft(buildLeftRailAndPanel());
-        rootShell.setCenter(buildEditorShell());
-        rootShell.setRight(buildAiPanel());
+        Node left = buildLeftRailAndPanel();
+        Node center = buildEditorShell();
+        aiPanel = buildAiPanel();
+
+        mainSplit = new SplitPane();
+        mainSplit.setOrientation(Orientation.HORIZONTAL);
+        mainSplit.getItems().addAll(left, center, aiPanel);
+        mainSplit.setDividerPositions(0.20, 0.74);
+        SplitPane.setResizableWithParent(left, Boolean.FALSE);
+        SplitPane.setResizableWithParent(aiPanel, Boolean.FALSE);
+
+        rootShell.setCenter(mainSplit);
         rootShell.setBottom(buildStatusBar());
 
         Scene scene = new Scene(rootShell, 1520, 920);
@@ -209,7 +256,7 @@ public class IdeLlmDesktop extends Application {
         modelValue.getStyleClass().add("workspace-pill");
         modelBox.valueProperty().addListener((obs, o, n) -> {
             if (n != null) modelValue.setText(n);
-            if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
+            if (chatModelLabel != null) chatModelLabel.setText("Ollama local ? " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
         });
 
         Region sp2 = new Region(); HBox.setHgrow(sp2, Priority.ALWAYS);
@@ -218,7 +265,7 @@ public class IdeLlmDesktop extends Application {
                 openBtn, saveBtn, runBtn, homeBtn,
                 new Separator(Orientation.VERTICAL),
                 modelHint, modelValue,
-                sp2, settingsBtn);
+                sp2);
         commandBar.setAlignment(Pos.CENTER_LEFT);
         commandBar.getStyleClass().add("command-bar");
 
@@ -262,14 +309,15 @@ public class IdeLlmDesktop extends Application {
         navGit.setOnAction(e -> showSidePanel("git"));
         navExt.setOnAction(e -> showSidePanel("extensions"));
         navProj.setOnAction(e -> showSidePanel("projects"));
-        navAi.setOnAction(e -> { rootShell.setRight(buildAiPanelOrShow()); });
+        navAi.setOnAction(e -> showAiPanel());
         navSettings.setOnAction(e -> showSidePanel("settings"));
 
         rail.getChildren().addAll(navExplorer, navSearch, navGit, navExt, navProj, navAi, grow, navSettings);
         // store refs by userData
         navExplorer.setUserData("explorer"); navSearch.setUserData("search"); navGit.setUserData("git");
         navExt.setUserData("extensions"); navProj.setUserData("projects"); navAi.setUserData("ai"); navSettings.setUserData("settings");
-        rail.setUserData(new Button[]{navExplorer, navSearch, navGit, navExt, navProj, navAi, navSettings});
+        railButtons = new Button[]{navExplorer, navSearch, navGit, navExt, navProj, navAi, navSettings};
+        rail.setUserData(railButtons);
 
         explorerPanel = buildExplorerPanel();
         searchPanel = buildPlaceholderPanel("BUSCA", "Busca no projeto", "A busca global no workspace sera conectada aqui. Use o Explorador e o Terminal (grep) enquanto isso.", "Abrir terminal", () -> { showBottomDock(); terminalInput.requestFocus(); });
@@ -306,9 +354,7 @@ public class IdeLlmDesktop extends Application {
         setPanelVisible(projectsPanel, "projects".equals(name));
         setPanelVisible(settingsPanel, "settings".equals(name));
         // update rail styles
-        HBox left = (HBox) rootShell.getLeft();
-        VBox rail = (VBox) left.getChildren().get(0);
-        Button[] btns = (Button[]) rail.getUserData();
+        Button[] btns = railButtons;
         if (btns != null) {
             for (Button b : btns) {
                 b.getStyleClass().remove("rail-btn-active");
@@ -414,18 +460,36 @@ public class IdeLlmDesktop extends Application {
         kicker.getStyleClass().add("panel-kicker");
         Label title = new Label("Ambiente");
         title.getStyleClass().add("panel-title");
-        Label sub = new Label("Conex?o local do backend e modelo Ollama.");
+        Label sub = new Label("Conex?o local do backend, modelo Ollama e prefer?ncias do chat.");
         sub.getStyleClass().add("panel-sub");
         sub.setWrapText(true);
+
+        languageBox = new ComboBox<String>();
+        languageBox.getItems().addAll("Portugu?s (pt-BR)", "English (en)");
+        languageBox.setValue("en".equals(chatLanguage()) ? "English (en)" : "Portugu?s (pt-BR)");
+        languageBox.setMaxWidth(Double.MAX_VALUE);
+        languageBox.valueProperty().addListener((obs, o, n) -> {
+            String lang = (n != null && n.toLowerCase().contains("english")) ? "en" : "pt-BR";
+            uiPrefs.setProperty("chat.language", lang);
+            saveUiPrefs();
+            log("[config] idioma da IA: " + ("en".equals(lang) ? "English" : "Portugu?s (pt-BR)"));
+            status("Idioma da IA: " + ("en".equals(lang) ? "English" : "Portugu?s (pt-BR)"));
+        });
+
+        Label langHint = new Label("For?a o idioma das respostas da IA (recomendado: Portugu?s pt-BR).");
+        langHint.getStyleClass().add("muted");
+        langHint.setWrapText(true);
 
         GridPane grid = new GridPane();
         grid.setHgap(10); grid.setVgap(10);
         grid.add(new Label("API base"), 0, 0); grid.add(apiBaseField, 1, 0);
         grid.add(new Label("API key"), 0, 1); grid.add(apiKeyField, 1, 1);
         grid.add(new Label("Modelo"), 0, 2); grid.add(modelBox, 1, 2);
+        grid.add(new Label("Idioma da IA"), 0, 3); grid.add(languageBox, 1, 3);
         GridPane.setHgrow(apiBaseField, Priority.ALWAYS);
         GridPane.setHgrow(apiKeyField, Priority.ALWAYS);
         GridPane.setHgrow(modelBox, Priority.ALWAYS);
+        GridPane.setHgrow(languageBox, Priority.ALWAYS);
 
         Button test = new Button("Testar conex?o");
         test.getStyleClass().add("primary-cta");
@@ -438,7 +502,7 @@ public class IdeLlmDesktop extends Application {
         hint.getStyleClass().add("muted");
         hint.setWrapText(true);
 
-        VBox content = new VBox(12, kicker, title, sub, new Separator(), grid, new HBox(8, test, refreshModels), hint);
+        VBox content = new VBox(12, kicker, title, sub, new Separator(), grid, langHint, new HBox(8, test, refreshModels), hint);
         content.setPadding(new Insets(18));
         VBox box = new VBox(content);
         box.getStyleClass().add("side-panel");
@@ -486,41 +550,26 @@ public class IdeLlmDesktop extends Application {
         updateBreadcrumb(null);
     }
 
-    private VBox buildAiPanelOrShow() {
-        if (rootShell.getRight() instanceof VBox) return (VBox) rootShell.getRight();
-        VBox p = buildAiPanel();
-        rootShell.setRight(p);
-        return p;
+    private void showAiPanel() {
+        if (mainSplit == null) return;
+        if (aiPanel == null) aiPanel = buildAiPanel();
+        if (!mainSplit.getItems().contains(aiPanel)) {
+            mainSplit.getItems().add(aiPanel);
+            mainSplit.setDividerPositions(0.20, 0.74);
+            SplitPane.setResizableWithParent(aiPanel, Boolean.FALSE);
+        }
     }
 
     private VBox buildAiPanel() {
-        Label kicker = new Label("LOCAL AI ASSISTANT");
+        Label kicker = new Label("ASSISTENTE DE C?DIGO");
         kicker.getStyleClass().add("panel-kicker");
-        Label title = new Label("Intelig\u00eancia de c\u00f3digo");
+        Label title = new Label("Intelig?ncia de c?digo");
         title.getStyleClass().add("ai-title");
-        chatModelLabel = new Label("Ollama local \u00b7 " + safeModelName());
+        chatModelLabel = new Label("Ollama local ? " + safeModelName());
         chatModelLabel.getStyleClass().add("ai-sub");
         VBox titleBox = new VBox(2, kicker, title, chatModelLabel);
 
-        Button newChatBtn = new Button("\uFF0B");
-        newChatBtn.getStyleClass().add("icon-btn");
-        newChatBtn.setTooltip(new Tooltip("Nova conversa"));
-        newChatBtn.setOnAction(e -> { conversation.clear(); clearChat(); status("Nova conversa iniciada"); log("Chat limpo."); updateChatContextChip(); });
-
-        Button settingsBtn = new Button("\u2699");
-        settingsBtn.getStyleClass().add("icon-btn");
-        settingsBtn.setTooltip(new Tooltip("Configura\u00e7\u00f5es do modelo/backend"));
-        settingsBtn.setOnAction(e -> showSidePanel("settings"));
-
-        // indicador real de conexao (pill)
-        chatStatusLabel = new Label("Verificando\u2026");
-        chatStatusLabel.getStyleClass().add("chat-status-pill");
-        chatStatusLabel.setTooltip(new Tooltip("Estado real da conex\u00e3o com backend/Ollama"));
-        if (ollamaLabel != null) syncChatStatusStyle();
-
-        Region headSpacer = new Region();
-        HBox.setHgrow(headSpacer, Priority.ALWAYS);
-        HBox headTop = new HBox(8, titleBox, headSpacer, newChatBtn, settingsBtn, chatStatusLabel);
+        HBox headTop = new HBox(titleBox);
         headTop.setAlignment(Pos.CENTER_LEFT);
 
         // cartao de contexto (arquivo em contexto + linguagem)
@@ -566,8 +615,11 @@ public class IdeLlmDesktop extends Application {
         VBox.setVgrow(chatStack, Priority.ALWAYS);
 
         promptArea = new TextArea();
-        promptArea.setPromptText("Pergunte sobre seu c\u00f3digo...");
-        promptArea.setPrefRowCount(3);
+        promptArea.setPromptText("Pergunte sobre seu c?digo...");
+        promptArea.setPrefRowCount(5);
+        promptArea.setMinHeight(120);
+        promptArea.setPrefHeight(130);
+        promptArea.setMaxHeight(180);
         promptArea.setWrapText(true);
         promptArea.getStyleClass().add("prompt-input");
         promptArea.setOnKeyPressed(e -> {
@@ -577,8 +629,8 @@ public class IdeLlmDesktop extends Application {
             }
         });
 
-        sendButton = new Button("Enviar \u2191");
-        sendButton.getStyleClass().add("primary-cta");
+        sendButton = new Button("Enviar ?");
+        sendButton.getStyleClass().addAll("primary-cta", "send-btn");
         sendButton.setTooltip(new Tooltip("Enviar prompt (Enter)"));
         sendButton.setDefaultButton(false);
         sendButton.setOnAction(e -> sendChat());
@@ -738,6 +790,55 @@ public class IdeLlmDesktop extends Application {
         return card;
     }
 
+    // --------------------- Preferences / language ---------------------
+
+    private void loadUiPrefs() {
+        uiPrefs.clear();
+        File f = new File(PREFS_FILE);
+        if (!f.exists()) {
+            uiPrefs.setProperty("chat.language", "pt-BR");
+            return;
+        }
+        FileInputStream in = null;
+        try {
+            in = new FileInputStream(f);
+            uiPrefs.load(in);
+        } catch (Exception ignored) {
+        } finally {
+            try { if (in != null) in.close(); } catch (Exception ignored) {}
+        }
+        if (uiPrefs.getProperty("chat.language") == null) uiPrefs.setProperty("chat.language", "pt-BR");
+    }
+
+    private void saveUiPrefs() {
+        FileOutputStream out = null;
+        try {
+            File f = new File(PREFS_FILE);
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            out = new FileOutputStream(f);
+            uiPrefs.store(out, "ide_llm UI preferences");
+        } catch (Exception e) {
+            log("[prefs] falha ao salvar: " + e.getMessage());
+        } finally {
+            try { if (out != null) out.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private String chatLanguage() {
+        String v = uiPrefs.getProperty("chat.language", "pt-BR");
+        return "en".equalsIgnoreCase(v) ? "en" : "pt-BR";
+    }
+
+    private String chatLanguageInstruction() {
+        if ("en".equals(chatLanguage())) {
+            return "LANGUAGE INSTRUCTION: Reply in English by default.\n";
+        }
+        return "INSTRU??O DE IDIOMA (OBRIGAT?RIA): Responda SEMPRE em Portugu?s do Brasil (pt-BR), mesmo que a pergunta, o c?digo, logs, erros ou trechos colados estejam em ingl?s. "
+                + "Mantenha em ingl?s apenas identificadores de c?digo, nomes de arquivos, comandos, chaves/valores literais quando necess?rio. "
+                + "As explica??es, t?tulos, listas e coment?rios da resposta devem ser em pt-BR.\n";
+    }
+
     private void loadRecents() {
         if (recentProjectsBox != null) loadRecentsInto(recentProjectsBox);
         if (recentProjectsBoxHome != null) loadRecentsInto(recentProjectsBoxHome);
@@ -868,18 +969,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void syncChatStatusStyle() {
-        if (chatStatusLabel == null || ollamaLabel == null) return;
-        chatStatusLabel.getStyleClass().removeAll("chat-status-ok", "chat-status-off", "chat-status-err", "chat-status-pill-ok", "chat-status-pill-off", "chat-status-pill-err");
-        if (ollamaLabel.getStyleClass().contains("conn-ok")) {
-            chatStatusLabel.setText("Online");
-            chatStatusLabel.getStyleClass().addAll("chat-status-ok", "chat-status-pill-ok");
-        } else if (ollamaLabel.getStyleClass().contains("conn-err")) {
-            chatStatusLabel.setText("Offline");
-            chatStatusLabel.getStyleClass().addAll("chat-status-err", "chat-status-pill-err");
-        } else {
-            chatStatusLabel.setText("Ollama off");
-            chatStatusLabel.getStyleClass().addAll("chat-status-off", "chat-status-pill-off");
-        }
+        // status visual do chat removido (topo principal j? exibe conex?o)
     }
 
     /** Nome legivel da linguagem a partir da extensao do arquivo. */
@@ -1358,8 +1448,12 @@ public class IdeLlmDesktop extends Application {
         final String currentContent = getCurrentEditorText();
         final String selected = getSelectedEditorText();
         final String rootCached = currentWorkspaceRoot;
-        promptArea.clear();
+        // mant?m o tamanho do campo est?vel (n?o encolhe ap?s envio)
         addUserMessage(prompt);
+        promptArea.clear();
+        promptArea.setPrefRowCount(5);
+        promptArea.setMinHeight(120);
+        promptArea.setPrefHeight(130);
         Map<String, String> userMsg = new HashMap<String, String>();
         userMsg.put("role", "user");
         userMsg.put("content", prompt);
@@ -1374,6 +1468,7 @@ public class IdeLlmDesktop extends Application {
 
         final String apiBaseNow = apiBase();
         final String apiKeyNow = apiKey();
+        final String languageInstruction = chatLanguageInstruction();
         final Task<String> task = new Task<String>() {
             @Override protected String call() throws Exception {
                 String context = buildWorkspaceContext(apiBaseNow, apiKeyNow, rootCached, currentPath, currentContent, selected);
@@ -1383,7 +1478,7 @@ public class IdeLlmDesktop extends Application {
                 json.append("\"model\":").append(jsonQuote(model)).append(",");
                 json.append("\"messages\":[");
                 // system prompt + contexto do projeto + ultimas mensagens
-                json.append("{\"role\":\"system\",\"content\":").append(jsonQuote(SYSTEM_PROMPT)).append("}");
+                json.append("{\"role\":\"system\",\"content\":").append(jsonQuote(languageInstruction + SYSTEM_PROMPT)).append("}");
                 if (context != null && !context.isEmpty()) {
                     json.append(",{\"role\":\"system\",\"content\":").append(jsonQuote(context)).append("}");
                 }
@@ -1412,8 +1507,11 @@ public class IdeLlmDesktop extends Application {
             if (!commands.isEmpty()) {
                 appendTerminal("[sugest?es da IA]\n" + join(commands, "\n") + "\n");
             }
-            sendButton.setText("Enviar");
+            sendButton.setText("Enviar ?");
             sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
+            promptArea.setPrefRowCount(5);
+            promptArea.setMinHeight(120);
+            promptArea.setPrefHeight(130);
             status("Resposta recebida");
             log("[chat] resposta recebida (" + response.length() + " chars)");
             updateChatContextChip();
@@ -1424,8 +1522,11 @@ public class IdeLlmDesktop extends Application {
             addErrorMessage("N?o foi poss?vel obter resposta do assistente.\n\n" + msg +
                     "\n\nVerifique se o backend est? rodando, se o Ollama est? ativo e se o modelo selecionado est? instalado.");
             log("[erro chat] " + msg);
-            sendButton.setText("Enviar");
+            sendButton.setText("Enviar ?");
             sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
+            promptArea.setPrefRowCount(5);
+            promptArea.setMinHeight(120);
+            promptArea.setPrefHeight(130);
             status("Erro no chat");
         });
     }
@@ -1797,7 +1898,6 @@ public class IdeLlmDesktop extends Application {
                 ollamaLabel.getStyleClass().add("conn-err");
                 status("Sem conex?o");
             }
-            if (chatStatusLabel != null) { syncChatStatusStyle(); }
             if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + safeModelName());
             updateChatContextChip();
             log("[status] " + (msg != null ? msg : raw));
@@ -1809,15 +1909,13 @@ public class IdeLlmDesktop extends Application {
                 ollamaLabel.setText("Backend conectado");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-off");
-                if (chatStatusLabel != null) { syncChatStatusStyle(); }
-                status("Backend conectado (status do Ollama indispon?vel)");
+                    status("Backend conectado (status do Ollama indispon?vel)");
                 log("[status] fallback workspace/root ok");
             }, err2 -> {
                 ollamaLabel.setText("Sem conex?o");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-err");
-                if (chatStatusLabel != null) { syncChatStatusStyle(); }
-                log("[erro status] " + err.getMessage());
+                    log("[erro status] " + err.getMessage());
                 status("Erro de conex?o");
             });
         });
@@ -2237,14 +2335,32 @@ public class IdeLlmDesktop extends Application {
     private void showTyping() {
         if (chatMessages == null) return;
         hideTyping();
-        HBox bubble = new HBox(8);
+        HBox bubble = new HBox(10);
         bubble.setAlignment(Pos.CENTER_LEFT);
         bubble.getStyleClass().addAll("msg", "msg-assistant", "msg-typing");
-        Label dots = new Label("\u25CF \u25CF \u25CF");
-        dots.getStyleClass().add("typing-dots");
-        Label txt = new Label("IA est\u00e1 pensando\u2026");
+
+        ProgressIndicator pi = new ProgressIndicator();
+        pi.setPrefSize(16, 16);
+        pi.setMaxSize(16, 16);
+        pi.getStyleClass().add("typing-indicator");
+
+        Label txt = new Label("Pensando");
         txt.getStyleClass().add("typing-text");
-        bubble.getChildren().addAll(dots, txt);
+
+        Label dots = new Label("...");
+        dots.getStyleClass().add("typing-dots");
+
+        final Timeline tl = new Timeline(
+                new KeyFrame(Duration.ZERO, e -> dots.setText(".")),
+                new KeyFrame(Duration.millis(350), e -> dots.setText("..")),
+                new KeyFrame(Duration.millis(700), e -> dots.setText("...")),
+                new KeyFrame(Duration.millis(1050))
+        );
+        tl.setCycleCount(Timeline.INDEFINITE);
+        tl.play();
+        bubble.setUserData(tl);
+
+        bubble.getChildren().addAll(pi, txt, dots);
         chatTypingNode = bubble;
         chatMessages.getChildren().add(bubble);
         scrollChatToBottom();
@@ -2252,6 +2368,9 @@ public class IdeLlmDesktop extends Application {
 
     private void hideTyping() {
         if (chatMessages != null && chatTypingNode != null) {
+            if (chatTypingNode.getUserData() instanceof Timeline) {
+                ((Timeline) chatTypingNode.getUserData()).stop();
+            }
             chatMessages.getChildren().remove(chatTypingNode);
             chatTypingNode = null;
         }

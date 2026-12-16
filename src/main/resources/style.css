@@ -120,6 +120,24 @@
 .primary-cta:hover { -fx-background-color: #ffd86a; }
 .primary-cta:pressed { -fx-background-color: #eabf3a; }
 
+.send-btn {
+    -fx-background-color: #f5c84c;
+    -fx-text-fill: #141414;
+    -fx-font-weight: 800;
+    -fx-padding: 9 18 9 18;
+    -fx-background-radius: 10;
+    -fx-border-color: transparent;
+    -fx-border-radius: 10;
+}
+.send-btn:hover { -fx-background-color: #ffd86a; }
+.send-btn:pressed { -fx-background-color: #eabf3a; }
+.send-btn:disabled {
+    -fx-background-color: #3a3420;
+    -fx-text-fill: #a89a6a;
+    -fx-border-color: #5a4f2a;
+    -fx-opacity: 1.0;
+}
+
 .ghost-btn {
     -fx-background-color: #181b22;
     -fx-text-fill: #dfe3ea;
@@ -133,7 +151,7 @@
 .ghost-btn:hover { -fx-background-color: #20242d; -fx-border-color: #3a4150; }
 .ghost-btn:pressed { -fx-background-color: #15181e; }
 
-.small-btn { -fx-padding: 6 10 6 10; -fx-font-size: 11px; -fx-background-radius: 8; -fx-border-radius: 8; }
+.small-btn { -fx-padding: 5 9 5 9; -fx-font-size: 10px; -fx-background-radius: 8; -fx-border-radius: 8; }
 
 /* ---- Activity rail ---- */
 .activity-rail {
@@ -344,6 +362,117 @@
 .ai-title { -fx-text-fill: #f3f4f7; -fx-font-size: 16px; -fx-font-weight: 800; }
 .ai-sub { -fx-text-fill: #8e95a2; -fx-font-size: 11px; }
 
+/* header icon buttons */
+.icon-btn {
+    -fx-background-color: transparent;
+    -fx-text-fill: #9aa1ad;
+    -fx-font-size: 14px;
+    -fx-padding: 5 10 5 10;
+    -fx-background-radius: 9;
+    -fx-border-color: #2a2f39;
+    -fx-border-radius: 9;
+    -fx-cursor: hand;
+}
+.icon-btn:hover { -fx-background-color: #1c2028; -fx-text-fill: #f0f2f5; -fx-border-color: #3a4150; }
+
+/* connection pill inside the AI panel header */
+.chat-status-pill {
+    -fx-padding: 5 13 5 13;
+    -fx-background-radius: 999;
+    -fx-border-radius: 999;
+    -fx-border-width: 1;
+    -fx-font-size: 11px;
+    -fx-font-weight: 700;
+}
+.chat-status-pill-ok { -fx-background-color: rgba(52,211,153,0.12); -fx-border-color: rgba(52,211,153,0.30); }
+.chat-status-pill-off { -fx-background-color: #171a20; -fx-border-color: #2a2f39; }
+.chat-status-pill-err { -fx-background-color: rgba(248,113,113,0.10); -fx-border-color: rgba(248,113,113,0.28); }
+
+/* context card */
+.ctx-card {
+    -fx-background-color: #161920;
+    -fx-background-radius: 12;
+    -fx-border-color: #252a33;
+    -fx-border-radius: 12;
+    -fx-padding: 10 12 10 12;
+}
+.ctx-icon {
+    -fx-text-fill: #f5c84c;
+    -fx-font-family: "Consolas", "JetBrains Mono", monospace;
+    -fx-font-size: 11px;
+    -fx-font-weight: 800;
+    -fx-background-color: rgba(245,200,76,0.10);
+    -fx-background-radius: 9;
+    -fx-border-color: rgba(245,200,76,0.20);
+    -fx-border-radius: 9;
+    -fx-padding: 6 9 6 9;
+}
+.ctx-file { -fx-text-fill: #f3f4f7; -fx-font-size: 12px; -fx-font-weight: 800; }
+.ctx-sub { -fx-text-fill: #8e95a2; -fx-font-size: 10px; }
+.ctx-lang { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
+
+/* prompt shell */
+.prompt-shell {
+    -fx-background-color: #15181f;
+    -fx-background-radius: 14;
+    -fx-border-color: #2a2f39;
+    -fx-border-radius: 14;
+    -fx-padding: 10;
+}
+.prompt-input {
+    -fx-background-color: transparent;
+    -fx-control-inner-background: transparent;
+    -fx-text-fill: #eef1f5;
+    -fx-prompt-text-fill: #727a87;
+    -fx-font-size: 12px;
+    -fx-background-insets: 0;
+    -fx-border-color: transparent;
+    -fx-padding: 2;
+    -fx-highlight-fill: rgba(245,200,76,0.25);
+}
+.prompt-input .content { -fx-background-color: transparent; -fx-background-radius: 0; }
+.ctx-active { -fx-text-fill: #a6adb8; -fx-font-size: 11px; }
+.prompt-hint { -fx-text-fill: #727a87; -fx-font-size: 10px; }
+
+/* floating "go to bottom" button */
+.scroll-bottom-btn {
+    -fx-background-color: #20242d;
+    -fx-text-fill: #eef1f5;
+    -fx-font-size: 13px;
+    -fx-padding: 6 11 6 11;
+    -fx-background-radius: 999;
+    -fx-border-color: #3a4150;
+    -fx-border-radius: 999;
+    -fx-cursor: hand;
+}
+.scroll-bottom-btn:hover { -fx-background-color: #2a2f39; -fx-text-fill: #f5c84c; }
+
+/* assistant message header */
+.msg-avatar {
+    -fx-text-fill: #141414;
+    -fx-font-size: 11px;
+    -fx-font-weight: 800;
+    -fx-background-color: #f5c84c;
+    -fx-background-radius: 999;
+    -fx-padding: 4 6 4 6;
+    -fx-min-width: 22px;
+    -fx-alignment: center;
+}
+.msg-author-assistant { -fx-text-fill: #f0f2f5; -fx-font-size: 12px; -fx-font-weight: 800; }
+
+/* quick action chips */
+.quick-chip {
+    -fx-background-radius: 999;
+    -fx-border-radius: 999;
+    -fx-padding: 3 8 3 8;
+    -fx-font-size: 10px;
+    -fx-min-height: 24px;
+}
+.quick-chip:hover { -fx-background-color: rgba(245,200,76,0.10); -fx-text-fill: #f5d57a; -fx-border-color: rgba(245,200,76,0.30); }
+
+/* code block wrap toggle active */
+.code-btn-active { -fx-text-fill: #f5c84c; -fx-border-color: rgba(245,200,76,0.40); -fx-background-color: rgba(245,200,76,0.10); }
+
 .chat-status-row { -fx-padding: 2 0 0 0; }
 .status-dot { -fx-text-fill: #6ee7b7; -fx-font-size: 10px; }
 .chat-status-text { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
@@ -466,8 +595,10 @@
 .msg-action:hover { -fx-background-color: #232833; -fx-text-fill: #f0f2f5; }
 .msg-footer { -fx-padding: 4 0 0 0; }
 
-.typing-dots { -fx-text-fill: #f5c84c; -fx-font-size: 10px; }
-.typing-text { -fx-text-fill: #8e95a2; -fx-font-size: 11px; }
+.typing-dots { -fx-text-fill: #f5c84c; -fx-font-size: 13px; -fx-font-weight: 800; -fx-min-width: 18px; }
+.typing-text { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
+.typing-indicator { -fx-progress-color: #f5c84c; -fx-min-width: 16px; -fx-min-height: 16px; }
+.msg-typing { -fx-padding: 10 12 10 12; }
 
 /* ---- Markdown ---- */
 .md-root { -fx-background-color: transparent; }
@@ -530,6 +661,76 @@
     -fx-padding: 0;
 }
 .code-lines .content { -fx-background-color: #101318; }
+
+/* ---- Code block (TextFlow + syntax highlighting) ---- */
+.code-flow {
+    -fx-font-family: "Consolas", "JetBrains Mono", "Cascadia Mono", monospace;
+    -fx-font-size: 12px;
+    -fx-padding: 10 12 12 12;
+    -fx-background-color: #0c0e12;
+    -fx-background-radius: 0 0 12 12;
+}
+.code-scroll {
+    -fx-background-color: transparent;
+    -fx-background-radius: 0 0 12 12;
+}
+.code-scroll > .viewport { -fx-background-color: transparent; }
+.code-scroll .scroll-bar:vertical { -fx-pref-width: 10; }
+.code-scroll .scroll-bar:horizontal { -fx-pref-height: 10; }
+
+.code-ln { -fx-fill: #5b6270; }
+.code-tok { -fx-fill: #d7dbe3; }
+.code-tok-kw { -fx-fill: #c792ea; }
+.code-tok-str { -fx-fill: #a5d6a7; }
+.code-tok-num { -fx-fill: #f0b27a; }
+.code-tok-com { -fx-fill: #6b7280; }
+.code-tok-fn { -fx-fill: #82aaff; }
+.code-tok-cls { -fx-fill: #ffcb6b; }
+.code-tok-var { -fx-fill: #7fdbca; }
+.code-tok-ann { -fx-fill: #f5c84c; }
+.code-tok-op { -fx-fill: #89ddff; }
+.code-tok-key { -fx-fill: #82aaff; }
+.code-tok-tag { -fx-fill: #f07178; }
+.code-tok-attr { -fx-fill: #ffcb6b; }
+
+/* ---- Markdown (extras) ---- */
+.md-italic { -fx-fill: #dce0e8; -fx-font-size: 12px; -fx-font-style: italic; }
+.md-link { -fx-fill: #6cb6ff; }
+.md-quote {
+    -fx-border-color: #f5c84c;
+    -fx-border-width: 0 0 0 3;
+    -fx-padding: 2 0 2 10;
+    -fx-background-color: rgba(245,200,76,0.05);
+}
+.md-hr {
+    -fx-background-color: #2a2f39;
+    -fx-pref-height: 1;
+    -fx-min-height: 1;
+    -fx-max-height: 1;
+    -fx-padding: 6 0 6 0;
+}
+.md-table {
+    -fx-background-color: #12151b;
+    -fx-background-radius: 8;
+    -fx-border-color: #252a33;
+    -fx-border-radius: 8;
+    -fx-border-width: 1;
+    -fx-hgap: 0;
+    -fx-vgap: 0;
+    -fx-padding: 0;
+}
+.md-th {
+    -fx-padding: 6 10 6 10;
+    -fx-background-color: #171b22;
+    -fx-border-color: #252a33;
+    -fx-border-width: 0 0 1 0;
+}
+.md-td {
+    -fx-padding: 6 10 6 10;
+    -fx-border-color: #1e222a;
+    -fx-border-width: 0 0 1 0;
+}
+.md-th .md-text, .md-th .md-bold, .md-th .md-italic { -fx-fill: #f3f4f7; -fx-font-weight: 800; }
 
 /* ---- Command chips ---- */
 .cmd-chips-label { -fx-text-fill: #8e95a2; -fx-font-size: 10px; -fx-font-weight: 800; }

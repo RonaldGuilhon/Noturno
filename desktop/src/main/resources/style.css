@@ -120,6 +120,24 @@
 .primary-cta:hover { -fx-background-color: #ffd86a; }
 .primary-cta:pressed { -fx-background-color: #eabf3a; }
 
+.send-btn {
+    -fx-background-color: #f5c84c;
+    -fx-text-fill: #141414;
+    -fx-font-weight: 800;
+    -fx-padding: 9 18 9 18;
+    -fx-background-radius: 10;
+    -fx-border-color: transparent;
+    -fx-border-radius: 10;
+}
+.send-btn:hover { -fx-background-color: #ffd86a; }
+.send-btn:pressed { -fx-background-color: #eabf3a; }
+.send-btn:disabled {
+    -fx-background-color: #3a3420;
+    -fx-text-fill: #a89a6a;
+    -fx-border-color: #5a4f2a;
+    -fx-opacity: 1.0;
+}
+
 .ghost-btn {
     -fx-background-color: #181b22;
     -fx-text-fill: #dfe3ea;
@@ -133,7 +151,7 @@
 .ghost-btn:hover { -fx-background-color: #20242d; -fx-border-color: #3a4150; }
 .ghost-btn:pressed { -fx-background-color: #15181e; }
 
-.small-btn { -fx-padding: 6 10 6 10; -fx-font-size: 11px; -fx-background-radius: 8; -fx-border-radius: 8; }
+.small-btn { -fx-padding: 5 9 5 9; -fx-font-size: 10px; -fx-background-radius: 8; -fx-border-radius: 8; }
 
 /* ---- Activity rail ---- */
 .activity-rail {
@@ -443,7 +461,13 @@
 .msg-author-assistant { -fx-text-fill: #f0f2f5; -fx-font-size: 12px; -fx-font-weight: 800; }
 
 /* quick action chips */
-.quick-chip { -fx-background-radius: 999; -fx-border-radius: 999; -fx-padding: 6 12 6 12; }
+.quick-chip {
+    -fx-background-radius: 999;
+    -fx-border-radius: 999;
+    -fx-padding: 3 8 3 8;
+    -fx-font-size: 10px;
+    -fx-min-height: 24px;
+}
 .quick-chip:hover { -fx-background-color: rgba(245,200,76,0.10); -fx-text-fill: #f5d57a; -fx-border-color: rgba(245,200,76,0.30); }
 
 /* code block wrap toggle active */
@@ -571,8 +595,10 @@
 .msg-action:hover { -fx-background-color: #232833; -fx-text-fill: #f0f2f5; }
 .msg-footer { -fx-padding: 4 0 0 0; }
 
-.typing-dots { -fx-text-fill: #f5c84c; -fx-font-size: 10px; }
-.typing-text { -fx-text-fill: #8e95a2; -fx-font-size: 11px; }
+.typing-dots { -fx-text-fill: #f5c84c; -fx-font-size: 13px; -fx-font-weight: 800; -fx-min-width: 18px; }
+.typing-text { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
+.typing-indicator { -fx-progress-color: #f5c84c; -fx-min-width: 16px; -fx-min-height: 16px; }
+.msg-typing { -fx-padding: 10 12 10 12; }
 
 /* ---- Markdown ---- */
 .md-root { -fx-background-color: transparent; }
