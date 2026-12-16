@@ -90,9 +90,9 @@ docker compose up -d --build
 docker logs -f ide_llm-backend
 ```
 
-### 3) Abrir a IDE
+### 3) Abrir a IDE (cliente desktop JavaFX)
 
-Opcao A (recomendada, um unico arquivo): o proprio `.jar` abre o frontend (IDE JavaFX) e sobe o backend por tras.
+O `.jar` inclui a IDE desktop. Em um JDK com JavaFX (ex.: JDK 8), rodar o jar abre a janela e sobe o backend por tras:
 
 ```powershell
 java -jar target\de-llm-java-2.0.0.jar
@@ -102,14 +102,16 @@ Modos uteis:
 
 ```powershell
 java -jar target\de-llm-java-2.0.0.jar --server   # so backend (sem janela)
-java -jar target\de-llm-java-2.0.0.jar --desktop  # forca abrir a IDE
+java -jar target\de-llm-java-2.0.0.jar --desktop   # forca abrir a IDE
 ```
 
-Opcao B (dev): rodar o modulo desktop separado:
+Se o JavaFX nao estiver disponivel (JDK 11+), o jar sobe apenas o backend. Nesse caso, compile/rode o modulo desktop separado:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\desktop\run.ps1
 ```
+
+> A IDE desktop so e incluida no jar quando o build roda no **JDK 8** (perfil `bundle-desktop` do `pom.xml`). No **JDK 17** (Docker/CI) o build gera apenas o backend, pois o JavaFX nao vem embutido.
 
 ### 4) Usar a IDE
 
@@ -193,7 +195,7 @@ Todas as rotas tem prefixo `/api`.
 
 ## Seguranca
 
-- Autenticacao por header `X-API-KEY` (rotas publicas: `/api/chat/status`, `/api/chat/models`, `/api/actuator/health`).
+- Autenticacao por header `X-API-KEY` (rotas publicas: `/api/chat/status`, `/api/chat/models`).
 - CORS restrito a origens locais configuradas.
 - Whitelist de comandos para `/api/exec` (comandos perigosos bloqueados).
 - Validacao de path para evitar path traversal no workspace.

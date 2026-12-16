@@ -32,7 +32,7 @@ public class SecurityConfig {
             .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .cors(cors -> cors.configurationSource(corsConfigurationSource()))
             .authorizeHttpRequests(auth -> auth
-                .antMatchers("/actuator/health", "/chat/status", "/chat/models").permitAll()
+                .antMatchers("/chat/status", "/chat/models").permitAll()
                 .anyRequest().authenticated()
             )
             .addFilterBefore(new ApiKeyFilter(apiKey), UsernamePasswordAuthenticationFilter.class);

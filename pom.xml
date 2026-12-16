@@ -98,4 +98,57 @@
         </plugins>
     </build>
 
+    <profiles>
+        <!--
+          Inclui o cliente desktop (JavaFX) no jar SOMENTE quando o build roda no JDK 8,
+          onde o JavaFX e embutido na JVM. Em JDKs 11+ (Docker/CI) o codigo desktop fica
+          de fora, evitando "package javafx.application does not exist".
+          O launcher em IdeLlmApplication usa reflection e cai para modo servidor quando
+          o desktop nao esta presente.
+        -->
+        <profile>
+            <id>bundle-desktop</id>
+            <activation>
+                <jdk>1.8</jdk>
+            </activation>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.codehaus.mojo</groupId>
+                        <artifactId>build-helper-maven-plugin</artifactId>
+                        <version>3.3.0</version>
+                        <executions>
+                            <execution>
+                                <id>add-desktop-source</id>
+                                <phase>generate-sources</phase>
+                                <goals>
+                                    <goal>add-source</goal>
+                                </goals>
+                                <configuration>
+                                    <sources>
+                                        <source>desktop/src/main/java</source>
+                                    </sources>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>add-desktop-resources</id>
+                                <phase>generate-resources</phase>
+                                <goals>
+                                    <goal>add-resource</goal>
+                                </goals>
+                                <configuration>
+                                    <resources>
+                                        <resource>
+                                            <directory>desktop/src/main/resources</directory>
+                                        </resource>
+                                    </resources>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+
 </project>

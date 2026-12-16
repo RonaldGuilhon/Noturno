@@ -18,14 +18,10 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 
     private static final String API_KEY_HEADER = "X-API-KEY";
 
-    /** Rotas publicas (nao exigem a chave) - mesmas do SecurityConfig. */
+    /** Rotas publicas (nao exigem a chave) - mesmas do SecurityConfig, sem o context-path. */
     private static final List<String> PUBLIC_PATHS = Arrays.asList(
-            "/actuator/health",
             "/chat/status",
-            "/chat/models",
-            "/api/actuator/health",
-            "/api/chat/status",
-            "/api/chat/models"
+            "/chat/models"
     );
 
     private final String expectedApiKey;

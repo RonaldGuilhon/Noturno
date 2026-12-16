@@ -1,12 +1,17 @@
 package com.ide_llm.desktop;
 
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
+import javafx.scene.text.Text;
+import javafx.scene.text.TextAlignment;
+import javafx.scene.text.TextFlow;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
@@ -34,9 +39,9 @@ public class IdeLlmDesktop extends Application {
     private static final String DEFAULT_API_BASE = "http://localhost:8080/api";
     private static final String DEFAULT_MODEL = "qwen2.5-coder:7b";
     private static final String SYSTEM_PROMPT =
-            "Voce e o assistente de IA integrado ao ide_llm, uma IDE local especializada em desenvolvimento de software. " +
+            "Voc? ? o assistente de IA integrado ao ide_llm, uma IDE local especializada em desenvolvimento de software. " +
             "Responda em portugues quando o usuario falar portugues. Seja objetivo, tecnico e pratico. " +
-            "Voce TEM acesso ao contexto do projeto aberto na IDE: a lista de arquivos do workspace e o arquivo atualmente aberto no editor (incluindo selecao) podem ser enviados junto com a mensagem. " +
+            "Voc? TEM acesso ao contexto do projeto aberto na IDE: a lista de arquivos do workspace e o arquivo atualmente aberto no editor (incluindo sele??o) podem ser enviados junto com a mensagem. " +
             "Use esse contexto para responder sobre o projeto real do usuario. Quando o usuario perguntar sobre o projeto/workspace, baseie-se no contexto fornecido. " +
             "Se o contexto de arquivos nao for suficiente, peca ao usuario para abrir o arquivo no editor ou diga exatamente qual arquivo precisa ver. " +
             "Ajude com: explicacao de codigo, bugs, refatoracao, testes, arquitetura, performance, seguranca, Git e comandos. " +
@@ -54,7 +59,10 @@ public class IdeLlmDesktop extends Application {
 
     private TreeView<String> explorer;
     private TabPane editorTabs;
-    private TextArea chatHistory;
+    private VBox chatMessages;
+    private ScrollPane chatScroll;
+    private Node chatTypingNode;
+    private Node chatEmptyState;
     private TextArea promptArea;
     private TextArea terminalArea;
     private TextField terminalInput;
@@ -116,7 +124,7 @@ public class IdeLlmDesktop extends Application {
         showSidePanel("explorer");
         log("IDE iniciada.");
         startTerminalShell();
-        log("Ollama roda por tras (backend local). Clique em Conectar para validar.");
+        log("Ollama roda por tr?s (backend local). Clique em Conectar para validar.");
         refreshWorkspace();
         refreshModels();
         checkStatus();
@@ -143,7 +151,7 @@ public class IdeLlmDesktop extends Application {
 
         Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
 
-        ollamaLabel = new Label("Ollama: verificando...");
+        ollamaLabel = new Label("Verificando conex?o...");
         ollamaLabel.getStyleClass().addAll("conn-pill", "conn-off");
 
         Button connectBtn = new Button("Conectar");
@@ -381,7 +389,7 @@ public class IdeLlmDesktop extends Application {
         open.setOnAction(e -> openFolderPicker());
         recentProjectsBox = new VBox(8);
         recentProjectsBox.setPadding(new Insets(8, 0, 0, 0));
-        Label recentesLabel = new Label("Recentes");
+        Label recentesLabel = new Label("RECENTES");
         recentesLabel.getStyleClass().add("section-label");
         VBox content = new VBox(8, kicker, title, sub, open, new Separator(), recentesLabel, recentProjectsBox);
         content.setPadding(new Insets(18));
@@ -410,14 +418,14 @@ public class IdeLlmDesktop extends Application {
         GridPane.setHgrow(apiKeyField, Priority.ALWAYS);
         GridPane.setHgrow(modelBox, Priority.ALWAYS);
 
-        Button test = new Button("Conectar / Testar");
+        Button test = new Button("Testar conex?o");
         test.getStyleClass().add("primary-cta");
         test.setOnAction(e -> { checkStatus(); refreshModels(); refreshWorkspace(); });
         Button refreshModels = new Button("Recarregar modelos");
         refreshModels.getStyleClass().add("ghost-btn");
         refreshModels.setOnAction(e -> refreshModels());
 
-        Label hint = new Label("Dica: para abrir pastas do Windows, rode o backend localmente (java -jar). No Docker, o workspace padr?o ? /data/workspace.");
+        Label hint = new Label("Dica: para abrir pastas do Windows, execute o .jar localmente. No Docker, o workspace padr?o ? /data/workspace.");
         hint.getStyleClass().add("muted");
         hint.setWrapText(true);
 
@@ -493,20 +501,25 @@ public class IdeLlmDesktop extends Application {
         VBox header = new VBox(8, headTop, contextChipLabel);
         header.getStyleClass().add("ai-header");
 
-        chatHistory = new TextArea();
-        chatHistory.setEditable(false);
-        chatHistory.setWrapText(true);
-        chatHistory.setPromptText("Peça para explicar, corrigir, refatorar, gerar testes ou analisar o projeto aberto.");
-        chatHistory.getStyleClass().add("chat-area");
-        VBox.setVgrow(chatHistory, Priority.ALWAYS);
+        chatMessages = new VBox(12);
+        chatMessages.getStyleClass().add("chat-messages");
+        chatMessages.setPadding(new Insets(6, 6, 10, 6));
+
+        chatScroll = new ScrollPane(chatMessages);
+        chatScroll.setFitToWidth(true);
+        chatScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        chatScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        chatScroll.getStyleClass().add("chat-scroll");
+        VBox.setVgrow(chatScroll, Priority.ALWAYS);
+        clearChat();
 
         promptArea = new TextArea();
-        promptArea.setPromptText("Descreva a tarefa... (Ctrl+Enter para enviar)");
+        promptArea.setPromptText("Descreva a tarefa... (Enter envia • Shift+Enter quebra linha)");
         promptArea.setPrefRowCount(4);
         promptArea.setWrapText(true);
         promptArea.getStyleClass().add("prompt-box");
         promptArea.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.ENTER && e.isControlDown()) {
+            if (e.getCode() == KeyCode.ENTER && !e.isShiftDown()) {
                 sendChat();
                 e.consume();
             }
@@ -517,7 +530,7 @@ public class IdeLlmDesktop extends Application {
         sendButton.setOnAction(e -> sendChat());
         Button clearBtn = new Button("Limpar");
         clearBtn.getStyleClass().add("ghost-btn");
-        clearBtn.setOnAction(e -> { conversation.clear(); chatHistory.clear(); log("Chat limpo."); });
+        clearBtn.setOnAction(e -> { conversation.clear(); clearChat(); log("Chat limpo."); });
         Button copyBtn = new Button("Copiar resposta");
         copyBtn.getStyleClass().addAll("ghost-btn", "small-btn");
         copyBtn.setOnAction(e -> copyLastAssistantReply());
@@ -539,9 +552,9 @@ public class IdeLlmDesktop extends Application {
         hint.setWrapText(true);
 
         VBox body = new VBox(10,
-                new Label("Conversa"), chatHistory,
+                new Label("CONVERSA"), chatScroll,
                 new Label("Ações rápidas"), quick,
-                new Label("Prompt"), promptArea,
+                new Label("PROMPT"), promptArea,
                 actions,
                 new HBox(8, copyBtn),
                 hint);
@@ -549,7 +562,7 @@ public class IdeLlmDesktop extends Application {
         ((Label)body.getChildren().get(2)).getStyleClass().add("section-label");
         ((Label)body.getChildren().get(4)).getStyleClass().add("section-label");
         body.setPadding(new Insets(12, 14, 14, 14));
-        VBox.setVgrow(chatHistory, Priority.ALWAYS);
+        VBox.setVgrow(chatScroll, Priority.ALWAYS);
 
         VBox panel = new VBox(header, body);
         VBox.setVgrow(body, Priority.ALWAYS);
@@ -569,7 +582,7 @@ public class IdeLlmDesktop extends Application {
         terminalArea.setWrapText(false);
         terminalArea.getStyleClass().add("terminal-area");
         terminalInput = new TextField();
-        terminalInput.setPromptText("Terminal real (shell local) ? digite comandos e pressione Enter");
+        terminalInput.setPromptText("Terminal real (shell local)  digite comandos e pressione Enter");
         terminalInput.setOnAction(e -> runTerminalCommand());
         Button runBtn = new Button("Enviar");
         runBtn.getStyleClass().add("primary-cta");
@@ -789,7 +802,7 @@ public class IdeLlmDesktop extends Application {
         String selected = getSelectedEditorText();
         if (selected == null || selected.trim().isEmpty()) {
             String path = getCurrentPath();
-            promptArea.setText(prefix + (path != null ? ("[Arquivo: " + path + "]\n") : "") + "(cole ou selecione o codigo no editor)");
+            promptArea.setText(prefix + (path != null ? ("[Arquivo: " + path + "]\n") : "") + "(cole ou selecione o c?digo no editor)");
             promptArea.requestFocus();
             promptArea.positionCaret(promptArea.getText().length());
             return;
@@ -960,7 +973,7 @@ public class IdeLlmDesktop extends Application {
     private void setWorkspaceRoot(final String path) {
         final String requested = path == null ? "" : path.trim();
         if (requested.isEmpty()) {
-            showError("Abrir pasta", "Informe um caminho de pasta v?lido.");
+            showError("Abrir pasta", "Informe um caminho de pasta vlido.");
             return;
         }
         log("[workspace] solicitando abertura: " + requested);
@@ -999,7 +1012,7 @@ public class IdeLlmDesktop extends Application {
             if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
             if (breadcrumbLabel != null) breadcrumbLabel.setText(root);
             showSidePanel("explorer");
-            refreshWorkspace();            // carrega ?rvore do backend para a pasta rec?m-aberta
+            refreshWorkspace();            // carrega rvore do backend para a pasta recm-aberta
             refreshWorkspaceRootLabel(); // confirma root real salvo no backend
             if (explorer != null && explorer.getRoot() != null) {
                 explorer.getRoot().setExpanded(true);
@@ -1008,7 +1021,7 @@ public class IdeLlmDesktop extends Application {
             }
         }, err -> {
             log("[erro workspace/open] " + err.getMessage());
-            showError("Erro ao abrir pasta", err.getMessage() + "\n\nVerifique se o backend est? rodando e se a pasta existe.");
+            showError("Erro ao abrir pasta", err.getMessage() + "\n\nVerifique se o backend est rodando e se a pasta existe.");
             status("Falha ao abrir pasta");
         });
     }
@@ -1026,7 +1039,7 @@ public class IdeLlmDesktop extends Application {
     private void openFileInEditor(final String path) {
         runAsync("Abrindo " + path + "...", new Task<String>() {
             @Override protected String call() throws Exception {
-                return httpGet(apiBase() + "/workspace/file?path=" + urlEnc(path), true);
+                return httpGet(apiBase() + "/workspace/filepath=" + urlEnc(path), true);
             }
         }, result -> {
             String content = extractJsonString(result, "content");
@@ -1181,7 +1194,7 @@ public class IdeLlmDesktop extends Application {
         TreeItem<String> sel = explorer.getSelectionModel().getSelectedItem();
         if (sel == null || sel.getParent() == null) return;
         final String path = treePath(sel);
-        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, "Mover para lixeira?\n" + path, ButtonType.OK, ButtonType.CANCEL);
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, "Mover para lixeira\n" + path, ButtonType.OK, ButtonType.CANCEL);
         confirm.setHeaderText("Confirmar remocao");
         Optional<ButtonType> r = confirm.showAndWait();
         if (!r.isPresent() || r.get() != ButtonType.OK) return;
@@ -1204,13 +1217,14 @@ public class IdeLlmDesktop extends Application {
         final String selected = getSelectedEditorText();
         final String rootCached = currentWorkspaceRoot;
         promptArea.clear();
-        appendChat("Voce", prompt);
+        addUserMessage(prompt);
         Map<String, String> userMsg = new HashMap<String, String>();
         userMsg.put("role", "user");
         userMsg.put("content", prompt);
         conversation.add(userMsg);
 
         sendButton.setDisable(true);
+        showTyping();
         status("Consultando Ollama (" + model + ")...");
         log("[chat] enviando para modelo " + model + " (com contexto do workspace)");
 
@@ -1239,6 +1253,7 @@ public class IdeLlmDesktop extends Application {
                 return httpSend(apiBase() + "/chat", "POST", json.toString(), true);
             }
         }, result -> {
+            hideTyping();
             String response = extractJsonString(result, "response");
             if (response == null) response = result;
             List<String> commands = extractJsonStringArray(result, "commands");
@@ -1246,17 +1261,17 @@ public class IdeLlmDesktop extends Application {
             assistantMsg.put("role", "assistant");
             assistantMsg.put("content", response);
             conversation.add(assistantMsg);
-            appendChat("Assistente (Ollama)", response);
+            addAssistantMessage(response, commands);
             if (!commands.isEmpty()) {
-                appendChat("Comandos sugeridos", join(commands, "\n"));
                 appendTerminal("[sugestoes da IA]\n" + join(commands, "\n") + "\n");
             }
             sendButton.setDisable(false);
             status("Resposta recebida");
             log("[chat] resposta recebida (" + response.length() + " chars)");
         }, err -> {
+            hideTyping();
             String msg = err.getMessage();
-            appendChat("Erro", "Falha ao falar com o backend/Ollama: " + msg +
+            addErrorMessage("Falha ao falar com o backend/Ollama: " + msg +
                     "\n\nVerifique: Ollama rodando, backend rodando, modelo instalado e API key correta.");
             log("[erro chat] " + msg);
             sendButton.setDisable(false);
@@ -1317,8 +1332,8 @@ public class IdeLlmDesktop extends Application {
 
         if (selected != null && !selected.trim().isEmpty()) {
             String sel = selected;
-            if (sel.length() > 4000) sel = sel.substring(0, 4000) + "\n... [selecao truncada]";
-            ctx.append("\nTrecho selecionado pelo usuario no editor:\n```\n").append(sel).append("\n```\n");
+            if (sel.length() > 4000) sel = sel.substring(0, 4000) + "\n... [seleo truncada]";
+            ctx.append("\nTrecho selecionado pelo usu?rio no editor:\n```\n").append(sel).append("\n```\n");
         }
 
         ctx.append("\nUse este contexto para responder sobre o projeto real. Se precisar de outro arquivo, peça o nome exato do caminho.");
@@ -1441,7 +1456,7 @@ public class IdeLlmDesktop extends Application {
             } catch (Exception e) {
                 terminalAlive = false;
                 appendTerminal("[erro ao iniciar shell] " + e.getMessage() + "\n");
-                showError("Terminal", "N?o foi poss?vel iniciar o shell: " + e.getMessage());
+                showError("Terminal", "No foi possvel iniciar o shell: " + e.getMessage());
             }
         }
     }
@@ -1555,7 +1570,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void interruptTerminal() {
-        // Without ConPTY, true Ctrl+C is limited. Best-effort: destroy and restart? or send Ctrl+C char.
+        // Without ConPTY, true Ctrl+C is limited. Best-effort: destroy and restart or send Ctrl+C char.
         // Sending 0x03 works only in PTY; on piped process it may not interrupt. We destroy current process and restart.
         appendTerminal("\n[interrompendo processo do shell...]\n");
         stopTerminalShell(false);
@@ -1724,7 +1739,7 @@ public class IdeLlmDesktop extends Application {
 
     private static String extractJsonRaw(String json, String key) {
         if (json == null) return null;
-        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?\\d+|true|false|null)");
+        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-\\d+|true|false|null)");
         Matcher m = p.matcher(json);
         if (m.find()) return m.group(1);
         return null;
@@ -1733,11 +1748,11 @@ public class IdeLlmDesktop extends Application {
     private static List<String> extractJsonStringArray(String json, String key) {
         List<String> result = new ArrayList<String>();
         if (json == null) return result;
-        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\\[(.*?)\\]", Pattern.DOTALL);
+        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\\[(.*)\\]", Pattern.DOTALL);
         Matcher m = p.matcher(json);
         if (!m.find()) return result;
         String inner = m.group(1);
-        Pattern s = Pattern.compile("\"((?:\\\\.|[^\"\\\\])*)\"");
+        Pattern s = Pattern.compile("\"((:\\\\.|[^\"\\\\])*)\"");
         Matcher sm = s.matcher(inner);
         while (sm.find()) result.add(unescapeJsonString(sm.group(1)));
         return result;
@@ -1777,7 +1792,7 @@ public class IdeLlmDesktop extends Application {
     private static List<WorkspaceItemDto> parseWorkspaceItems(String json) {
         List<WorkspaceItemDto> items = new ArrayList<WorkspaceItemDto>();
         if (json == null) return items;
-        Pattern obj = Pattern.compile("\\{(.*?)\\}", Pattern.DOTALL);
+        Pattern obj = Pattern.compile("\\{(.*)\\}", Pattern.DOTALL);
         Matcher m = obj.matcher(json);
         while (m.find()) {
             String o = m.group(1);
@@ -1805,7 +1820,320 @@ public class IdeLlmDesktop extends Application {
         t.start();
     }
 
-    private void appendChat(String who, String text) { chatHistory.appendText("[" + who + "]\n" + text + "\n\n"); }
+    // --------------------- Chat rendering ---------------------
+
+    private void clearChat() {
+        if (chatMessages == null) return;
+        chatMessages.getChildren().clear();
+        chatTypingNode = null;
+        chatEmptyState = buildChatEmptyState();
+        chatMessages.getChildren().add(chatEmptyState);
+    }
+
+    private Node buildChatEmptyState() {
+        VBox box = new VBox(8);
+        box.setAlignment(Pos.CENTER);
+        box.setPadding(new Insets(34, 18, 34, 18));
+        box.getStyleClass().add("chat-empty");
+        Label icon = new Label("\u2726");
+        icon.getStyleClass().add("chat-empty-icon");
+        Label title = new Label("Pergunte sobre o seu projeto");
+        title.getStyleClass().add("chat-empty-title");
+        Label sub = new Label("Envio contexto do workspace e do arquivo aberto. Enter envia, Shift+Enter quebra linha.");
+        sub.getStyleClass().add("chat-empty-sub");
+        sub.setWrapText(true);
+        sub.setTextAlignment(TextAlignment.CENTER);
+        box.getChildren().addAll(icon, title, sub);
+        return box;
+    }
+
+    private void removeEmptyState() {
+        if (chatMessages != null && chatEmptyState != null) {
+            chatMessages.getChildren().remove(chatEmptyState);
+            chatEmptyState = null;
+        }
+    }
+
+    private void scrollChatToBottom() {
+        if (chatScroll == null) return;
+        Platform.runLater(new Runnable() {
+            @Override public void run() { chatScroll.setVvalue(1.0); }
+        });
+    }
+
+    private void addUserMessage(String text) {
+        if (chatMessages == null) return;
+        removeEmptyState();
+        VBox bubble = new VBox(6);
+        bubble.getStyleClass().addAll("msg", "msg-user");
+        bubble.setMaxWidth(Double.MAX_VALUE);
+        Label who = new Label("Voc\u00ea");
+        who.getStyleClass().add("msg-author");
+        TextFlow body = new TextFlow();
+        body.getStyleClass().add("md-para");
+        appendInlineLines(body, text == null ? "" : text);
+        bubble.getChildren().addAll(who, body);
+        chatMessages.getChildren().add(bubble);
+        scrollChatToBottom();
+    }
+
+    private void addAssistantMessage(String markdown, List<String> commands) {
+        if (chatMessages == null) return;
+        removeEmptyState();
+        VBox bubble = new VBox(8);
+        bubble.getStyleClass().addAll("msg", "msg-assistant");
+        bubble.setMaxWidth(Double.MAX_VALUE);
+
+        HBox head = new HBox(8);
+        head.setAlignment(Pos.CENTER_LEFT);
+        Label who = new Label("IA");
+        who.getStyleClass().add("msg-author");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        final String copyText = markdown == null ? "" : markdown;
+        Button copyAll = new Button("Copiar");
+        copyAll.getStyleClass().add("msg-action");
+        copyAll.setOnAction(e -> { copyToClipboard(copyText); status("Resposta copiada"); });
+        head.getChildren().addAll(who, spacer, copyAll);
+
+        bubble.getChildren().add(head);
+        bubble.getChildren().add(renderMarkdown(markdown));
+
+        if (commands != null && !commands.isEmpty()) {
+            FlowPane chips = new FlowPane(6, 6);
+            chips.getStyleClass().add("cmd-chips");
+            for (final String c : commands) {
+                if (c == null || c.trim().isEmpty()) continue;
+                Button runCmd = new Button("\u25B6 " + oneLine(c));
+                runCmd.getStyleClass().add("cmd-chip");
+                runCmd.setOnAction(e -> runInTerminal(c));
+                chips.getChildren().add(runCmd);
+            }
+            if (!chips.getChildren().isEmpty()) {
+                Label lbl = new Label("Comandos sugeridos");
+                lbl.getStyleClass().add("cmd-chips-label");
+                bubble.getChildren().addAll(lbl, chips);
+            }
+        }
+
+        chatMessages.getChildren().add(bubble);
+        scrollChatToBottom();
+    }
+
+    private void addErrorMessage(String text) {
+        if (chatMessages == null) return;
+        removeEmptyState();
+        VBox bubble = new VBox(6);
+        bubble.getStyleClass().addAll("msg", "msg-error");
+        bubble.setMaxWidth(Double.MAX_VALUE);
+        Label who = new Label("Erro");
+        who.getStyleClass().add("msg-author");
+        TextFlow body = new TextFlow();
+        body.getStyleClass().add("md-para");
+        appendInlineLines(body, text == null ? "" : text);
+        bubble.getChildren().addAll(who, body);
+        chatMessages.getChildren().add(bubble);
+        scrollChatToBottom();
+    }
+
+    private void showTyping() {
+        if (chatMessages == null) return;
+        hideTyping();
+        HBox bubble = new HBox(8);
+        bubble.setAlignment(Pos.CENTER_LEFT);
+        bubble.getStyleClass().addAll("msg", "msg-assistant", "msg-typing");
+        Label dots = new Label("\u25CF \u25CF \u25CF");
+        dots.getStyleClass().add("typing-dots");
+        Label txt = new Label("IA est\u00e1 pensando\u2026");
+        txt.getStyleClass().add("typing-text");
+        bubble.getChildren().addAll(dots, txt);
+        chatTypingNode = bubble;
+        chatMessages.getChildren().add(bubble);
+        scrollChatToBottom();
+    }
+
+    private void hideTyping() {
+        if (chatMessages != null && chatTypingNode != null) {
+            chatMessages.getChildren().remove(chatTypingNode);
+            chatTypingNode = null;
+        }
+    }
+
+    private void runInTerminal(String cmd) {
+        if (terminalInput == null || cmd == null || cmd.trim().isEmpty()) return;
+        terminalInput.setText(cmd.trim());
+        runTerminalCommand();
+    }
+
+    private static String oneLine(String s) {
+        if (s == null) return "";
+        String t = s.replace("\r", "").replace("\n", " ").trim();
+        return t.length() > 60 ? t.substring(0, 57) + "\u2026" : t;
+    }
+
+    private static boolean isBullet(String trimmed) {
+        if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("+ ")) return true;
+        int dot = trimmed.indexOf(". ");
+        if (dot > 0 && dot <= 3) {
+            boolean num = true;
+            for (int i = 0; i < dot; i++) if (!Character.isDigit(trimmed.charAt(i))) { num = false; break; }
+            return num;
+        }
+        return false;
+    }
+
+    private Node renderMarkdown(String markdown) {
+        VBox box = new VBox(8);
+        box.getStyleClass().add("md-root");
+        String md = markdown == null ? "" : markdown.replace("\r\n", "\n").replace("\r", "\n");
+        String[] lines = md.split("\n", -1);
+        int i = 0;
+        while (i < lines.length) {
+            String trimmed = lines[i].trim();
+
+            if (trimmed.startsWith("```")) {
+                String lang = trimmed.substring(3).trim();
+                StringBuilder code = new StringBuilder();
+                i++;
+                while (i < lines.length && !lines[i].trim().startsWith("```")) {
+                    code.append(lines[i]);
+                    if (i < lines.length - 1) code.append("\n");
+                    i++;
+                }
+                if (i < lines.length) i++; // closing fence
+                box.getChildren().add(buildCodeBlock(lang, code.toString()));
+                continue;
+            }
+
+            if (trimmed.startsWith("#")) {
+                int level = 0;
+                while (level < trimmed.length() && trimmed.charAt(level) == '#') level++;
+                String heading = trimmed.substring(level).trim();
+                if (heading.isEmpty()) { i++; continue; }
+                Text t = new Text(heading);
+                t.getStyleClass().add("md-h" + Math.min(level, 3));
+                TextFlow tf = new TextFlow(t);
+                tf.getStyleClass().add("md-para");
+                box.getChildren().add(tf);
+                i++;
+                continue;
+            }
+
+            if (isBullet(trimmed)) {
+                String content = trimmed.substring(2).trim();
+                if (trimmed.charAt(0) >= '0' && trimmed.charAt(0) <= '9') {
+                    int dot = trimmed.indexOf(". ");
+                    content = trimmed.substring(dot + 2).trim();
+                }
+                Text bullet = new Text("\u2022  ");
+                bullet.getStyleClass().add("md-bullet");
+                TextFlow tf = new TextFlow(bullet);
+                tf.getStyleClass().addAll("md-para", "md-list");
+                appendInline(tf, content);
+                box.getChildren().add(tf);
+                i++;
+                continue;
+            }
+
+            if (trimmed.isEmpty()) { i++; continue; }
+
+            StringBuilder para = new StringBuilder();
+            while (i < lines.length) {
+                String lt = lines[i].trim();
+                if (lt.isEmpty() || lt.startsWith("```") || lt.startsWith("#") || isBullet(lt)) break;
+                if (para.length() > 0) para.append(" ");
+                para.append(lt);
+                i++;
+            }
+            TextFlow tf = new TextFlow();
+            tf.getStyleClass().add("md-para");
+            appendInline(tf, para.toString());
+            box.getChildren().add(tf);
+        }
+        return box;
+    }
+
+    private Node buildCodeBlock(String lang, String code) {
+        VBox block = new VBox(0);
+        block.getStyleClass().add("code-block");
+
+        Label langLabel = new Label((lang == null || lang.isEmpty()) ? "code" : lang);
+        langLabel.getStyleClass().add("code-lang");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Button copy = new Button("Copiar");
+        copy.getStyleClass().add("code-btn");
+        Button run = new Button("\u25B6 Rodar");
+        run.getStyleClass().add("code-btn");
+        HBox head = new HBox(6, langLabel, spacer, copy, run);
+        head.setAlignment(Pos.CENTER_LEFT);
+        head.getStyleClass().add("code-head");
+
+        final String codeText = code == null ? "" : code;
+        TextArea area = new TextArea(codeText);
+        area.setEditable(false);
+        area.setWrapText(false);
+        area.getStyleClass().add("code-area");
+        int rows = 1;
+        for (int i = 0; i < codeText.length(); i++) if (codeText.charAt(i) == '\n') rows++;
+        area.setPrefRowCount(Math.min(Math.max(rows, 1), 18));
+
+        copy.setOnAction(e -> { copyToClipboard(codeText); status("C\u00f3digo copiado"); });
+        run.setOnAction(e -> runInTerminal(codeText));
+
+        block.getChildren().addAll(head, area);
+        return block;
+    }
+
+    private void appendInlineLines(TextFlow flow, String text) {
+        String[] lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) flow.getChildren().add(new Text("\n"));
+            appendInline(flow, lines[i]);
+        }
+    }
+
+    private void appendInline(TextFlow flow, String text) {
+        if (text == null || text.isEmpty()) return;
+        int i = 0;
+        int n = text.length();
+        while (i < n) {
+            // inline code `...`
+            if (text.charAt(i) == '`') {
+                int end = text.indexOf('`', i + 1);
+                if (end > i) {
+                    Text c = new Text(text.substring(i + 1, end));
+                    c.getStyleClass().add("md-code-inline");
+                    flow.getChildren().add(c);
+                    i = end + 1;
+                    continue;
+                }
+            }
+            // bold **...**
+            if (i + 1 < n && text.charAt(i) == '*' && text.charAt(i + 1) == '*') {
+                int end = text.indexOf("**", i + 2);
+                if (end > i) {
+                    Text b = new Text(text.substring(i + 2, end));
+                    b.getStyleClass().add("md-bold");
+                    flow.getChildren().add(b);
+                    i = end + 2;
+                    continue;
+                }
+            }
+            int next = i + 1;
+            while (next < n) {
+                char ch = text.charAt(next);
+                if (ch == '`') break;
+                if (ch == '*' && next + 1 < n && text.charAt(next + 1) == '*') break;
+                next++;
+            }
+            Text t = new Text(text.substring(i, next));
+            t.getStyleClass().add("md-text");
+            flow.getChildren().add(t);
+            i = next;
+        }
+    }
+
     private void appendTerminal(String text) {
         if (text == null) return;
         terminalArea.appendText(stripAnsi(text));
@@ -1813,7 +2141,7 @@ public class IdeLlmDesktop extends Application {
 
     private String stripAnsi(String s) {
         // Remove common ANSI escape sequences (colors/cursor). Keeps output readable in TextArea.
-        return s.replaceAll("\u001B\\[[;\\d?]*[ -/]*[@-~]", "")
+        return s.replaceAll("\u001B\\[[;\\d]*[ -/]*[@-~]", "")
                 .replaceAll("\u001B\\][^\u0007]*(\u0007|\u001B\\\\)", "")
                 .replace("\r", "");
     }
