@@ -584,16 +584,6 @@ public class IdeLlmDesktop extends Application {
         sendButton.setOnAction(e -> sendChat());
         sendButton.setDisable(true);
 
-        Button clearFieldBtn = new Button("Limpar");
-        clearFieldBtn.getStyleClass().addAll("ghost-btn", "small-btn");
-        clearFieldBtn.setTooltip(new Tooltip("Limpar o texto do prompt"));
-        clearFieldBtn.setOnAction(e -> { promptArea.clear(); promptArea.requestFocus(); });
-
-        Button copyBtn = new Button("\u29C9 Resposta");
-        copyBtn.getStyleClass().addAll("ghost-btn", "small-btn");
-        copyBtn.setTooltip(new Tooltip("Copiar a \u00faltima resposta da IA"));
-        copyBtn.setOnAction(e -> copyLastAssistantReply());
-
         promptArea.textProperty().addListener((obs, o, n) -> {
             boolean has = n != null && !n.trim().isEmpty();
             // mant?m habilitado (cancelar) durante envio
@@ -605,7 +595,7 @@ public class IdeLlmDesktop extends Application {
         ctxActive.getStyleClass().add("ctx-active");
         Region promptSpacer = new Region();
         HBox.setHgrow(promptSpacer, Priority.ALWAYS);
-        HBox promptBottom = new HBox(8, ctxActive, promptSpacer, clearFieldBtn, copyBtn, sendButton);
+        HBox promptBottom = new HBox(8, ctxActive, promptSpacer, sendButton);
         promptBottom.setAlignment(Pos.CENTER_LEFT);
 
         VBox promptShell = new VBox(8, promptArea, promptBottom);
@@ -1807,7 +1797,7 @@ public class IdeLlmDesktop extends Application {
                 ollamaLabel.getStyleClass().add("conn-err");
                 status("Sem conex?o");
             }
-            if (chatStatusLabel != null) { chatStatusLabel.setText(ollamaLabel.getText()); syncChatStatusStyle(); }
+            if (chatStatusLabel != null) { syncChatStatusStyle(); }
             if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + safeModelName());
             updateChatContextChip();
             log("[status] " + (msg != null ? msg : raw));
@@ -1819,14 +1809,14 @@ public class IdeLlmDesktop extends Application {
                 ollamaLabel.setText("Backend conectado");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-off");
-                if (chatStatusLabel != null) { chatStatusLabel.setText(ollamaLabel.getText()); syncChatStatusStyle(); }
+                if (chatStatusLabel != null) { syncChatStatusStyle(); }
                 status("Backend conectado (status do Ollama indispon?vel)");
                 log("[status] fallback workspace/root ok");
             }, err2 -> {
                 ollamaLabel.setText("Sem conex?o");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-err");
-                if (chatStatusLabel != null) { chatStatusLabel.setText(ollamaLabel.getText()); syncChatStatusStyle(); }
+                if (chatStatusLabel != null) { syncChatStatusStyle(); }
                 log("[erro status] " + err.getMessage());
                 status("Erro de conex?o");
             });
@@ -2446,12 +2436,14 @@ public class IdeLlmDesktop extends Application {
             StringBuilder para = new StringBuilder();
             while (i < lines.length) {
                 String lt = lines[i].trim();
+                boolean tableStart = isTableRow(lt) && i + 1 < lines.length && isTableSeparator(lines[i + 1]);
                 if (lt.isEmpty() || lt.startsWith("```") || lt.startsWith("#") || isBullet(lt)
-                        || lt.startsWith(">") || isHr(lt) || isTableRow(lt)) break;
+                        || lt.startsWith(">") || isHr(lt) || tableStart) break;
                 if (para.length() > 0) para.append(" ");
                 para.append(lt);
                 i++;
             }
+            if (para.length() == 0) { i++; continue; } // seguran?a: garante avan?o e evita loop infinito
             TextFlow tf = new TextFlow();
             tf.getStyleClass().add("md-para");
             appendInline(tf, para.toString());

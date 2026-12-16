@@ -344,6 +344,111 @@
 .ai-title { -fx-text-fill: #f3f4f7; -fx-font-size: 16px; -fx-font-weight: 800; }
 .ai-sub { -fx-text-fill: #8e95a2; -fx-font-size: 11px; }
 
+/* header icon buttons */
+.icon-btn {
+    -fx-background-color: transparent;
+    -fx-text-fill: #9aa1ad;
+    -fx-font-size: 14px;
+    -fx-padding: 5 10 5 10;
+    -fx-background-radius: 9;
+    -fx-border-color: #2a2f39;
+    -fx-border-radius: 9;
+    -fx-cursor: hand;
+}
+.icon-btn:hover { -fx-background-color: #1c2028; -fx-text-fill: #f0f2f5; -fx-border-color: #3a4150; }
+
+/* connection pill inside the AI panel header */
+.chat-status-pill {
+    -fx-padding: 5 13 5 13;
+    -fx-background-radius: 999;
+    -fx-border-radius: 999;
+    -fx-border-width: 1;
+    -fx-font-size: 11px;
+    -fx-font-weight: 700;
+}
+.chat-status-pill-ok { -fx-background-color: rgba(52,211,153,0.12); -fx-border-color: rgba(52,211,153,0.30); }
+.chat-status-pill-off { -fx-background-color: #171a20; -fx-border-color: #2a2f39; }
+.chat-status-pill-err { -fx-background-color: rgba(248,113,113,0.10); -fx-border-color: rgba(248,113,113,0.28); }
+
+/* context card */
+.ctx-card {
+    -fx-background-color: #161920;
+    -fx-background-radius: 12;
+    -fx-border-color: #252a33;
+    -fx-border-radius: 12;
+    -fx-padding: 10 12 10 12;
+}
+.ctx-icon {
+    -fx-text-fill: #f5c84c;
+    -fx-font-family: "Consolas", "JetBrains Mono", monospace;
+    -fx-font-size: 11px;
+    -fx-font-weight: 800;
+    -fx-background-color: rgba(245,200,76,0.10);
+    -fx-background-radius: 9;
+    -fx-border-color: rgba(245,200,76,0.20);
+    -fx-border-radius: 9;
+    -fx-padding: 6 9 6 9;
+}
+.ctx-file { -fx-text-fill: #f3f4f7; -fx-font-size: 12px; -fx-font-weight: 800; }
+.ctx-sub { -fx-text-fill: #8e95a2; -fx-font-size: 10px; }
+.ctx-lang { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
+
+/* prompt shell */
+.prompt-shell {
+    -fx-background-color: #15181f;
+    -fx-background-radius: 14;
+    -fx-border-color: #2a2f39;
+    -fx-border-radius: 14;
+    -fx-padding: 10;
+}
+.prompt-input {
+    -fx-background-color: transparent;
+    -fx-control-inner-background: transparent;
+    -fx-text-fill: #eef1f5;
+    -fx-prompt-text-fill: #727a87;
+    -fx-font-size: 12px;
+    -fx-background-insets: 0;
+    -fx-border-color: transparent;
+    -fx-padding: 2;
+    -fx-highlight-fill: rgba(245,200,76,0.25);
+}
+.prompt-input .content { -fx-background-color: transparent; -fx-background-radius: 0; }
+.ctx-active { -fx-text-fill: #a6adb8; -fx-font-size: 11px; }
+.prompt-hint { -fx-text-fill: #727a87; -fx-font-size: 10px; }
+
+/* floating "go to bottom" button */
+.scroll-bottom-btn {
+    -fx-background-color: #20242d;
+    -fx-text-fill: #eef1f5;
+    -fx-font-size: 13px;
+    -fx-padding: 6 11 6 11;
+    -fx-background-radius: 999;
+    -fx-border-color: #3a4150;
+    -fx-border-radius: 999;
+    -fx-cursor: hand;
+}
+.scroll-bottom-btn:hover { -fx-background-color: #2a2f39; -fx-text-fill: #f5c84c; }
+
+/* assistant message header */
+.msg-avatar {
+    -fx-text-fill: #141414;
+    -fx-font-size: 11px;
+    -fx-font-weight: 800;
+    -fx-background-color: #f5c84c;
+    -fx-background-radius: 999;
+    -fx-padding: 4 6 4 6;
+    -fx-min-width: 22px;
+    -fx-alignment: center;
+}
+.msg-author-assistant { -fx-text-fill: #f0f2f5; -fx-font-size: 12px; -fx-font-weight: 800; }
+
+/* quick action chips */
+.quick-chip { -fx-background-radius: 999; -fx-border-radius: 999; -fx-padding: 6 12 6 12; }
+.quick-chip:hover { -fx-background-color: rgba(245,200,76,0.10); -fx-text-fill: #f5d57a; -fx-border-color: rgba(245,200,76,0.30); }
+
+/* code block wrap toggle active */
+.code-btn-active { -fx-text-fill: #f5c84c; -fx-border-color: rgba(245,200,76,0.40); -fx-background-color: rgba(245,200,76,0.10); }
+
 .chat-status-row { -fx-padding: 2 0 0 0; }
 .status-dot { -fx-text-fill: #6ee7b7; -fx-font-size: 10px; }
 .chat-status-text { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
