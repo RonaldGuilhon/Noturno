@@ -152,6 +152,36 @@
 .ghost-btn:pressed { -fx-background-color: #15181e; }
 
 .small-btn { -fx-padding: 5 9 5 9; -fx-font-size: 10px; -fx-background-radius: 8; -fx-border-radius: 8; }
+.icon-action-btn {
+    -fx-padding: 0;
+    -fx-min-width: 30px;
+    -fx-pref-width: 30px;
+    -fx-min-height: 30px;
+    -fx-pref-height: 30px;
+    -fx-background-radius: 8;
+    -fx-border-radius: 8;
+    -fx-alignment: center;
+    -fx-background-color: #232833;
+    -fx-border-color: #4a5261;
+    -fx-border-width: 1;
+}
+.icon-action-btn:hover {
+    -fx-background-color: #2d3441;
+    -fx-border-color: #f5c84c;
+}
+.icon-action-btn:pressed {
+    -fx-background-color: #1a1f28;
+    -fx-border-color: #d8ae34;
+}
+.icon-action-btn SVGPath {
+    -fx-fill: #f1f3f6;
+}
+.icon-action-btn:hover SVGPath {
+    -fx-fill: #f5c84c;
+}
+.icon-action-btn:pressed SVGPath {
+    -fx-fill: #ffd86a;
+}
 
 /* ---- Activity rail ---- */
 .activity-rail {

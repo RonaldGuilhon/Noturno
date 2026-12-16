@@ -25,6 +25,8 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.layout.*;
+import javafx.scene.shape.SVGPath;
+import javafx.scene.paint.Color;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
 
@@ -296,37 +298,34 @@ public class IdeLlmDesktop extends Application {
         rail.getStyleClass().add("activity-rail");
         rail.setAlignment(Pos.TOP_CENTER);
 
-        Button navExplorer = railBtn("◫", "Explorer");
-        Button navSearch = railBtn("⌕", "Busca");
-        Button navGit = railBtn("⑂", "Git");
-        Button navExt = railBtn("⧉", "Extensões");
-        Button navProj = railBtn("▣", "Projetos");
-        Button navAi = railBtn("✦", "IA");
+        Button navExplorer = railBtn("\u2630", "Explorer");
+        Button navGit = railBtn("\u2387", "Git");
+        Button navProj = railBtn("\u25A3", "Projetos");
         Region grow = new Region(); VBox.setVgrow(grow, Priority.ALWAYS);
-        Button navSettings = railBtn("⚙", "Configurações");
+        Button navSettings = railBtn("\u2699", "Configura??es");
 
         navExplorer.setOnAction(e -> showSidePanel("explorer"));
-        navSearch.setOnAction(e -> showSidePanel("search"));
         navGit.setOnAction(e -> showSidePanel("git"));
-        navExt.setOnAction(e -> showSidePanel("extensions"));
         navProj.setOnAction(e -> showSidePanel("projects"));
-        navAi.setOnAction(e -> showAiPanel());
         navSettings.setOnAction(e -> showSidePanel("settings"));
 
-        rail.getChildren().addAll(navExplorer, navSearch, navGit, navExt, navProj, navAi, grow, navSettings);
+        rail.getChildren().addAll(navExplorer, navGit, navProj, grow, navSettings);
         // store refs by userData
-        navExplorer.setUserData("explorer"); navSearch.setUserData("search"); navGit.setUserData("git");
-        navExt.setUserData("extensions"); navProj.setUserData("projects"); navAi.setUserData("ai"); navSettings.setUserData("settings");
-        railButtons = new Button[]{navExplorer, navSearch, navGit, navExt, navProj, navAi, navSettings};
+        navExplorer.setUserData("explorer");
+        navGit.setUserData("git");
+        navProj.setUserData("projects");
+        navSettings.setUserData("settings");
+        railButtons = new Button[]{navExplorer, navGit, navProj, navSettings};
         rail.setUserData(railButtons);
 
         explorerPanel = buildExplorerPanel();
-        searchPanel = buildPlaceholderPanel("BUSCA", "Busca no projeto", "A busca global no workspace sera conectada aqui. Use o Explorador e o Terminal (grep) enquanto isso.", "Abrir terminal", () -> { showBottomDock(); terminalInput.requestFocus(); });
-        gitPanel = buildPlaceholderPanel("GIT", "Controle de versão", "Integração Git visual planejada. Use o terminal integrado para comandos git no projeto aberto.", "Focar terminal", () -> { showBottomDock(); terminalInput.setText("git status"); terminalInput.requestFocus(); });
+        searchPanel = buildPlaceholderPanel("BUSCA", "Busca no projeto", "A busca global no workspace ser? conectada aqui. Use o Explorador e o Terminal (grep) enquanto isso.", "Abrir terminal", () -> { showBottomDock(); terminalInput.requestFocus(); });
+        gitPanel = buildPlaceholderPanel("GIT", "Controle de vers?o", "Integra??o Git visual planejada. Use o terminal integrado para comandos git no projeto aberto.", "Focar terminal", () -> { showBottomDock(); terminalInput.setText("git status"); terminalInput.requestFocus(); });
         extensionsPanel = buildPlaceholderPanel("EXTENS?ES", "Extens?es", "Gerenciador de extens?es planejado. A arquitetura atual foca no n?cleo IDE + Ollama local.", null, null);
         projectsPanel = buildProjectsPanel();
         settingsPanel = buildSettingsPanel();
 
+        // Pain?is removidos da rail (Busca/Extens?es/IA) n?o aparecem no menu lateral.
         sidePanelStack = new StackPane(explorerPanel, searchPanel, gitPanel, extensionsPanel, projectsPanel, settingsPanel);
         searchPanel.setVisible(false); searchPanel.setManaged(false);
         gitPanel.setVisible(false); gitPanel.setManaged(false);
@@ -375,15 +374,18 @@ public class IdeLlmDesktop extends Application {
         Label sub = new Label("Arquivos e pastas do projeto aberto");
         sub.getStyleClass().add("panel-sub");
         VBox titles = new VBox(2, kicker, title, sub);
+        HBox.setHgrow(titles, Priority.ALWAYS);
 
-        Button openFolder = miniAction("Abrir pasta", e -> openFolderPicker());
-        Button newFile = miniAction("+ Arquivo", e -> createNewFile());
-        Button newFolder = miniAction("+ Pasta", e -> createNewFolder());
-        Button refresh = miniAction("Atualizar", e -> refreshWorkspace());
-        FlowPane actions = new FlowPane(8, 8, openFolder, newFile, newFolder, refresh);
-        actions.setPadding(new Insets(8, 0, 0, 0));
+        Button newFile = iconActionSvg("M9 3h2v4h4v2h-4v4H9V9H5V7h4z", "Novo arquivo", e -> createNewFile());
+        Button newFolder = iconActionSvg("M2 4h4l1.2 1.5H14V13H2V4zm1.2 2.8V11.8h9.6V6.8H2.2z", "Nova pasta", e -> createNewFolder());
+        Button refresh = iconActionSvg("M12.8 7.2A4.9 4.9 0 1 0 12 11l1.2 1.2A6.5 6.5 0 1 1 14.4 6.6V4h-1.6v3.2z", "Atualizar workspace", e -> refreshWorkspace());
+        HBox actions = new HBox(6, newFile, newFolder, refresh);
+        actions.setAlignment(Pos.TOP_RIGHT);
 
-        VBox header = new VBox(6, titles, actions);
+        HBox topRow = new HBox(8, titles, actions);
+        topRow.setAlignment(Pos.TOP_LEFT);
+
+        VBox header = new VBox(4, topRow, sub);
         header.getStyleClass().add("panel-header");
 
         explorer = buildExplorer();
@@ -406,6 +408,39 @@ public class IdeLlmDesktop extends Application {
         Button b = new Button(text);
         b.setOnAction(handler);
         b.getStyleClass().addAll("ghost-btn", "small-btn");
+        return b;
+    }
+
+    private Button iconAction(String icon, String tooltip, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
+        Button b = new Button(icon);
+        b.setOnAction(handler);
+        b.setTooltip(new Tooltip(tooltip));
+        b.getStyleClass().addAll("ghost-btn", "icon-action-btn");
+        b.setMinSize(30, 30);
+        b.setPrefSize(30, 30);
+        return b;
+    }
+
+    private Button iconActionSvg(String svg, String tooltip, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
+        SVGPath path = new SVGPath();
+        path.setContent(svg);
+        path.setFill(Color.web("#F1F3F6"));
+        path.setScaleX(0.9);
+        path.setScaleY(0.9);
+        StackPane g = new StackPane(path);
+        g.setMinSize(16, 16);
+        g.setPrefSize(16, 16);
+        g.setMaxSize(16, 16);
+        g.setAlignment(Pos.CENTER);
+        Button b = new Button();
+        b.setGraphic(g);
+        b.setOnAction(handler);
+        b.setTooltip(new Tooltip(tooltip));
+        b.getStyleClass().addAll("ghost-btn", "icon-action-btn");
+        b.setMinSize(30, 30);
+        b.setPrefSize(30, 30);
+        b.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        b.setAccessibleText(tooltip);
         return b;
     }
 
