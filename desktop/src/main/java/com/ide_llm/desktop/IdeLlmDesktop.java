@@ -89,7 +89,7 @@ public class IdeLlmDesktop extends Application {
     private Label cursorLabel;
     private Label workspaceLabel;
 
-    private TreeView<String> explorer;
+    private TreeView<ExplorerEntry> explorer;
     private TabPane editorTabs;
     private VBox chatMessages;
     private ScrollPane chatScroll;
@@ -142,7 +142,8 @@ public class IdeLlmDesktop extends Application {
 
     @Override
     public void start(Stage primaryStage) {
-        primaryStage.setTitle("ide_llm — Nocturne IDE");
+        loadUiPrefs();
+        primaryStage.setTitle("ide_llm ? Nocturne IDE");
         primaryStage.setMinWidth(1320);
         primaryStage.setMinHeight(820);
 
@@ -561,9 +562,9 @@ public class IdeLlmDesktop extends Application {
     }
 
     private VBox buildAiPanel() {
-        Label kicker = new Label("ASSISTENTE DE C?DIGO");
+        Label kicker = new Label("ASSISTENTE DE CODIGO");
         kicker.getStyleClass().add("panel-kicker");
-        Label title = new Label("Intelig?ncia de c?digo");
+        Label title = new Label("Inteligencia de codigo");
         title.getStyleClass().add("ai-title");
         chatModelLabel = new Label("Ollama local ? " + safeModelName());
         chatModelLabel.getStyleClass().add("ai-sub");
@@ -615,7 +616,7 @@ public class IdeLlmDesktop extends Application {
         VBox.setVgrow(chatStack, Priority.ALWAYS);
 
         promptArea = new TextArea();
-        promptArea.setPromptText("Pergunte sobre seu c?digo...");
+        promptArea.setPromptText("Pergunte sobre seu codigo...");
         promptArea.setPrefRowCount(5);
         promptArea.setMinHeight(120);
         promptArea.setPrefHeight(130);
@@ -629,7 +630,7 @@ public class IdeLlmDesktop extends Application {
             }
         });
 
-        sendButton = new Button("Enviar ?");
+        sendButton = new Button("Enviar");
         sendButton.getStyleClass().addAll("primary-cta", "send-btn");
         sendButton.setTooltip(new Tooltip("Enviar prompt (Enter)"));
         sendButton.setDefaultButton(false);
@@ -662,12 +663,7 @@ public class IdeLlmDesktop extends Application {
                 quickChip("Documentar", "Crie documenta\u00e7\u00e3o t\u00e9cnica para o c\u00f3digo em contexto, explicando responsabilidades, par\u00e2metros e retornos.")
         );
 
-        Label promptMeta = new Label("Enter para enviar \u00b7 Shift + Enter para nova linha");
-        promptMeta.getStyleClass().add("prompt-hint");
-        promptMeta.setMaxWidth(Double.MAX_VALUE);
-        promptMeta.setAlignment(Pos.CENTER);
-
-        VBox body = new VBox(12, chatStack, quick, promptShell, promptMeta);
+        VBox body = new VBox(12, chatStack, quick, promptShell);
         body.setPadding(new Insets(12, 14, 12, 14));
         VBox.setVgrow(chatStack, Priority.ALWAYS);
 
@@ -1063,36 +1059,96 @@ public class IdeLlmDesktop extends Application {
     }
     // --------------------- Explorer / files ---------------------
 
-    private TreeView<String> buildExplorer() {
-        TreeItem<String> rootItem = new TreeItem<String>("workspace");
+    private TreeView<ExplorerEntry> buildExplorer() {
+        TreeItem<ExplorerEntry> rootItem = new TreeItem<ExplorerEntry>(new ExplorerEntry("workspace", "directory"));
         rootItem.setExpanded(true);
-        TreeView<String> tree = new TreeView<String>(rootItem);
+        TreeView<ExplorerEntry> tree = new TreeView<ExplorerEntry>(rootItem);
         tree.getStyleClass().add("explorer");
-        tree.setOnMouseClicked(e -> {
-            if (e.getClickCount() == 2) {
-                TreeItem<String> sel = tree.getSelectionModel().getSelectedItem();
-                if (sel != null && sel.getParent() != null) {
-                    String path = treePath(sel);
-                    if (path != null && !path.isEmpty() && sel.isLeaf()) openFileInEditor(path);
+        tree.setShowRoot(true);
+        tree.setCellFactory(tv -> new TreeCell<ExplorerEntry>() {
+            @Override protected void updateItem(ExplorerEntry item, boolean empty) {
+                super.updateItem(item, empty);
+                getStyleClass().remove("tree-dir");
+                if (empty || item == null) {
+                    setText(null);
+                    setGraphic(null);
+                    return;
                 }
+                setText(item.name);
+                Label icon = new Label(iconForEntry(item));
+                icon.getStyleClass().add("tree-icon");
+                icon.getStyleClass().removeAll("tree-icon-dir", "tree-icon-file");
+                if (isDirectoryEntry(item)) {
+                    icon.getStyleClass().add("tree-icon-dir");
+                    if (!getStyleClass().contains("tree-dir")) getStyleClass().add("tree-dir");
+                } else {
+                    icon.getStyleClass().add("tree-icon-file");
+                }
+                setGraphic(icon);
             }
         });
+        tree.setOnMouseClicked(e -> {
+            // clique ?nico abre arquivo (mais intuitivo)
+            TreeItem<ExplorerEntry> sel = tree.getSelectionModel().getSelectedItem();
+            if (sel == null || sel.getParent() == null) return;
+            ExplorerEntry entry = sel.getValue();
+            if (entry == null || isDirectoryEntry(entry)) return;
+            if ("Carregando...".equals(entry.name)) return;
+            String path = treePath(sel);
+            if (path != null && !path.trim().isEmpty()) openFileInEditor(path);
+        });
         ContextMenu menu = new ContextMenu();
-        MenuItem open = new MenuItem("Abrir"); open.setOnAction(e -> { TreeItem<String> s = tree.getSelectionModel().getSelectedItem(); if (s!=null){ String p=treePath(s); if(p!=null && !p.isEmpty() && s.isLeaf()) openFileInEditor(p);} });
+        MenuItem open = new MenuItem("Abrir"); open.setOnAction(e -> { TreeItem<ExplorerEntry> s = tree.getSelectionModel().getSelectedItem(); if (s!=null && s.getValue()!=null && !"directory".equals(s.getValue().type)){ String p=treePath(s); if(p!=null && !p.isEmpty()) openFileInEditor(p);} });
         MenuItem rename = new MenuItem("Renomear"); rename.setOnAction(e -> renameSelected());
         MenuItem del = new MenuItem("Mover para lixeira"); del.setOnAction(e -> deleteSelected());
-        MenuItem copyPath = new MenuItem("Copiar caminho"); copyPath.setOnAction(e -> { TreeItem<String> s = tree.getSelectionModel().getSelectedItem(); if (s!=null) copyToClipboard(treePath(s)); });
+        MenuItem copyPath = new MenuItem("Copiar caminho"); copyPath.setOnAction(e -> { TreeItem<ExplorerEntry> s = tree.getSelectionModel().getSelectedItem(); if (s!=null) copyToClipboard(treePath(s)); });
         MenuItem refresh = new MenuItem("Atualizar"); refresh.setOnAction(e -> refreshWorkspace());
         menu.getItems().addAll(open, rename, del, copyPath, new SeparatorMenuItem(), refresh);
         tree.setContextMenu(menu);
         return tree;
     }
 
-    private String treePath(TreeItem<String> item) {
+    private String iconForEntry(ExplorerEntry item) {
+        if (item == null) return "?";
+        if (isDirectoryEntry(item)) return "DIR";
+        String n = item.name == null ? "" : item.name.toLowerCase(Locale.ROOT);
+        if (n.endsWith(".java")) return "J";
+        if (n.endsWith(".py")) return "PY";
+        if (n.endsWith(".js")) return "JS";
+        if (n.endsWith(".ts")) return "TS";
+        if (n.endsWith(".tsx")) return "TX";
+        if (n.endsWith(".jsx")) return "JX";
+        if (n.endsWith(".html") || n.endsWith(".htm")) return "<>";
+        if (n.endsWith(".css") || n.endsWith(".scss")) return "#";
+        if (n.endsWith(".json")) return "{}";
+        if (n.endsWith(".xml") || n.equals("pom.xml")) return "XML";
+        if (n.endsWith(".yml") || n.endsWith(".yaml")) return "YML";
+        if (n.endsWith(".md")) return "MD";
+        if (n.endsWith(".sql")) return "SQL";
+        if (n.endsWith(".sh") || n.endsWith(".bat") || n.endsWith(".ps1") || n.endsWith(".cmd")) return ">_";
+        if (n.endsWith(".properties") || n.endsWith(".conf") || n.endsWith(".ini") || n.endsWith(".env")) return "CFG";
+        if (n.endsWith(".txt") || n.endsWith(".log")) return "TXT";
+        if (n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".gif") || n.endsWith(".svg") || n.endsWith(".webp")) return "IMG";
+        if (n.endsWith(".jar")) return "JAR";
+        if (n.endsWith(".csv")) return "CSV";
+        return "FILE";
+    }
+
+    private boolean isDirectoryEntry(ExplorerEntry item) {
+        if (item == null || item.type == null) return false;
+        String t = item.type.trim().toLowerCase(Locale.ROOT);
+        return "directory".equals(t) || "folder".equals(t) || "dir".equals(t);
+    }
+
+    private String treePath(TreeItem<ExplorerEntry> item) {
         if (item == null || item.getParent() == null) return "";
         LinkedList<String> parts = new LinkedList<String>();
-        TreeItem<String> cur = item;
-        while (cur != null && cur.getParent() != null) { parts.addFirst(cur.getValue()); cur = cur.getParent(); }
+        TreeItem<ExplorerEntry> cur = item;
+        while (cur != null && cur.getParent() != null) {
+            ExplorerEntry v = cur.getValue();
+            parts.addFirst(v == null ? "" : v.name);
+            cur = cur.getParent();
+        }
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < parts.size(); i++) { if (i > 0) sb.append('/'); sb.append(parts.get(i)); }
         return sb.toString();
@@ -1165,9 +1221,9 @@ public class IdeLlmDesktop extends Application {
         if (breadcrumbLabel != null) breadcrumbLabel.setText(requested);
         showSidePanel("explorer");
         if (explorer != null) {
-            TreeItem<String> loadingRoot = new TreeItem<String>(shortName(requested.replace('\\', '/')));
+            TreeItem<ExplorerEntry> loadingRoot = new TreeItem<ExplorerEntry>(new ExplorerEntry(shortName(requested.replace('\\', '/')), "directory"));
             loadingRoot.setExpanded(true);
-            loadingRoot.getChildren().add(new TreeItem<String>("Carregando..."));
+            loadingRoot.getChildren().add(new TreeItem<ExplorerEntry>(new ExplorerEntry("Carregando...", "file")));
             explorer.setRoot(loadingRoot);
         }
 
@@ -1206,33 +1262,54 @@ public class IdeLlmDesktop extends Application {
                 rootName = shortName(rootPath.replace('\\', '/'));
                 if (rootName.isEmpty()) rootName = rootPath;
             }
-            TreeItem<String> root = new TreeItem<String>(rootName);
+            TreeItem<ExplorerEntry> root = new TreeItem<ExplorerEntry>(new ExplorerEntry(rootName, "directory"));
             root.setExpanded(true);
-            Map<String, TreeItem<String>> dirs = new HashMap<String, TreeItem<String>>();
+            Map<String, TreeItem<ExplorerEntry>> dirs = new HashMap<String, TreeItem<ExplorerEntry>>();
             dirs.put("", root);
             Collections.sort(items, new Comparator<WorkspaceItemDto>() {
                 @Override public int compare(WorkspaceItemDto a, WorkspaceItemDto b) {
-                    if (a.type.equals(b.type)) return a.path.compareToIgnoreCase(b.path);
-                    return "folder".equals(a.type) ? -1 : 1;
+                    String ta = a == null || a.type == null ? "" : a.type.toLowerCase(Locale.ROOT);
+                    String tb = b == null || b.type == null ? "" : b.type.toLowerCase(Locale.ROOT);
+                    boolean da = "directory".equals(ta) || "folder".equals(ta) || "dir".equals(ta);
+                    boolean db = "directory".equals(tb) || "folder".equals(tb) || "dir".equals(tb);
+                    if (da == db) {
+                        String pa = a == null || a.path == null ? "" : a.path;
+                        String pb = b == null || b.path == null ? "" : b.path;
+                        return pa.compareToIgnoreCase(pb);
+                    }
+                    return da ? -1 : 1;
                 }
             });
             for (WorkspaceItemDto item : items) {
                 String path = item.path.replace('\\', '/');
                 String[] parts = path.split("/");
                 StringBuilder acc = new StringBuilder();
-                TreeItem<String> parent = root;
+                TreeItem<ExplorerEntry> parent = root;
                 for (int i = 0; i < parts.length; i++) {
                     String part = parts[i];
                     if (acc.length() > 0) acc.append("/");
                     acc.append(part);
                     String key = acc.toString();
-                    boolean isLeaf = (i == parts.length - 1) && "file".equals(item.type);
-                    TreeItem<String> node = dirs.get(key);
+                    boolean last = (i == parts.length - 1);
+                    boolean isDir = "directory".equals(item.type) || "folder".equals(item.type);
+                    boolean leafFile = last && !isDir;
+
+                    TreeItem<ExplorerEntry> node = dirs.get(key);
                     if (node == null) {
-                        node = new TreeItem<String>(part);
-                        node.setExpanded(false);
-                        if (!isLeaf) dirs.put(key, node);
-                        parent.getChildren().add(node);
+                        if (leafFile) {
+                            node = new TreeItem<ExplorerEntry>(new ExplorerEntry(part, "file"));
+                            parent.getChildren().add(node);
+                        } else {
+                            node = new TreeItem<ExplorerEntry>(new ExplorerEntry(part, "directory"));
+                            node.setExpanded(false);
+                            dirs.put(key, node);
+                            parent.getChildren().add(node);
+                        }
+                    } else {
+                        // se veio como dir antes e agora sabemos que ? dir, mant?m; se arquivo, n?o substitui
+                        if (!leafFile && node.getValue() != null && !"directory".equals(node.getValue().type)) {
+                            node.setValue(new ExplorerEntry(part, "directory"));
+                        }
                     }
                     parent = node;
                 }
@@ -1252,18 +1329,22 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void openFileInEditor(final String path) {
-        runAsync("Abrindo " + path + "...", new Task<String>() {
+        final String safePath = path == null ? "" : path.replace('\\', '/').trim();
+        if (safePath.isEmpty()) return;
+        log("[abrir] " + safePath);
+        runAsync("Abrindo " + safePath + "...", new Task<String>() {
             @Override protected String call() throws Exception {
-                return httpGet(apiBase() + "/workspace/file?path=" + urlEnc(path), true);
+                return httpGet(apiBase() + "/workspace/file?path=" + urlEnc(safePath), true);
             }
         }, result -> {
             String content = extractJsonString(result, "content");
             if (content == null) content = "";
-            openTab(path, content);
-            status("Aberto: " + path);
+            openTab(safePath, content);
+            status("Aberto: " + safePath);
+            log("[aberto] " + safePath);
         }, err -> {
             log("[erro abrir] " + err.getMessage());
-            showError("Erro ao abrir arquivo", path + "\n\n" + err.getMessage());
+            showError("Erro ao abrir arquivo", safePath + "\n\n" + err.getMessage());
         });
     }
 
@@ -1271,41 +1352,62 @@ public class IdeLlmDesktop extends Application {
         for (Tab tab : editorTabs.getTabs()) {
             if (path.equals(tab.getUserData())) {
                 editorTabs.getSelectionModel().select(tab);
-                TextArea area = findTextArea(tab);
-                if (area != null) area.setText(content);
+                EditorWidget w = findEditorWidget(tab);
+                if (w != null) setEditorText(w, content == null ? "" : content);
                 updateBreadcrumb(path);
                 updateChatContextChip();
+                updateCursorForWidget(w);
                 return;
             }
         }
-        TextArea area = new TextArea(content);
-        area.setWrapText(false);
-        area.getStyleClass().add("code-editor");
-        area.caretPositionProperty().addListener((obs, o, n) -> updateCursor(area));
-        area.setOnKeyPressed(e -> {
+        EditorWidget widget = createEditorWidget(path, content == null ? "" : content);
+        widget.webView.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.S && e.isControlDown()) { saveCurrentTab(); e.consume(); }
         });
 
-        BorderPane wrap = new BorderPane(area);
+        BorderPane wrap = new BorderPane(widget.webView);
         wrap.setPadding(Insets.EMPTY);
+        wrap.setUserData(widget);
 
         Tab tab = new Tab(shortName(path), wrap);
         tab.setUserData(path);
         tab.setTooltip(new Tooltip(path));
-        tab.setOnSelectionChanged(e -> { if (tab.isSelected()) { updateBreadcrumb(path); updateChatContextChip(); } });
+        tab.setOnSelectionChanged(e -> {
+            if (tab.isSelected()) {
+                updateBreadcrumb(path);
+                updateChatContextChip();
+                updateCursorForWidget(findEditorWidget(tab));
+            }
+        });
         editorTabs.getTabs().add(tab);
         editorTabs.getSelectionModel().select(tab);
-        updateCursor(area);
         updateBreadcrumb(path);
         updateChatContextChip();
+        updateCursorForWidget(widget);
     }
 
     private void updateBreadcrumb(String path) {
-        breadcrumbLabel = new Label("Pronto para come?ar");
+        if (breadcrumbLabel == null) return;
+        if (path == null || path.trim().isEmpty()) {
+            breadcrumbLabel.setText("Pronto para come?ar");
+        } else {
+            breadcrumbLabel.setText(path.replace('\\', '/'));
+        }
         updateChatContextChip();
     }
 
+    private EditorWidget findEditorWidget(Tab tab) {
+        if (tab == null) return null;
+        Node content = tab.getContent();
+        if (content instanceof BorderPane) {
+            Object ud = ((BorderPane) content).getUserData();
+            if (ud instanceof EditorWidget) return (EditorWidget) ud;
+        }
+        return null;
+    }
+
     private TextArea findTextArea(Tab tab) {
+        // Mantido por compatibilidade (editor principal agora usa WebView)
         if (tab == null) return null;
         if (tab.getContent() instanceof TextArea) return (TextArea) tab.getContent();
         if (tab.getContent() instanceof BorderPane) {
@@ -1313,6 +1415,46 @@ public class IdeLlmDesktop extends Application {
             if (bp.getCenter() instanceof TextArea) return (TextArea) bp.getCenter();
         }
         return null;
+    }
+
+    private void setEditorText(EditorWidget widget, String text) {
+        if (widget == null) return;
+        widget.lastText = text == null ? "" : text;
+        widget.currentText = widget.lastText;
+        if (widget.ready) {
+            try { widget.engine.executeScript("window.__setText(" + jsString(widget.lastText) + ");"); }
+            catch (Exception e) { log("[editor] falha ao atualizar texto: " + e.getMessage()); }
+        }
+    }
+
+    private String getEditorText(EditorWidget widget) {
+        if (widget == null) return "";
+        if (widget.ready) {
+            try {
+                Object v = widget.engine.executeScript("window.__getText()");
+                if (v != null) {
+                    widget.currentText = String.valueOf(v);
+                    return widget.currentText;
+                }
+            } catch (Exception ignored) {}
+        }
+        return widget.currentText == null ? "" : widget.currentText;
+    }
+
+    private String getEditorSelection(EditorWidget widget) {
+        if (widget == null) return null;
+        if (widget.ready) {
+            try {
+                Object v = widget.engine.executeScript("window.__getSelection()");
+                if (v != null) {
+                    String s = String.valueOf(v);
+                    widget.selectedText = s;
+                    return (s != null && !s.isEmpty()) ? s : null;
+                }
+            } catch (Exception ignored) {}
+        }
+        String s = widget.selectedText;
+        return (s != null && !s.isEmpty()) ? s : null;
     }
 
     private String shortName(String path) {
@@ -1328,18 +1470,31 @@ public class IdeLlmDesktop extends Application {
 
     private String getSelectedEditorText() {
         Tab tab = editorTabs.getSelectionModel().getSelectedItem();
+        EditorWidget w = findEditorWidget(tab);
+        if (w != null) return getEditorSelection(w);
         TextArea area = findTextArea(tab);
         if (area == null) return null;
         String sel = area.getSelectedText();
         return (sel != null && !sel.isEmpty()) ? sel : null;
     }
 
+    private String getCurrentEditorText() {
+        Tab tab = editorTabs.getSelectionModel().getSelectedItem();
+        EditorWidget w = findEditorWidget(tab);
+        if (w != null) return getEditorText(w);
+        TextArea area = findTextArea(tab);
+        if (area == null) return null;
+        return area.getText();
+    }
+
     private void saveCurrentTab() {
         final String path = getCurrentPath();
         if (path == null) { showInfo("Nenhum arquivo de workspace aberto para salvar."); return; }
-        final TextArea area = findTextArea(editorTabs.getSelectionModel().getSelectedItem());
-        if (area == null) return;
-        final String content = area.getText();
+        final Tab tab = editorTabs.getSelectionModel().getSelectedItem();
+        final EditorWidget widget = findEditorWidget(tab);
+        final TextArea area = findTextArea(tab);
+        if (widget == null && area == null) return;
+        final String content = widget != null ? getEditorText(widget) : area.getText();
         runAsync("Salvando " + path + "...", new Task<String>() {
             @Override protected String call() throws Exception {
                 String json = "{\"path\":" + jsonQuote(path) + ",\"content\":" + jsonQuote(content) + "}";
@@ -1389,7 +1544,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void renameSelected() {
-        TreeItem<String> sel = explorer.getSelectionModel().getSelectedItem();
+        TreeItem<ExplorerEntry> sel = explorer.getSelectionModel().getSelectedItem();
         if (sel == null || sel.getParent() == null) return;
         final String oldPath = treePath(sel);
         TextInputDialog d = new TextInputDialog(oldPath);
@@ -1409,7 +1564,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void deleteSelected() {
-        TreeItem<String> sel = explorer.getSelectionModel().getSelectedItem();
+        TreeItem<ExplorerEntry> sel = explorer.getSelectionModel().getSelectedItem();
         if (sel == null || sel.getParent() == null) return;
         final String path = treePath(sel);
         Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, "Mover para lixeira\n" + path, ButtonType.OK, ButtonType.CANCEL);
@@ -1531,12 +1686,7 @@ public class IdeLlmDesktop extends Application {
         });
     }
 
-    private String getCurrentEditorText() {
-        Tab tab = editorTabs.getSelectionModel().getSelectedItem();
-        TextArea area = findTextArea(tab);
-        if (area == null) return null;
-        return area.getText();
-    }
+
 
     private String buildWorkspaceContext(String base, String key, String rootCached, String currentPath, String currentContent, String selected) {
         StringBuilder ctx = new StringBuilder();
@@ -2965,12 +3115,18 @@ public class IdeLlmDesktop extends Application {
     private void status(String msg) { if (statusLabel != null) statusLabel.setText(msg); }
 
     private void updateCursor(TextArea area) {
-        if (area == null) { cursorLabel.setText(""); return; }
+        if (area == null) { if (cursorLabel != null) cursorLabel.setText(""); return; }
         int caret = area.getCaretPosition();
         String text = area.getText(0, caret);
         int line = 1; int col = 1;
         for (int i = 0; i < text.length(); i++) { if (text.charAt(i) == '\n') { line++; col = 1; } else { col++; } }
-        cursorLabel.setText("Ln " + line + ", Col " + col);
+        if (cursorLabel != null) cursorLabel.setText("Ln " + line + ", Col " + col);
+    }
+
+    private void updateCursorForWidget(EditorWidget widget) {
+        if (cursorLabel == null) return;
+        if (widget == null) { cursorLabel.setText("Ln 1, Col 1"); return; }
+        cursorLabel.setText("Ln " + Math.max(1, widget.caretLine) + ", Col " + Math.max(1, widget.caretCol));
     }
 
     private void installShortcuts(Scene scene) {
@@ -2983,6 +3139,210 @@ public class IdeLlmDesktop extends Application {
     private void copyToClipboard(String text) {
         ClipboardContent c = new ClipboardContent(); c.putString(text == null ? "" : text); Clipboard.getSystemClipboard().setContent(c);
     }
+
+    // --------------------- Editor (WebView + line numbers + lightweight syntax) ---------------------
+
+    private EditorWidget createEditorWidget(String path, String content) {
+        final WebView webView = new WebView();
+        webView.setContextMenuEnabled(false);
+        webView.getStyleClass().add("code-webview");
+        final WebEngine engine = webView.getEngine();
+        final EditorWidget widget = new EditorWidget(webView, engine, path);
+        widget.lastText = content == null ? "" : content;
+        widget.currentText = widget.lastText;
+
+        engine.getLoadWorker().stateProperty().addListener((obs, o, n) -> {
+            if (n == Worker.State.SUCCEEDED) {
+                try {
+                    JSObject win = (JSObject) engine.executeScript("window");
+                    win.setMember("javaBridge", new EditorBridge(widget));
+                    engine.executeScript("window.__setText(" + jsString(widget.lastText) + ");");
+                    engine.executeScript("window.__setLang(" + jsString(editorLangForPath(path)) + ");");
+                    widget.ready = true;
+                    Platform.runLater(() -> updateCursorForWidget(widget));
+                } catch (Exception e) {
+                    log("[editor] falha init JS: " + e.getMessage());
+                }
+            }
+        });
+        engine.loadContent(buildEditorHtml(content == null ? "" : content, editorLangForPath(path)));
+        return widget;
+    }
+
+    public static class EditorBridge {
+        private final EditorWidget widget;
+        public EditorBridge(EditorWidget widget) { this.widget = widget; }
+        public void onTextChanged(String text, int line, int col) {
+            widget.currentText = text == null ? "" : text;
+            widget.caretLine = Math.max(1, line);
+            widget.caretCol = Math.max(1, col);
+        }
+        public void onSelectionChanged(String text, int line, int col) {
+            widget.selectedText = text == null ? "" : text;
+            widget.caretLine = Math.max(1, line);
+            widget.caretCol = Math.max(1, col);
+        }
+    }
+
+    private static String jsString(String s) {
+        if (s == null) s = "";
+        StringBuilder sb = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\': sb.append("\\\\"); break;
+                case '"': sb.append("\\\""); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 32) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        sb.append("\"");
+        return sb.toString();
+    }
+
+    private static String htmlEscape(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '&': sb.append("&amp;"); break;
+                case '<': sb.append("&lt;"); break;
+                case '>': sb.append("&gt;"); break;
+                case '"': sb.append("&quot;"); break;
+                default: sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String editorLangForPath(String path) {
+        if (path == null) return "plain";
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".java")) return "java";
+        if (p.endsWith(".py")) return "python";
+        if (p.endsWith(".js")) return "javascript";
+        if (p.endsWith(".ts")) return "typescript";
+        if (p.endsWith(".html") || p.endsWith(".htm")) return "xml";
+        if (p.endsWith(".xml") || p.endsWith(".pom")) return "xml";
+        if (p.endsWith(".css")) return "css";
+        if (p.endsWith(".json")) return "json";
+        if (p.endsWith(".sql")) return "sql";
+        if (p.endsWith(".yml") || p.endsWith(".yaml")) return "yaml";
+        if (p.endsWith(".md")) return "markdown";
+        if (p.endsWith(".sh") || p.endsWith(".bat") || p.endsWith(".ps1")) return "shell";
+        if (p.endsWith(".properties") || p.endsWith(".conf") || p.endsWith(".ini")) return "properties";
+        return "plain";
+    }
+
+    private String buildEditorHtml(String content, String lang) {
+        String raw = content == null ? "" : content;
+        String codeEsc = htmlEscape(raw);
+        String taEsc = htmlEscape(raw);
+        String langJs = jsString(editorLangForPath(lang == null ? "" : lang));
+        // Editor robusto: textarea vis?vel (sempre mostra conte?do) + gutter.
+        // O highlight ? aplicado no pr?prio conte?do via overlay; se falhar, o texto do textarea continua vis?vel.
+        return "<!doctype html><html><head><meta charset='UTF-8'/>"
+                + "<style>"
+                + "html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#101114;color:#e8eaf0;}"
+                + "*{box-sizing:border-box;}"
+                + ".wrap{display:flex;height:100%;width:100%;min-width:0;}"
+                + ".gutter{width:56px;min-width:56px;padding:12px 8px 40px 0;text-align:right;color:#6b7280;background:#14161b;"
+                + "border-right:1px solid #252832;user-select:none;overflow:hidden;line-height:20px;font-size:12px;font-family:Consolas,'JetBrains Mono',monospace;white-space:pre;}"
+                + ".editor{position:relative;flex:1 1 auto;min-width:0;height:100%;overflow:hidden;background:#101114;}"
+                + "#hl,#ta{position:absolute;top:0;left:0;right:0;bottom:0;margin:0;padding:12px 14px 40px 14px;border:0;outline:none;"
+                + "font-family:Consolas,'JetBrains Mono',monospace;font-size:13px;line-height:20px;tab-size:4;white-space:pre;letter-spacing:normal;"
+                + "overflow:auto;width:100%;height:100%;}"
+                + "#hl{pointer-events:none;color:#e8eaf0;background:#101114;z-index:1;}"
+                + "#ta{resize:none;background:transparent;color:transparent;caret-color:#facc15;z-index:2;-webkit-text-fill-color:transparent;}"
+                + "#ta.plain{color:#e8eaf0;-webkit-text-fill-color:#e8eaf0;}"
+                + "#ta::selection{background:rgba(250,204,21,0.28);}"
+                + "#code{display:block;font-family:inherit;white-space:pre;min-height:100%;}"
+                + ".tok-keyword{color:#f5c84c;font-weight:600;}"
+                + ".tok-string{color:#9be28f;}"
+                + ".tok-comment{color:#7f8a99;font-style:italic;}"
+                + ".tok-number{color:#7dd3fc;}"
+                + ".tok-type{color:#d8b4fe;}"
+                + ".tok-annotation{color:#fda4af;}"
+                + ".tok-fn{color:#93c5fd;}"
+                + "</style></head><body>"
+                + "<div class='wrap'>"
+                + "<div id='gutter' class='gutter'>1</div>"
+                + "<div id='editor' class='editor'>"
+                + "<pre id='hl' aria-hidden='true'><code id='code'>" + codeEsc + "</code></pre>"
+                + "<textarea id='ta' class='plain' spellcheck='false' wrap='off'>" + taEsc + "</textarea>"
+                + "</div></div>"
+                + "<script>(function(){"
+                + "var ta=document.getElementById('ta');"
+                + "var code=document.getElementById('code');"
+                + "var gutter=document.getElementById('gutter');"
+                + "var hl=document.getElementById('hl');"
+                + "var lang=" + langJs + ";"
+                + "function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}"
+                + "function nums(t){var n=String(t||'').split('\\n').length; if(n<1) n=1; var out=''; for(var i=1;i<=n;i++){out+=String(i)+(i<n?'\\n':'');} gutter.textContent=out;}"
+                + "function syncScroll(){ gutter.scrollTop=ta.scrollTop; hl.scrollTop=ta.scrollTop; hl.scrollLeft=ta.scrollLeft; }"
+                + "function kw(){"
+                + " if(lang==='java') return 'abstract|assert|boolean|break|byte|case|catch|char|class|const|continue|default|do|double|else|enum|extends|final|finally|float|for|if|implements|import|instanceof|int|interface|long|native|new|package|private|protected|public|return|short|static|strictfp|super|switch|synchronized|this|throw|throws|transient|try|void|volatile|while|true|false|null|var|record|sealed|permits|yield';"
+                + " if(lang==='python') return 'def|class|import|from|as|return|if|elif|else|for|while|try|except|finally|with|lambda|True|False|None|and|or|not|in|is|pass|break|continue|raise|yield|async|await|global|nonlocal';"
+                + " if(lang==='sql') return 'select|from|where|join|left|right|inner|outer|on|group|by|order|insert|into|values|update|set|delete|create|table|alter|drop|and|or|not|null|as|distinct|limit|offset|having|union|all|primary|key|foreign|references|index|case|when|then|end|desc|asc';"
+                + " if(lang==='json') return 'true|false|null';"
+                + " if(lang==='xml' || lang==='markdown' || lang==='plain' || lang==='properties' || lang==='yaml') return 'true|false|null';"
+                + " return 'function|const|let|var|return|if|else|for|while|do|switch|case|break|continue|try|catch|finally|throw|new|class|extends|import|from|export|default|async|await|true|false|null|undefined|this|super|typeof|instanceof|void|delete';"
+                + "}"
+                + "function highlight(t){"
+                + " try{"
+                + "  var s=esc(t||'');"
+                + "  if(lang==='xml'){"
+                + "    s=s.replace(/(&lt;\\/?)([A-Za-z0-9_:\\-]+)([^&]*?)(\\/?&gt;)/g,function(m,a,b,c,d){"
+                + "      c=c.replace(/([A-Za-z_:\\-]+)(=)/g,'<span class=\"tok-fn\">$1</span>$2');"
+                + "      c=c.replace(/(&quot;[^&]*?&quot;)/g,'<span class=\"tok-string\">$1</span>');"
+                + "      return '<span class=\"tok-keyword\">'+a+b+'</span>'+c+'<span class=\"tok-keyword\">'+d+'</span>';"
+                + "    });"
+                + "    s=s.replace(/(&lt;!--[\\s\\S]*?--&gt;)/g,'<span class=\"tok-comment\">$1</span>');"
+                + "    return s;"
+                + "  }"
+                + "  var ph=[]; function hold(x){ph.push(x); return '___PH'+(ph.length-1)+'___';}"
+                + "  s=s.replace(/(\\/\\*[\\s\\S]*?\\*\\/)/g,function(m){return hold('<span class=\"tok-comment\">'+m+'</span>');});"
+                + "  s=s.replace(/(\\/\\/[^\\n]*)/g,function(m){return hold('<span class=\"tok-comment\">'+m+'</span>');});"
+                + "  if(lang==='python' || lang==='shell' || lang==='yaml' || lang==='properties'){"
+                + "    s=s.replace(/(^|\\n)(#[^\\n]*)/g,function(m,a,b){return a+hold('<span class=\"tok-comment\">'+b+'</span>');});"
+                + "  }"
+                + "  s=s.replace(/(&quot;(?:\\\\.|[^&])*?&quot;|&#39;(?:\\\\.|[^&])*?&#39;)/g,function(m){return hold('<span class=\"tok-string\">'+m+'</span>');});"
+                + "  if(lang==='java'){ s=s.replace(/(@[A-Za-z_][A-Za-z0-9_]*)/g,'<span class=\"tok-annotation\">$1</span>'); }"
+                + "  var kws=kw();"
+                + "  if(kws){ s=s.replace(new RegExp('\\\\b('+kws+')\\\\b','g'),'<span class=\"tok-keyword\">$1</span>'); }"
+                + "  s=s.replace(/\\b([A-Z][A-Za-z0-9_]{1,})\\b/g,'<span class=\"tok-type\">$1</span>');"
+                + "  s=s.replace(/\\b(\\d+(?:\\.\\d+)?)\\b/g,'<span class=\"tok-number\">$1</span>');"
+                + "  s=s.replace(/\\b([a-zA-Z_][A-Za-z0-9_]*)(?=\\s*\\()/g,'<span class=\"tok-fn\">$1</span>');"
+                + "  for(var i=0;i<ph.length;i++){ s=s.replace('___PH'+i+'___', ph[i]); }"
+                + "  return s;"
+                + " }catch(e){ return esc(t||''); }"
+                + "}"
+                + "function caretPos(){var v=ta.value||''; var p=ta.selectionStart||0; var before=v.substring(0,p); var lines=before.split('\\n'); return {line:lines.length,col:lines[lines.length-1].length+1}; }"
+                + "function notify(){ try{ if(window.javaBridge){ var p=caretPos(); window.javaBridge.onTextChanged(ta.value||'', p.line, p.col); var sel=(ta.value||'').substring(ta.selectionStart||0, ta.selectionEnd||0); window.javaBridge.onSelectionChanged(sel, p.line, p.col); } }catch(e){} }"
+                + "function render(){ try{ var t=ta.value||''; nums(t); code.innerHTML = highlight(t) + '\\n'; ta.className=''; syncScroll(); notify(); }catch(e){ try{ var t2=ta.value||''; nums(t2); code.textContent=t2; ta.className='plain'; syncScroll(); notify(); }catch(_e){} } }"
+                + "window.__setText=function(t){ try{ ta.value = (t==null ? '' : String(t)); render(); ta.scrollTop=0; ta.scrollLeft=0; syncScroll(); }catch(e){ ta.value=(t==null?'':String(t)); ta.className='plain'; nums(ta.value); code.textContent=ta.value; } };"
+                + "window.__getText=function(){ return ta.value||''; };"
+                + "window.__getSelection=function(){ try{return (ta.value||'').substring(ta.selectionStart||0, ta.selectionEnd||0);}catch(e){return '';} };"
+                + "window.__setLang=function(l){ lang=l||'plain'; render(); };"
+                + "window.__insertText=function(t){ var s=ta.selectionStart||0; var e=ta.selectionEnd||0; var v=ta.value||''; var ins=(t==null?'':String(t)); ta.value=v.substring(0,s)+ins+v.substring(e); ta.selectionStart=ta.selectionEnd=s+ins.length; render(); };"
+                + "ta.addEventListener('input', render);"
+                + "ta.addEventListener('scroll', syncScroll);"
+                + "ta.addEventListener('keyup', notify);"
+                + "ta.addEventListener('click', notify);"
+                + "ta.addEventListener('mouseup', notify);"
+                + "ta.addEventListener('select', notify);"
+                + "ta.addEventListener('keydown', function(e){ if(e.key==='Tab'){ e.preventDefault(); var s=ta.selectionStart||0; var en=ta.selectionEnd||0; var v=ta.value||''; ta.value=v.substring(0,s)+'    '+v.substring(en); ta.selectionStart=ta.selectionEnd=s+4; render(); } });"
+                + "try{ render(); }catch(e){ ta.className='plain'; nums(ta.value||''); code.textContent=ta.value||''; }"
+                + "})();</script></body></html>";
+    }
+
+
+
     private void copyCurrentPath() { String p = getCurrentPath(); if (p != null) { copyToClipboard(p); status("Caminho copiado: " + p); } }
 
     private void showError(String title, String msg) {

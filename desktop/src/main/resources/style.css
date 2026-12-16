@@ -316,6 +316,30 @@
     -fx-background-radius: 0;
 }
 
+.code-webview {
+    -fx-background-color: #101114;
+}
+
+/* Explorer icons */
+.tree-icon {
+    -fx-text-fill: #a6adb8;
+    -fx-font-size: 9px;
+    -fx-font-weight: 800;
+    -fx-min-width: 34px;
+    -fx-pref-width: 34px;
+    -fx-alignment: center;
+    -fx-background-color: #171a20;
+    -fx-background-radius: 6;
+    -fx-padding: 2 4 2 4;
+    -fx-border-color: #2a2f39;
+    -fx-border-radius: 6;
+}
+.tree-icon-dir { -fx-text-fill: #f5c84c; -fx-font-size: 8px; -fx-background-color: rgba(245,200,76,0.08); -fx-border-color: rgba(245,200,76,0.25); }
+.tree-icon-file { -fx-text-fill: #9aa7bb; }
+.tree-dir {
+    -fx-font-weight: 700;
+}
+
 /* ---- Bottom dock ---- */
 .bottom-dock {
     -fx-background-color: #111318;
@@ -432,7 +456,6 @@
 }
 .prompt-input .content { -fx-background-color: transparent; -fx-background-radius: 0; }
 .ctx-active { -fx-text-fill: #a6adb8; -fx-font-size: 11px; }
-.prompt-hint { -fx-text-fill: #727a87; -fx-font-size: 10px; }
 
 /* floating "go to bottom" button */
 .scroll-bottom-btn {
