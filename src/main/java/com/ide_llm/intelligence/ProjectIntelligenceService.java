@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -171,15 +173,41 @@ public class ProjectIntelligenceService {
         for (FileAnalysis fa : index.files) {
             if (fa == null || fa.symbols == null) continue;
             for (CodeSymbol s : fa.symbols) {
-                if (out.size() >= max) return out;
-                if (!q.isEmpty()) {
-                    String hay = (s.name + " " + s.parent + " " + s.kind + " " + s.signature + " " + fa.file).toLowerCase(Locale.ROOT);
-                    if (!hay.contains(q)) continue;
-                }
-                out.add(symbolToMap(fa.file, s));
+                int score = q.isEmpty() ? 1 : scoreSymbol(q, s, fa.file);
+                if (score <= 0) continue;
+                Map<String, Object> m = symbolToMap(fa.file, s);
+                m.put("score", Integer.valueOf(score));
+                out.add(m);
             }
         }
+        Collections.sort(out, new Comparator<Map<String, Object>>() {
+            @Override public int compare(Map<String, Object> a, Map<String, Object> b) {
+                int sa = ((Integer) a.get("score")).intValue();
+                int sb = ((Integer) b.get("score")).intValue();
+                if (sa != sb) return sb - sa;
+                int byName = String.valueOf(a.get("name")).compareToIgnoreCase(String.valueOf(b.get("name")));
+                if (byName != 0) return byName;
+                return String.valueOf(a.get("file")).compareToIgnoreCase(String.valueOf(b.get("file")));
+            }
+        });
+        if (out.size() > max) return new ArrayList<Map<String, Object>>(out.subList(0, max));
         return out;
+    }
+
+    /** Relevância do símbolo: nome exato > prefixo > contém > campos secundários. */
+    private int scoreSymbol(String q, CodeSymbol s, String file) {
+        int score = 0;
+        String name = s.name == null ? "" : s.name.toLowerCase(Locale.ROOT);
+        if (name.equals(q)) score += 100;
+        else if (name.startsWith(q)) score += 60;
+        else if (name.contains(q)) score += 30;
+        String qual = s.getQualifiedName();
+        if (qual != null && !name.contains(q) && qual.toLowerCase(Locale.ROOT).contains(q)) score += 20;
+        if (s.signature != null && s.signature.toLowerCase(Locale.ROOT).contains(q)) score += 8;
+        if (s.parent != null && s.parent.toLowerCase(Locale.ROOT).contains(q)) score += 6;
+        if (s.kind != null && s.kind.toLowerCase(Locale.ROOT).contains(q)) score += 4;
+        if (file != null && file.toLowerCase(Locale.ROOT).contains(q)) score += 5;
+        return score;
     }
 
     public List<String> searchToStrings(String query, int limit) {

@@ -57,6 +57,7 @@ public class IdeLlmDesktop extends Application {
         volatile int caretCol = 1;
         volatile boolean ready = false;
         volatile boolean dirty = false;
+        volatile int pendingLine = 0;
 
         EditorWidget(WebView webView, WebEngine engine, String path) {
             this.webView = webView;
@@ -100,6 +101,8 @@ public class IdeLlmDesktop extends Application {
     private TextArea intelligenceOutput;
     private ListView<String> intelligenceResultsList;
     private TextField intelligenceSearchField;
+    private Timeline intelligenceSearchDebounce;
+    private int intelligenceSearchSeq = 0;
     private TextField explorerFilterField;
     private String explorerFilter = "";
     private VBox recentFilesBox;
@@ -117,6 +120,8 @@ public class IdeLlmDesktop extends Application {
     private String chatHistoryId = "default";
     private HBox chatStreamingRow;
     private Label chatStreamingLabel;
+    private Timeline thinkingAnim;
+    private boolean streamingStarted = false;
     private volatile java.net.HttpURLConnection activeChatConnection;
 
     // UI state
@@ -267,10 +272,6 @@ public class IdeLlmDesktop extends Application {
         previewMdBtn.getStyleClass().add("ghost-btn");
         previewMdBtn.setOnAction(e -> previewCurrentMarkdown());
 
-        Button runBtn = new Button("Terminal");
-        runBtn.getStyleClass().add("ghost-btn");
-        runBtn.setOnAction(e -> { showBottomDock(); terminalInput.requestFocus(); });
-
         Button homeBtn = new Button("Início");
         homeBtn.getStyleClass().add("ghost-btn");
         homeBtn.setOnAction(e -> openHomeTab());
@@ -291,7 +292,7 @@ public class IdeLlmDesktop extends Application {
         Region sp2 = new Region(); HBox.setHgrow(sp2, Priority.ALWAYS);
 
         HBox commandBar = new HBox(10,
-                openBtn, saveBtn, previewMdBtn, runBtn, homeBtn,
+                openBtn, saveBtn, previewMdBtn, homeBtn,
                 new Separator(Orientation.VERTICAL),
                 modelHint, modelValue,
                 sp2);
@@ -314,11 +315,34 @@ public class IdeLlmDesktop extends Application {
     private void showBottomDock() {
         if (bottomDock == null) bottomDock = buildBottomDock();
         if (terminalModal == null) {
-            Scene scene = new Scene(bottomDock, 1000, 420);
+            Label kicker = new Label("TERMINAL INTEGRADO");
+            kicker.getStyleClass().add("panel-kicker");
+            Label title = new Label("Terminal & Console");
+            title.getStyleClass().add("panel-title");
+            Label sub = new Label("Execute comandos do shell local no diret\u00f3rio do projeto. Sa\u00edda, problemas e logs aparecem nas abas ao lado.");
+            sub.getStyleClass().add("panel-sub");
+            sub.setWrapText(true);
+            VBox titleBox = new VBox(2, kicker, title, sub);
+            HBox.setHgrow(titleBox, Priority.ALWAYS);
+
+            Button closeBtn = new Button("Fechar");
+            closeBtn.getStyleClass().add("ghost-btn");
+            HBox header = new HBox(12, titleBox, closeBtn);
+            header.setAlignment(Pos.CENTER_LEFT);
+            header.getStyleClass().add("panel-header");
+
+            VBox.setVgrow(bottomDock, Priority.ALWAYS);
+            VBox root = new VBox(header, bottomDock);
+            root.getStyleClass().add("terminal-modal-root");
+
+            Scene scene = new Scene(root, 1020, 560);
             try { java.net.URL css = IdeLlmDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
             terminalModal = new Stage();
-            terminalModal.setTitle("Terminal / Saida / Problemas / Debug");
+            terminalModal.setTitle("Terminal integrado");
             terminalModal.setScene(scene);
+            terminalModal.setMinWidth(760);
+            terminalModal.setMinHeight(440);
+            closeBtn.setOnAction(e -> terminalModal.hide());
         }
         terminalModal.show();
         terminalModal.toFront();
@@ -330,20 +354,22 @@ public class IdeLlmDesktop extends Application {
         rail.getStyleClass().add("activity-rail");
         rail.setAlignment(Pos.TOP_CENTER);
 
-        Button navExplorer = railBtn("\u2630", "Explorer");
-        Button navGit = railBtn("\u2387", "Git");
-        Button navProj = railBtn("\u25A3", "Projetos");
-        Button navIntel = railBtn("\u2139", "Inteligencia do Projeto");
+        Button navExplorer = railBtn(railIcon("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"), "Explorer");
+        Button navGit = railBtn(railIcon("M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4zm-4 0H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3z"), "Git");
+        Button navProj = railBtn(railIcon("M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"), "Projetos");
+        Button navTerm = railBtn(railIcon("M7 6L5.6 7.4L9.2 11L5.6 14.6L7 16L12 11ZM13 15h7v2h-7z"), "Terminal");
+        Button navIntel = railBtn(railIcon("M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"), "Intelig\u00eancia do Projeto");
         Region grow = new Region(); VBox.setVgrow(grow, Priority.ALWAYS);
-        Button navSettings = railBtn("\u2699", "Configura\u00e7\u00f5es");
+        Button navSettings = railBtn(railIcon("M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"), "Configura\u00e7\u00f5es");
 
         navExplorer.setOnAction(e -> toggleSidePanel("explorer"));
         navGit.setOnAction(e -> toggleSidePanel("git"));
         navProj.setOnAction(e -> toggleSidePanel("projects"));
+        navTerm.setOnAction(e -> showBottomDock());
         navIntel.setOnAction(e -> showIntelligenceModal());
         navSettings.setOnAction(e -> toggleSidePanel("settings"));
 
-        rail.getChildren().addAll(navExplorer, navGit, navProj, navIntel, grow, navSettings);
+        rail.getChildren().addAll(navExplorer, navGit, navProj, navTerm, navIntel, grow, navSettings);
         // store refs by userData
         navExplorer.setUserData("explorer");
         navGit.setUserData("git");
@@ -372,10 +398,25 @@ public class IdeLlmDesktop extends Application {
         return wrap;
     }
 
-    private Button railBtn(String icon, String tooltip) {
-        Button b = new Button(icon);
+    private Node railIcon(String svg) {
+        SVGPath path = new SVGPath();
+        path.setContent(svg);
+        path.setFill(Color.web("#8e95a2"));
+        StackPane g = new StackPane(path);
+        g.setMinSize(24, 24);
+        g.setPrefSize(24, 24);
+        g.setMaxSize(24, 24);
+        g.setAlignment(Pos.CENTER);
+        return g;
+    }
+
+    private Button railBtn(Node graphic, String tooltip) {
+        Button b = new Button();
+        b.setGraphic(graphic);
+        b.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         b.getStyleClass().add("rail-btn");
         b.setTooltip(new Tooltip(tooltip));
+        b.setAccessibleText(tooltip);
         return b;
     }
 
@@ -437,7 +478,7 @@ public class IdeLlmDesktop extends Application {
     private void showIntelligenceModal() {
         if (intelligenceModal == null) {
             VBox panel = buildIntelligencePanel();
-            Scene scene = new Scene(panel, 760, 720);
+            Scene scene = new Scene(panel, 820, 760);
             try { java.net.URL css = IdeLlmDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
             intelligenceModal = new Stage();
             intelligenceModal.setTitle("Inteligencia do Projeto");
@@ -448,62 +489,114 @@ public class IdeLlmDesktop extends Application {
     }
 
     private VBox buildIntelligencePanel() {
-        Label intelKick = new Label("INTELIG\u00caNCIA DO PROJETO");
-        intelKick.getStyleClass().add("panel-kicker");
-        Button intelScan = new Button("Analisar");
-        intelScan.getStyleClass().add("ghost-btn");
-        intelScan.setOnAction(e -> runProjectIntelligenceScan());
+        // ---- Cabeçalho (padrão panel-header do projeto) ----
+        Label kicker = new Label("INTELIG\u00caNCIA DO PROJETO");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Intelig\u00eancia do Projeto");
+        title.getStyleClass().add("panel-title");
+        VBox titles = new VBox(2, kicker, title);
 
-        Button intelCancel = new Button("Cancelar scan");
+        Button intelScan = new Button("Analisar");
+        intelScan.getStyleClass().add("primary-cta");
+        intelScan.setOnAction(e -> runProjectIntelligenceScan());
+        Button intelCancel = new Button("Cancelar");
         intelCancel.getStyleClass().add("ghost-btn");
         intelCancel.setOnAction(e -> cancelProjectScan());
-        intelligenceSearchField = new TextField();
-        intelligenceSearchField.setPromptText("Buscar s\u00edmbolo...");
-        intelligenceSearchField.setMaxWidth(Double.MAX_VALUE);
-        Button intelSearch = new Button("Buscar");
-        intelSearch.getStyleClass().add("ghost-btn");
-        intelSearch.setOnAction(e -> searchProjectSymbols(intelligenceSearchField.getText()));
+        HBox headerActions = new HBox(8, intelScan, intelCancel);
+        headerActions.setAlignment(Pos.CENTER_RIGHT);
+
+        Region headerSpacer = new Region();
+        HBox.setHgrow(headerSpacer, Priority.ALWAYS);
+        HBox topRow = new HBox(10, titles, headerSpacer, headerActions);
+        topRow.setAlignment(Pos.CENTER_LEFT);
+
+        Label sub = new Label("\u00cdndice estrutural local do c\u00f3digo + IA offline (Ollama)");
+        sub.getStyleClass().add("panel-sub");
+
+        VBox header = new VBox(8, topRow, sub);
+        header.getStyleClass().add("panel-header");
+
+        // ---- Toolbar de a\u00e7\u00f5es ----
         Button intelDeps = new Button("Depend\u00eancias");
         intelDeps.getStyleClass().add("ghost-btn");
         intelDeps.setOnAction(e -> showDependencies());
-
         Button intelDocs = new Button("Gerar docs");
         intelDocs.getStyleClass().add("ghost-btn");
         intelDocs.setOnAction(e -> generateKnowledgeBaseDocs());
-
         Button intelInsight = new Button("Insight");
         intelInsight.getStyleClass().add("ghost-btn");
         intelInsight.setOnAction(e -> runCodeInsight());
-
         Button intelAsk = new Button("Ask Projeto");
         intelAsk.getStyleClass().add("ghost-btn");
         intelAsk.setOnAction(e -> askProjectFromPrompt());
 
-        final CheckBox insightToggle = new CheckBox("Auto Insight (Ctrl+I)");
+        final CheckBox insightToggle = new CheckBox("Auto Insight");
         insightToggle.setSelected(false);
         insightToggle.getStyleClass().add("muted");
+        insightToggle.setTooltip(new Tooltip("Gera insight automaticamente para a sele\u00e7\u00e3o (Ctrl+I)"));
         autoInsightEnabled = false;
-        insightToggle.selectedProperty().addListener((obs,o,n) -> autoInsightEnabled = Boolean.TRUE.equals(n));
+        insightToggle.selectedProperty().addListener((obs, o, n) -> autoInsightEnabled = Boolean.TRUE.equals(n));
 
-        VBox intelBox = new VBox(8, intelKick, new HBox(6, intelScan, intelCancel, intelDeps, intelDocs), new HBox(6, intelInsight, intelAsk), insightToggle, intelligenceSearchField, intelSearch);
-        intelBox.setPadding(new Insets(10, 14, 10, 14));
-        intelBox.getStyleClass().add("side-panel");
+        Region toolbarSpacer = new Region();
+        HBox.setHgrow(toolbarSpacer, Priority.ALWAYS);
+        HBox toolbar = new HBox(8, intelDeps, intelDocs, intelInsight, intelAsk, toolbarSpacer, insightToggle);
+        toolbar.setAlignment(Pos.CENTER_LEFT);
+        toolbar.getStyleClass().add("intel-toolbar");
 
+        // ---- Busca ----
+        intelligenceSearchField = new TextField();
+        intelligenceSearchField.setPromptText("Buscar s\u00edmbolo, classe, m\u00e9todo...");
+        intelligenceSearchField.setMaxWidth(Double.MAX_VALUE);
+        intelligenceSearchField.textProperty().addListener((obs, o, n) -> {
+            if (intelligenceSearchDebounce != null) intelligenceSearchDebounce.stop();
+            intelligenceSearchDebounce = new Timeline(new KeyFrame(Duration.millis(300), e -> searchProjectSymbols(n)));
+            intelligenceSearchDebounce.setCycleCount(1);
+            intelligenceSearchDebounce.play();
+        });
+        intelligenceSearchField.setOnAction(e -> searchProjectSymbols(intelligenceSearchField.getText()));
+        Button intelSearch = new Button("Buscar");
+        intelSearch.getStyleClass().add("ghost-btn");
+        intelSearch.setOnAction(e -> searchProjectSymbols(intelligenceSearchField.getText()));
+        HBox.setHgrow(intelligenceSearchField, Priority.ALWAYS);
+        HBox searchRow = new HBox(8, intelligenceSearchField, intelSearch);
+        searchRow.setAlignment(Pos.CENTER_LEFT);
+
+        // ---- Sa\u00edda / status ----
+        Label statusLabel = new Label("STATUS");
+        statusLabel.getStyleClass().add("section-label");
         intelligenceOutput = new TextArea();
         intelligenceOutput.setEditable(false);
-        intelligenceOutput.setPrefRowCount(8);
+        intelligenceOutput.setPrefRowCount(4);
         intelligenceOutput.setWrapText(true);
+        intelligenceOutput.getStyleClass().add("intel-output");
+
+        // ---- Resultados ----
+        Label resultsLabel = new Label("RESULTADOS");
+        resultsLabel.getStyleClass().add("section-label");
         intelligenceResultsList = new ListView<String>();
-        intelligenceResultsList.setPrefHeight(220);
-        intelligenceResultsList.setPlaceholder(new Label("Resultados de s\u00edmbolos aparecer\u00e3o aqui."));
+        intelligenceResultsList.setPlaceholder(new Label("Nenhum resultado. Clique em Analisar e busque um s\u00edmbolo."));
+        intelligenceResultsList.getStyleClass().add("intel-results");
+        intelligenceResultsList.setCellFactory(lv -> new ListCell<String>() {
+            @Override protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) { setText(null); setGraphic(null); return; }
+                setText(null);
+                setGraphic(buildIntelligenceResultCell(item,
+                        intelligenceSearchField == null ? "" : intelligenceSearchField.getText()));
+            }
+        });
         intelligenceResultsList.setOnMouseClicked(e -> {
             String sel = intelligenceResultsList.getSelectionModel().getSelectedItem();
             if (sel != null) openIntelligenceResult(sel);
         });
+        VBox.setVgrow(intelligenceResultsList, Priority.ALWAYS);
 
-        VBox root = new VBox(10, intelBox, new Label("Saida / status:"), intelligenceOutput, new Label("Resultados:"), intelligenceResultsList);
-        root.setPadding(new Insets(12));
-        root.getStyleClass().add("side-panel");
+        VBox content = new VBox(10, toolbar, searchRow, statusLabel, intelligenceOutput, resultsLabel, intelligenceResultsList);
+        content.setPadding(new Insets(14));
+        VBox.setVgrow(content, Priority.ALWAYS);
+
+        VBox root = new VBox(0, header, content);
+        root.getStyleClass().add("intel-modal");
         return root;
     }
 
@@ -607,16 +700,19 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void searchProjectSymbols(String q) {
-        if (q == null || q.trim().isEmpty()) {
+        final String query = q == null ? "" : q.trim();
+        if (query.isEmpty()) {
+            if (intelligenceResultsList != null) intelligenceResultsList.getItems().clear();
             if (intelligenceOutput != null) intelligenceOutput.setText("Digite um termo para buscar s\u00edmbolos.");
             return;
         }
-        final String query = q.trim();
+        final int seq = ++intelligenceSearchSeq;
         runAsync("Buscando s\u00edmbulos...", new Task<String>() {
             @Override protected String call() throws Exception {
                 return httpGet(apiBase() + "/intelligence/search?q=" + urlEnc(query) + "&limit=100", true);
             }
         }, result -> {
+            if (seq != intelligenceSearchSeq) return;
             String raw = result == null ? "" : result.trim();
             List<String> symbols = extractJsonStringListItems(raw);
             if (intelligenceResultsList != null) intelligenceResultsList.getItems().setAll(symbols);
@@ -626,6 +722,47 @@ public class IdeLlmDesktop extends Application {
             }
             if (intelligenceOutput != null) intelligenceOutput.setText(symbols.size() + " resultado(s) para \"" + query + "\". Clique em um item para abrir.");
         }, err -> log("[intelligence search] " + err.getMessage()));
+    }
+
+    /** Monta a célula de resultado no formato "arquivo:linha [kind] nome", destacando o termo buscado. */
+    private Node buildIntelligenceResultCell(String item, String query) {
+        TextFlow flow = new TextFlow();
+        flow.getStyleClass().add("intel-result-cell");
+        int kStart = item.indexOf(" [");
+        int kEnd = kStart >= 0 ? item.indexOf("] ", kStart + 1) : -1;
+        String loc = kStart > 0 ? item.substring(0, kStart) : item;
+        String kind = (kStart >= 0 && kEnd > kStart) ? item.substring(kStart + 2, kEnd) : "";
+        String name = (kEnd >= 0) ? item.substring(kEnd + 2) : "";
+
+        Text tLoc = new Text(loc + "  ");
+        tLoc.getStyleClass().add("intel-result-loc");
+        flow.getChildren().add(tLoc);
+
+        if (!kind.isEmpty()) {
+            Text tKind = new Text(kind + "  ");
+            tKind.getStyleClass().add("intel-result-kind");
+            flow.getChildren().add(tKind);
+        }
+        appendHighlightedName(flow, name, query);
+        return flow;
+    }
+
+    private void appendHighlightedName(TextFlow flow, String name, String query) {
+        String q = query == null ? "" : query.trim();
+        int idx = q.isEmpty() ? -1 : name.toLowerCase(Locale.ROOT).indexOf(q.toLowerCase(Locale.ROOT));
+        if (idx < 0) {
+            Text t = new Text(name);
+            t.getStyleClass().add("intel-result-name");
+            flow.getChildren().add(t);
+            return;
+        }
+        Text before = new Text(name.substring(0, idx));
+        before.getStyleClass().add("intel-result-name");
+        Text hit = new Text(name.substring(idx, idx + q.length()));
+        hit.getStyleClass().add("intel-result-hit");
+        Text after = new Text(name.substring(idx + q.length()));
+        after.getStyleClass().add("intel-result-name");
+        flow.getChildren().addAll(before, hit, after);
     }
 
     private void showDependencies() {
@@ -2148,6 +2285,10 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void openFileInEditor(final String path) {
+        openFileInEditorAtLine(path, 0);
+    }
+
+    private void openFileInEditorAtLine(final String path, final int line) {
         final String safePath = path == null ? "" : path.replace('\\', '/').trim();
         if (safePath.isEmpty()) return;
         log("[abrir] " + safePath);
@@ -2159,12 +2300,31 @@ public class IdeLlmDesktop extends Application {
             String content = extractJsonString(result, "content");
             if (content == null) content = "";
             openTab(safePath, content);
-            status("Aberto: " + safePath);
+            if (line > 0) goToEditorLine(safePath, line);
+            status("Aberto: " + safePath + (line > 0 ? " (linha " + line + ")" : ""));
             log("[aberto] " + safePath);
         }, err -> {
             log("[erro abrir] " + err.getMessage());
             showError("Erro ao abrir arquivo", safePath + "\n\n" + err.getMessage());
         });
+    }
+
+    /** Posiciona o cursor e rola o editor até a linha indicada (1-based). */
+    private void goToEditorLine(String path, int line) {
+        if (line <= 0 || editorTabs == null) return;
+        for (Tab tab : editorTabs.getTabs()) {
+            if (path.equals(tab.getUserData())) {
+                EditorWidget w = findEditorWidget(tab);
+                if (w != null) {
+                    if (w.ready) {
+                        try { w.engine.executeScript("window.__gotoLine(" + line + ");"); } catch (Exception ignored) {}
+                    } else {
+                        w.pendingLine = line;
+                    }
+                }
+                return;
+            }
+        }
     }
 
     private void openTab(String path, String content) {
@@ -2603,11 +2763,13 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void removeStreamingRowIfAny() {
+        stopThinkingAnimation();
         if (chatMessages != null && chatStreamingRow != null) {
             chatMessages.getChildren().remove(chatStreamingRow);
         }
         chatStreamingRow = null;
         chatStreamingLabel = null;
+        streamingStarted = false;
     }
 
     private String streamChatRequest(String payload) throws Exception {
@@ -2642,8 +2804,12 @@ public class IdeLlmDesktop extends Application {
                     continue;
                 }
                 if (line.startsWith("data:")) {
+                    // O backend (Spring SseEmitter) escreve "data:<conteudo>" SEM espaco
+                    // separador. Por isso NAO removemos um espaco inicial: ele faz parte
+                    // do token e remove-lo apagava os espacos entre as palavras.
+                    String v = line.substring(5);
                     if (dataBuf.length() > 0) dataBuf.append("\n");
-                    dataBuf.append(line.substring(5).trim());
+                    dataBuf.append(v);
                     continue;
                 }
                 if (line.trim().isEmpty()) {
@@ -3568,20 +3734,47 @@ public class IdeLlmDesktop extends Application {
         who.getStyleClass().add("msg-author-assistant");
         HBox head = new HBox(8, avatar, who);
         head.setAlignment(Pos.CENTER_LEFT);
-        chatStreamingLabel = new Label("");
+        chatStreamingLabel = new Label("Pensando");
         chatStreamingLabel.setWrapText(true);
         chatStreamingLabel.getStyleClass().add("msg-body");
-        chatStreamingLabel.setStyle("-fx-font-family: 'Segoe UI'; -fx-text-fill: #d7deea;");
+        chatStreamingLabel.setStyle("-fx-text-fill: #e3e7ee; -fx-font-size: 13px;");
         bubble.getChildren().addAll(head, chatStreamingLabel);
         chatStreamingRow = new HBox(bubble);
         chatStreamingRow.setAlignment(Pos.CENTER_LEFT);
         chatStreamingRow.setMaxWidth(Double.MAX_VALUE);
         chatMessages.getChildren().add(chatStreamingRow);
+        streamingStarted = false;
+        startThinkingAnimation();
         scrollChatToBottom();
+    }
+
+    private void startThinkingAnimation() {
+        stopThinkingAnimation();
+        if (chatStreamingLabel == null) return;
+        thinkingAnim = new Timeline(
+                new KeyFrame(Duration.seconds(0.0), e -> { if (!streamingStarted && chatStreamingLabel != null) chatStreamingLabel.setText("Pensando."); }),
+                new KeyFrame(Duration.seconds(0.4), e -> { if (!streamingStarted && chatStreamingLabel != null) chatStreamingLabel.setText("Pensando.."); }),
+                new KeyFrame(Duration.seconds(0.8), e -> { if (!streamingStarted && chatStreamingLabel != null) chatStreamingLabel.setText("Pensando..."); }),
+                new KeyFrame(Duration.seconds(1.2), e -> { /* loop */ })
+        );
+        thinkingAnim.setCycleCount(Timeline.INDEFINITE);
+        thinkingAnim.play();
+    }
+
+    private void stopThinkingAnimation() {
+        if (thinkingAnim != null) {
+            try { thinkingAnim.stop(); } catch (Exception ignored) {}
+            thinkingAnim = null;
+        }
     }
 
     private void appendStreamingToken(String token) {
         if (chatStreamingLabel == null || token == null) return;
+        if (!streamingStarted) {
+            streamingStarted = true;
+            stopThinkingAnimation();
+            chatStreamingLabel.setText("");
+        }
         String cur = chatStreamingLabel.getText();
         String next = (cur == null ? "" : cur) + token;
         // limit UI overhead for very long outputs
@@ -3591,11 +3784,13 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void finishStreaming(String markdown, List<String> commands) {
+        stopThinkingAnimation();
         if (chatMessages != null && chatStreamingRow != null) {
             chatMessages.getChildren().remove(chatStreamingRow);
         }
         chatStreamingRow = null;
         chatStreamingLabel = null;
+        streamingStarted = false;
         addAssistantMessageNode(markdown, commands, true);
         scrollChatToBottom();
     }
@@ -3876,8 +4071,9 @@ public class IdeLlmDesktop extends Application {
                 while (level < trimmed.length() && trimmed.charAt(level) == '#') level++;
                 String heading = trimmed.substring(level).trim();
                 if (heading.isEmpty()) { i++; continue; }
+                int hl = Math.min(level, 4);
                 Text t = new Text(heading);
-                t.getStyleClass().add("md-h" + Math.min(level, 3));
+                t.getStyleClass().add("md-h" + hl);
                 TextFlow tf = new TextFlow(t);
                 tf.getStyleClass().add("md-para");
                 box.getChildren().add(tf);
@@ -3886,12 +4082,25 @@ public class IdeLlmDesktop extends Application {
             }
 
             if (isBullet(trimmed)) {
-                String content = trimmed.substring(2).trim();
-                if (trimmed.charAt(0) >= '0' && trimmed.charAt(0) <= '9') {
+                // indentation level (2 spaces or tab)
+                String raw = lines[i].replace("\t", "    ");
+                int lead = 0; while (lead < raw.length() && raw.charAt(lead) == ' ') lead++;
+                int level = Math.max(0, lead / 2);
+                String indent = level <= 0 ? "" : String.format("%" + (level * 3) + "s", "");
+
+                String content;
+                String bulletText = "\u2022  ";
+                if (trimmed.matches("^\\d+\\.\\s+.*")) {
                     int dot = trimmed.indexOf(". ");
+                    String num = trimmed.substring(0, dot);
                     content = trimmed.substring(dot + 2).trim();
+                    bulletText = num + ". ";
+                } else {
+                    content = trimmed.substring(2).trim();
+                    if (level == 1) bulletText = "\u25E6  ";
+                    else if (level >= 2) bulletText = "\u25AA  ";
                 }
-                Text bullet = new Text("\u2022  ");
+                Text bullet = new Text(indent + bulletText);
                 bullet.getStyleClass().add("md-bullet");
                 TextFlow tf = new TextFlow(bullet);
                 tf.getStyleClass().addAll("md-para", "md-list");
@@ -4248,9 +4457,15 @@ public class IdeLlmDesktop extends Application {
         int colon = s.indexOf(':');
         if (colon > 0) {
             String path = s.substring(0, colon).trim();
-            // remove any leading stuff
+            int line = 0;
+            int j = colon + 1;
+            StringBuilder digits = new StringBuilder();
+            while (j < s.length() && Character.isDigit(s.charAt(j))) { digits.append(s.charAt(j)); j++; }
+            if (digits.length() > 0) {
+                try { line = Integer.parseInt(digits.toString()); } catch (NumberFormatException ignored) {}
+            }
             if (!path.isEmpty()) {
-                openFileInEditor(path);
+                openFileInEditorAtLine(path, line);
                 return;
             }
         }
@@ -4320,6 +4535,17 @@ public class IdeLlmDesktop extends Application {
                     continue;
                 }
             }
+            // strikethrough ~~...~~
+            if (c == '~' && i + 1 < n && text.charAt(i + 1) == '~') {
+                int end = text.indexOf("~~", i + 2);
+                if (end > i + 2) {
+                    Text t = new Text(text.substring(i + 2, end));
+                    t.getStyleClass().add("md-strike");
+                    flow.getChildren().add(t);
+                    i = end + 2;
+                    continue;
+                }
+            }
             // link [text](url)
             if (c == '[') {
                 int rb = text.indexOf("](", i);
@@ -4343,7 +4569,7 @@ public class IdeLlmDesktop extends Application {
             int next = i + 1;
             while (next < n) {
                 char ch = text.charAt(next);
-                if (ch == '`' || ch == '[' || ch == '*' || ch == '_') break;
+                if (ch == '`' || ch == '[' || ch == '*' || ch == '_' || ch == '~') break;
                 next++;
             }
             tok(flow, text.substring(i, next), "md-text");
@@ -4425,6 +4651,10 @@ public class IdeLlmDesktop extends Application {
                     engine.executeScript("window.__setText(" + jsString(widget.lastText) + ");");
                     engine.executeScript("window.__setLang(" + jsString(editorLangForPath(path)) + ");");
                     widget.ready = true;
+                    if (widget.pendingLine > 0) {
+                        try { engine.executeScript("window.__gotoLine(" + widget.pendingLine + ");"); } catch (Exception ignored) {}
+                        widget.pendingLine = 0;
+                    }
                     Platform.runLater(() -> updateCursorForWidget(widget));
                 } catch (Exception e) {
                     log("[editor] falha init JS: " + e.getMessage());
@@ -4614,6 +4844,7 @@ public class IdeLlmDesktop extends Application {
                 + "window.__getText=function(){ return ta.value||''; };"
                 + "window.__getSelection=function(){ try{return (ta.value||'').substring(ta.selectionStart||0, ta.selectionEnd||0);}catch(e){return '';} };"
                 + "window.__setLang=function(l){ lang=l||'plain'; render(); };"
+                + "window.__gotoLine=function(n){ try{ n=Math.max(1,parseInt(n,10)||1); var v=ta.value||''; var lines=v.split('\\n'); var pos=0; for(var i=0;i<n-1 && i<lines.length;i++){ pos+=lines[i].length+1; } var end=pos+(lines[n-1]?lines[n-1].length:0); ta.focus(); try{ ta.setSelectionRange(pos,end); }catch(e){} var lh=20; var h=ta.clientHeight||400; ta.scrollTop=Math.max(0,(n-1)*lh - h/2 + lh); syncScroll(); notify(); }catch(e){} };"
                 + "window.__insertText=function(t){ var s=ta.selectionStart||0; var e=ta.selectionEnd||0; var v=ta.value||''; var ins=(t==null?'':String(t)); ta.value=v.substring(0,s)+ins+v.substring(e); ta.selectionStart=ta.selectionEnd=s+ins.length; render(); };"
                 + "ta.addEventListener('input', render);"
                 + "ta.addEventListener('scroll', syncScroll);"
