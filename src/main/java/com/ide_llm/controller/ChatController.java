@@ -8,6 +8,7 @@ import com.ide_llm.service.WorkspaceService.FileChangeRequest;
 import javax.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -31,6 +32,37 @@ public class ChatController {
     public ResponseEntity<ChatResponse> chat(@Valid @RequestBody ChatRequest request) {
         ChatResponse response = ollamaService.chat(request);
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping(value = "/stream", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(@Valid @RequestBody ChatRequest request) {
+        final SseEmitter emitter = new SseEmitter(0L);
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final StringBuilder full = new StringBuilder();
+                ollamaService.streamChat(request,
+                        token -> {
+                            full.append(token);
+                            try { emitter.send(SseEmitter.event().name("token").data(token)); } catch (Exception ignored) {}
+                        },
+                        err -> {
+                            try {
+                                emitter.send(SseEmitter.event().name("error").data(err == null ? "erro" : err));
+                                emitter.complete();
+                            } catch (Exception ignored) { try { emitter.completeWithError(new RuntimeException(err)); } catch (Exception ignored2) {} }
+                        },
+                        () -> {
+                            try {
+                                emitter.send(SseEmitter.event().name("done").data(full.toString()));
+                                emitter.complete();
+                            } catch (Exception ignored) { try { emitter.complete(); } catch (Exception ignored2) {} }
+                        });
+            }
+        }, "chat-stream");
+        t.setDaemon(true);
+        t.start();
+        return emitter;
     }
 
     @PostMapping("/apply")

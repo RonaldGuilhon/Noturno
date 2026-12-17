@@ -50,11 +50,13 @@ public class IdeLlmDesktop extends Application {
         final WebEngine engine;
         final String path;
         String lastText = "";
+        volatile String originalText = "";
         volatile String currentText = "";
         volatile String selectedText = "";
         volatile int caretLine = 1;
         volatile int caretCol = 1;
         volatile boolean ready = false;
+        volatile boolean dirty = false;
 
         EditorWidget(WebView webView, WebEngine engine, String path) {
             this.webView = webView;
@@ -63,25 +65,19 @@ public class IdeLlmDesktop extends Application {
         }
     }
 
-    private static final class ExplorerEntry {
-        final String name;
-        final String type; // file|directory
-        ExplorerEntry(String name, String type) { this.name = name; this.type = type; }
-        @Override public String toString() { return name; }
-    }
 
     private static final String DEFAULT_API_BASE = "http://localhost:8080/api";
     private static final String DEFAULT_MODEL = "qwen2.5-coder:7b";
     private static final String SYSTEM_PROMPT =
-            "Voc? ? o assistente de IA integrado ao ide_llm, uma IDE local especializada em desenvolvimento de software. " +
-            "Seja objetivo, t?cnico e pr?tico. " +
-            "Voc? TEM acesso ao contexto do projeto aberto na IDE: a lista de arquivos do workspace e o arquivo atualmente aberto no editor (incluindo sele??o) podem ser enviados junto com a mensagem. " +
-            "Use esse contexto para responder sobre o projeto real do usu?rio. Quando o usu?rio perguntar sobre o projeto/workspace, baseie-se no contexto fornecido. " +
-            "Se o contexto de arquivos n?o for suficiente, pe?a ao usu?rio para abrir o arquivo no editor ou diga exatamente qual arquivo precisa ver. " +
-            "Ajude com: explica??o de c?digo, bugs, refatora??o, testes, arquitetura, performance, seguran?a, Git e comandos. " +
-            "Quando gerar c?digo, prefira c?digo completo e pronto para uso. " +
+            "Voc\u00ea \u00e9 o assistente de IA integrado ao ide_llm, uma IDE local especializada em desenvolvimento de software. " +
+            "Seja objetivo, t\u00e9cnico e pr\u00e1tico. " +
+            "Voc\u00ea TEM acesso ao contexto do projeto aberto na IDE: a lista de arquivos do workspace e o arquivo atualmente aberto no editor (incluindo sele\u00e7\u00e3o) podem ser enviados junto com a mensagem. " +
+            "Use esse contexto para responder sobre o projeto real do usu\u00e1rio. Quando o usu\u00e1rio perguntar sobre o projeto/workspace, baseie-se no contexto fornecido. " +
+            "Se o contexto de arquivos n\u00e3o for suficiente, pe\u00e7a ao usu\u00e1rio para abrir o arquivo no editor ou diga exatamente qual arquivo precisa ver. " +
+            "Ajude com: explica\u00e7\u00e3o de c\u00f3digo, bugs, refatora\u00e7\u00e3o, testes, arquitetura, performance, seguran\u00e7a, Git e comandos. " +
+            "Quando gerar c\u00f3digo, prefira c\u00f3digo completo e pronto para uso. " +
             "Quando sugerir comandos de terminal, use blocos markdown ```bash```. " +
-            "Quando sugerir altera??es em arquivos, indique claramente o caminho do arquivo.";
+            "Quando sugerir altera\u00e7\u00f5es em arquivos, indique claramente o caminho do arquivo.";
 
     private TextField apiBaseField;
     private PasswordField apiKeyField;
@@ -101,15 +97,34 @@ public class IdeLlmDesktop extends Application {
     private TextArea terminalArea;
     private TextField terminalInput;
     private TextArea outputArea;
+    private TextArea intelligenceOutput;
+    private ListView<String> intelligenceResultsList;
+    private TextField intelligenceSearchField;
+    private TextField explorerFilterField;
+    private String explorerFilter = "";
+    private VBox recentFilesBox;
+    private VBox favoritesBox;
     private Button sendButton;
+    private volatile boolean workspaceRefreshInFlight = false;
+    private Timeline workspaceAutoRefresh;
+    private volatile boolean workspaceRefreshSilent = false;
+    private volatile boolean autoInsightEnabled = false;
+    private Timeline autoInsightTimer;
+    private String autoInsightLastKey = "";
+    private final Map<String, String> hoverInsightCache = new HashMap<String, String>();
     private Task<String> chatTask;
     private List<Map<String, String>> conversation = new ArrayList<Map<String, String>>();
+    private String chatHistoryId = "default";
+    private HBox chatStreamingRow;
+    private Label chatStreamingLabel;
+    private volatile java.net.HttpURLConnection activeChatConnection;
 
     // UI state
     private BorderPane rootShell;
     private SplitPane mainSplit;
     private VBox aiPanel;
     private StackPane sidePanelStack;
+    private double lastExplorerDividerPos = 0.20;
     private Button[] railButtons;
     private VBox explorerPanel;
     private VBox searchPanel;
@@ -122,6 +137,9 @@ public class IdeLlmDesktop extends Application {
     private Label workspaceFooterLabel;
     private Label chatModelLabel;
     private Label chatContextLabel;
+    private CheckBox ctxIncludeWorkspace;
+    private CheckBox ctxIncludeFile;
+    private CheckBox ctxIncludeSelection;
     private Label ctxLangLabel;
     private VBox recentProjectsBox;
     private VBox recentProjectsBoxHome;
@@ -145,7 +163,7 @@ public class IdeLlmDesktop extends Application {
     @Override
     public void start(Stage primaryStage) {
         loadUiPrefs();
-        primaryStage.setTitle("ide_llm ? Nocturne IDE");
+        primaryStage.setTitle("ide_llm \u2014 Nocturne IDE");
         primaryStage.setMinWidth(1320);
         primaryStage.setMinHeight(820);
 
@@ -180,11 +198,13 @@ public class IdeLlmDesktop extends Application {
         showSidePanel("explorer");
         log("IDE iniciada.");
         startTerminalShell();
-        log("Ollama roda por tr?s (backend local). Clique em Conectar para validar.");
+        log("Ollama roda por tr\u00e1s (backend local). Clique em Conectar para validar.");
         refreshWorkspace();
         refreshModels();
         checkStatus();
         loadRecents();
+        loadChatHistoryFromBackend();
+        startWorkspaceAutoRefresh();
     }
 
     private VBox buildTop() {
@@ -207,12 +227,12 @@ public class IdeLlmDesktop extends Application {
 
         Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
 
-        ollamaLabel = new Label("Verificando conex?o...");
+        ollamaLabel = new Label("Verificando conex\u00e3o...");
         ollamaLabel.getStyleClass().addAll("conn-pill", "conn-off");
 
         Button connectBtn = new Button("Conectar");
         connectBtn.getStyleClass().add("ghost-btn");
-        connectBtn.setOnAction(e -> { checkStatus(); refreshModels(); refreshWorkspace(); refreshWorkspaceRootLabel(); });
+        connectBtn.setOnAction(e -> connectBackendAndOllama());
 
         HBox brandBar = new HBox(14, brand, workspaceLabel, sp, ollamaLabel, connectBtn);
         brandBar.setAlignment(Pos.CENTER_LEFT);
@@ -241,6 +261,10 @@ public class IdeLlmDesktop extends Application {
         saveBtn.getStyleClass().add("ghost-btn");
         saveBtn.setOnAction(e -> saveCurrentTab());
 
+        Button previewMdBtn = new Button("Preview MD");
+        previewMdBtn.getStyleClass().add("ghost-btn");
+        previewMdBtn.setOnAction(e -> previewCurrentMarkdown());
+
         Button runBtn = new Button("Terminal");
         runBtn.getStyleClass().add("ghost-btn");
         runBtn.setOnAction(e -> { showBottomDock(); terminalInput.requestFocus(); });
@@ -259,13 +283,13 @@ public class IdeLlmDesktop extends Application {
         modelValue.getStyleClass().add("workspace-pill");
         modelBox.valueProperty().addListener((obs, o, n) -> {
             if (n != null) modelValue.setText(n);
-            if (chatModelLabel != null) chatModelLabel.setText("Ollama local ? " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
+            if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
         });
 
         Region sp2 = new Region(); HBox.setHgrow(sp2, Priority.ALWAYS);
 
         HBox commandBar = new HBox(10,
-                openBtn, saveBtn, runBtn, homeBtn,
+                openBtn, saveBtn, previewMdBtn, runBtn, homeBtn,
                 new Separator(Orientation.VERTICAL),
                 modelHint, modelValue,
                 sp2);
@@ -302,12 +326,12 @@ public class IdeLlmDesktop extends Application {
         Button navGit = railBtn("\u2387", "Git");
         Button navProj = railBtn("\u25A3", "Projetos");
         Region grow = new Region(); VBox.setVgrow(grow, Priority.ALWAYS);
-        Button navSettings = railBtn("\u2699", "Configura??es");
+        Button navSettings = railBtn("\u2699", "Configura\u00e7\u00f5es");
 
-        navExplorer.setOnAction(e -> showSidePanel("explorer"));
-        navGit.setOnAction(e -> showSidePanel("git"));
-        navProj.setOnAction(e -> showSidePanel("projects"));
-        navSettings.setOnAction(e -> showSidePanel("settings"));
+        navExplorer.setOnAction(e -> toggleSidePanel("explorer"));
+        navGit.setOnAction(e -> toggleSidePanel("git"));
+        navProj.setOnAction(e -> toggleSidePanel("projects"));
+        navSettings.setOnAction(e -> toggleSidePanel("settings"));
 
         rail.getChildren().addAll(navExplorer, navGit, navProj, grow, navSettings);
         // store refs by userData
@@ -319,13 +343,13 @@ public class IdeLlmDesktop extends Application {
         rail.setUserData(railButtons);
 
         explorerPanel = buildExplorerPanel();
-        searchPanel = buildPlaceholderPanel("BUSCA", "Busca no projeto", "A busca global no workspace ser? conectada aqui. Use o Explorador e o Terminal (grep) enquanto isso.", "Abrir terminal", () -> { showBottomDock(); terminalInput.requestFocus(); });
-        gitPanel = buildPlaceholderPanel("GIT", "Controle de vers?o", "Integra??o Git visual planejada. Use o terminal integrado para comandos git no projeto aberto.", "Focar terminal", () -> { showBottomDock(); terminalInput.setText("git status"); terminalInput.requestFocus(); });
-        extensionsPanel = buildPlaceholderPanel("EXTENS?ES", "Extens?es", "Gerenciador de extens?es planejado. A arquitetura atual foca no n?cleo IDE + Ollama local.", null, null);
+        searchPanel = buildPlaceholderPanel("BUSCA", "Busca no projeto", "A busca global no workspace ser\u00e1 conectada aqui. Use o Explorador e o Terminal (grep) enquanto isso.", "Abrir terminal", () -> { showBottomDock(); terminalInput.requestFocus(); });
+        gitPanel = buildPlaceholderPanel("GIT", "Controle de vers\u00e3o", "Integra\u00e7\u00e3o Git visual planejada. Use o terminal integrado para comandos git no projeto aberto.", "Focar terminal", () -> { showBottomDock(); terminalInput.setText("git status"); terminalInput.requestFocus(); });
+        extensionsPanel = buildPlaceholderPanel("EXTENS\u00d5ES", "Extens\u00f5es", "Gerenciador de extens\u00f5es planejado. A arquitetura atual foca no n\u00facleo IDE + Ollama local.", null, null);
         projectsPanel = buildProjectsPanel();
         settingsPanel = buildSettingsPanel();
 
-        // Pain?is removidos da rail (Busca/Extens?es/IA) n?o aparecem no menu lateral.
+        // Pain\u00e9is removidos da rail (Busca/Extens\u00f5es/IA) n\u00e3o aparecem no menu lateral.
         sidePanelStack = new StackPane(explorerPanel, searchPanel, gitPanel, extensionsPanel, projectsPanel, settingsPanel);
         searchPanel.setVisible(false); searchPanel.setManaged(false);
         gitPanel.setVisible(false); gitPanel.setManaged(false);
@@ -345,8 +369,19 @@ public class IdeLlmDesktop extends Application {
         return b;
     }
 
+    private void toggleSidePanel(String name) {
+        if (name != null && name.equals(activeNav) && sidePanelStack != null && sidePanelStack.isVisible()) {
+            setSidePanelVisible(false);
+            Button[] btns = railButtons;
+            if (btns != null) { for (Button b : btns) b.getStyleClass().remove("rail-btn-active"); }
+            return;
+        }
+        showSidePanel(name);
+    }
+
     private void showSidePanel(String name) {
         activeNav = name;
+        setSidePanelVisible(true);
         setPanelVisible(explorerPanel, "explorer".equals(name));
         setPanelVisible(searchPanel, "search".equals(name));
         setPanelVisible(gitPanel, "git".equals(name));
@@ -362,6 +397,26 @@ public class IdeLlmDesktop extends Application {
             }
         }
         if ("projects".equals(name)) loadRecents();
+    }
+
+    private void setSidePanelVisible(boolean visible) {
+        if (sidePanelStack == null) return;
+        if (mainSplit != null && !visible) {
+            try { if (mainSplit.getDividerPositions().length > 0) lastExplorerDividerPos = mainSplit.getDividerPositions()[0]; } catch (Exception ignored) {}
+        }
+        sidePanelStack.setVisible(visible);
+        sidePanelStack.setManaged(visible);
+        sidePanelStack.setMaxWidth(visible ? Region.USE_COMPUTED_SIZE : 0);
+        sidePanelStack.setPrefWidth(visible ? Region.USE_COMPUTED_SIZE : 0);
+        if (mainSplit != null) {
+            if (visible) {
+                mainSplit.setDividerPositions(lastExplorerDividerPos, 0.74);
+            } else {
+                mainSplit.setDividerPositions(0.04, 0.74); // deixa so a rail
+            }
+        }
+        if (sidePanelStack.getParent() != null) sidePanelStack.getParent().requestLayout();
+        if (rootShell != null) rootShell.requestLayout();
     }
 
     private void setPanelVisible(VBox panel, boolean v) { panel.setVisible(v); panel.setManaged(v); }
@@ -391,17 +446,382 @@ public class IdeLlmDesktop extends Application {
         explorer = buildExplorer();
         VBox.setVgrow(explorer, Priority.ALWAYS);
 
+        explorerFilterField = new TextField();
+        explorerFilterField.setPromptText("Filtrar arquivos...");
+        explorerFilterField.setMaxWidth(Double.MAX_VALUE);
+        explorerFilterField.textProperty().addListener((obs, o, n) -> {
+            explorerFilter = n == null ? "" : n.trim();
+            applyExplorerFilter();
+        });
+
         workspaceFooterLabel = new Label("Nenhuma pasta aberta");
         workspaceFooterLabel.getStyleClass().add("muted");
         workspaceFooterLabel.setTooltip(new Tooltip("Pasta atual do workspace"));
         workspaceFooterLabel.setPadding(new Insets(10, 14, 12, 14));
         workspaceFooterLabel.setWrapText(true);
 
-        VBox box = new VBox(header, explorer, workspaceFooterLabel);
+        Label favLabel = new Label("FAVORITOS");
+        favLabel.getStyleClass().add("brand-kicker");
+        favoritesBox = new VBox(8);
+        loadFavorites();
+
+        Label recentLabel = new Label("ARQUIVOS RECENTES");
+        recentLabel.getStyleClass().add("brand-kicker");
+        recentFilesBox = new VBox(8);
+        loadRecentFiles();
+
+        Label intelKick = new Label("INTELIG\u00caNCIA DO PROJETO");
+        intelKick.getStyleClass().add("panel-kicker");
+        Button intelScan = new Button("Analisar");
+        intelScan.getStyleClass().add("ghost-btn");
+        intelScan.setOnAction(e -> runProjectIntelligenceScan());
+
+        Button intelCancel = new Button("Cancelar scan");
+        intelCancel.getStyleClass().add("ghost-btn");
+        intelCancel.setOnAction(e -> cancelProjectScan());
+        intelligenceSearchField = new TextField();
+        intelligenceSearchField.setPromptText("Buscar s\u00edmbulo...");
+        intelligenceSearchField.setMaxWidth(Double.MAX_VALUE);
+        Button intelSearch = new Button("Buscar");
+        intelSearch.getStyleClass().add("ghost-btn");
+        intelSearch.setOnAction(e -> searchProjectSymbols(intelligenceSearchField.getText()));
+        Button intelDeps = new Button("Depend\u00eancias");
+        intelDeps.getStyleClass().add("ghost-btn");
+        intelDeps.setOnAction(e -> showDependencies());
+
+        Button intelDocs = new Button("Gerar docs");
+        intelDocs.getStyleClass().add("ghost-btn");
+        intelDocs.setOnAction(e -> generateKnowledgeBaseDocs());
+
+        Button intelInsight = new Button("Insight");
+        intelInsight.getStyleClass().add("ghost-btn");
+        intelInsight.setOnAction(e -> runCodeInsight());
+
+        Button intelAsk = new Button("Ask Projeto");
+        intelAsk.getStyleClass().add("ghost-btn");
+        intelAsk.setOnAction(e -> askProjectFromPrompt());
+
+        final CheckBox insightToggle = new CheckBox("Auto Insight (Ctrl+I)");
+        insightToggle.setSelected(false);
+        insightToggle.getStyleClass().add("muted");
+        autoInsightEnabled = false;
+        insightToggle.selectedProperty().addListener((obs,o,n) -> autoInsightEnabled = Boolean.TRUE.equals(n));
+
+        VBox intelBox = new VBox(8, intelKick, new HBox(6, intelScan, intelCancel, intelDeps, intelDocs), new HBox(6, intelInsight, intelAsk), insightToggle, intelligenceSearchField, intelSearch);
+        intelBox.setPadding(new Insets(10, 14, 10, 14));
+        intelBox.getStyleClass().add("side-panel");
+
+        intelligenceOutput = new TextArea();
+        intelligenceOutput.setEditable(false);
+        intelligenceOutput.setPrefRowCount(5);
+        intelligenceOutput.setWrapText(true);
+        intelligenceResultsList = new ListView<String>();
+        intelligenceResultsList.setPrefHeight(140);
+        intelligenceResultsList.setPlaceholder(new Label("Resultados de s\u00edmbolos aparecer\u00e3o aqui."));
+        intelligenceResultsList.setOnMouseClicked(e -> {
+            String sel = intelligenceResultsList.getSelectionModel().getSelectedItem();
+            if (sel != null) openIntelligenceResult(sel);
+        });
+
+        VBox box = new VBox(header, explorer, workspaceFooterLabel, favLabel, favoritesBox, recentLabel, recentFilesBox, intelBox, intelligenceOutput, intelligenceResultsList);
         box.getStyleClass().add("side-panel");
         box.setPrefWidth(320);
         box.setMinWidth(260);
         return box;
+    }
+
+    private void runProjectIntelligenceScan() {
+        final Timeline poll = new Timeline(new KeyFrame(Duration.seconds(1), ev -> pollScanStatus()));
+        poll.setCycleCount(Timeline.INDEFINITE);
+        poll.play();
+        runAsync("Analisando projeto...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/intelligence/scan", "POST", "{\"full\":false}", true);
+            }
+        }, result -> {
+            poll.stop();
+            log("[intelligence] " + (result == null ? "ok" : result.trim()));
+            status("Projeto analisado");
+            pollScanStatus();
+            searchProjectSymbols("");
+        }, err -> {
+            poll.stop();
+            log("[intelligence] " + err.getMessage());
+            status("Falha no scan");
+        });
+    }
+
+    private void cancelProjectScan() {
+        runAsync("Cancelando scan...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/intelligence/scan/cancel", "POST", "{}", true);
+            }
+        }, result -> status("Cancelamento solicitado"), err -> log("[intelligence cancel] " + err.getMessage()));
+    }
+
+    private void pollScanStatus() {
+        Task<String> t = new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/intelligence/status", true);
+            }
+        };
+        t.setOnSucceeded(e -> {
+            String json = t.getValue();
+            if (json == null) return;
+            String msg = extractJsonString(json, "message");
+            String total = extractJsonString(json, "filesTotal");
+            String done = extractJsonString(json, "filesProcessed");
+            if (msg != null && intelligenceOutput != null) {
+                String cur = intelligenceOutput.getText();
+                if (cur == null || cur.startsWith("Scan") || cur.startsWith("Projeto") || cur.trim().isEmpty()) {
+                    intelligenceOutput.setText("Scan: " + msg + " (" + (done==null?"?":done) + "/" + (total==null?"?":total) + ")");
+                }
+            }
+        });
+        Thread th = new Thread(t, "scan-status-poll");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private void searchProjectSymbols(String q) {
+        if (q == null || q.trim().isEmpty()) {
+            if (intelligenceOutput != null) intelligenceOutput.setText("Digite um termo para buscar s\u00edmbolos.");
+            return;
+        }
+        final String query = q.trim();
+        runAsync("Buscando s\u00edmbulos...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/intelligence/search?q=" + urlEnc(query) + "&limit=100", true);
+            }
+        }, result -> {
+            String raw = result == null ? "" : result.trim();
+            List<String> symbols = extractJsonStringListItems(raw);
+            if (intelligenceResultsList != null) intelligenceResultsList.getItems().setAll(symbols);
+            if (symbols.isEmpty()) {
+                if (intelligenceOutput != null) intelligenceOutput.setText("Nenhum s\u00edmbolo encontrado para: " + query);
+                return;
+            }
+            if (intelligenceOutput != null) intelligenceOutput.setText(symbols.size() + " resultado(s) para \"" + query + "\". Clique em um item para abrir.");
+        }, err -> log("[intelligence search] " + err.getMessage()));
+    }
+
+    private void showDependencies() {
+        runAsync("Carregando depend\u00eancias...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/intelligence/dependencies", true);
+            }
+        }, result -> {
+            if (intelligenceOutput != null) intelligenceOutput.setText(result == null ? "" : result.trim());
+            if (intelligenceResultsList != null) intelligenceResultsList.getItems().clear();
+        }, err -> log("[intelligence dependencies] " + err.getMessage()));
+    }
+
+    private void previewCurrentMarkdown() {
+        final String path = getCurrentPath();
+        final String content = getCurrentEditorText();
+        if (content == null || content.trim().isEmpty()) {
+            showInfo("Abra um arquivo Markdown para visualizar.");
+            return;
+        }
+        String html = markdownToSimpleHtml(content, path);
+        WebView wv = new WebView();
+        wv.getEngine().loadContent(html);
+        BorderPane root = new BorderPane(wv);
+        Scene scene = new Scene(root, 980, 720);
+        try {
+            java.net.URL css = IdeLlmDesktop.class.getResource("/style.css");
+            if (css != null) scene.getStylesheets().add(css.toExternalForm());
+        } catch (Exception ignored) {}
+        Stage st = new Stage();
+        st.setTitle("Preview Markdown - " + (path == null ? "sem nome" : path));
+        st.setScene(scene);
+        st.show();
+    }
+
+    private String markdownToSimpleHtml(String md, String title) {
+        if (md == null) md = "";
+        StringBuilder body = new StringBuilder();
+        String[] lines = md.replace("\r\n", "\n").replace("\r", "\n").split("\n");
+        boolean inCode = false;
+        StringBuilder code = new StringBuilder();
+        boolean inList = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            if (line.startsWith("```") ) {
+                if (!inCode) {
+                    if (inList) { body.append("</ul>"); inList = false; }
+                    inCode = true; code.setLength(0);
+                } else {
+                    inCode = false;
+                    body.append("<pre><code>").append(escapeHtml(code.toString())).append("</code></pre>");
+                }
+                continue;
+            }
+            if (inCode) { code.append(line).append("\n"); continue; }
+            String t = line.trim();
+            if (t.isEmpty()) { if (inList) { body.append("</ul>"); inList=false; } continue; }
+            if (t.startsWith("# ")) { if (inList) { body.append("</ul>"); inList=false; } body.append("<h1>").append(inlineMd(t.substring(2))).append("</h1>"); continue; }
+            if (t.startsWith("## ")) { if (inList) { body.append("</ul>"); inList=false; } body.append("<h2>").append(inlineMd(t.substring(3))).append("</h2>"); continue; }
+            if (t.startsWith("### ")) { if (inList) { body.append("</ul>"); inList=false; } body.append("<h3>").append(inlineMd(t.substring(4))).append("</h3>"); continue; }
+            if (t.startsWith("- ") || t.startsWith("* ")) {
+                if (!inList) { body.append("<ul>"); inList = true; }
+                body.append("<li>").append(inlineMd(t.substring(2))).append("</li>");
+                continue;
+            }
+            if (inList) { body.append("</ul>"); inList = false; }
+            body.append("<p>").append(inlineMd(t)).append("</p>");
+        }
+        if (inCode) body.append("<pre><code>").append(escapeHtml(code.toString())).append("</code></pre>");
+        if (inList) body.append("</ul>");
+        String safeTitle = escapeHtml(title == null ? "Markdown" : title);
+        return "<!doctype html><html><head><meta charset='UTF-8'><style>"
+                + "body{font-family:Segoe UI,Arial,sans-serif;background:#0f1218;color:#e6e9ef;padding:24px;line-height:1.5;}"
+                + "h1,h2,h3{color:#f3f5f8;margin:0 0 10px 0;} p{margin:8px 0;} ul{margin:8px 0 12px 20px;}"
+                + "code{background:#1a2030;padding:2px 5px;border-radius:4px;color:#d7deea;}"
+                + "pre{background:#111722;border:1px solid #263044;padding:12px;border-radius:8px;overflow:auto;}"
+                + "a{color:#8ab4ff;} .path{color:#9aa6b2;font-size:12px;margin-bottom:16px;}"
+                + "</style></head><body><div class='path'>" + safeTitle + "</div>" + body.toString() + "</body></html>";
+    }
+
+    private String inlineMd(String s) {
+        if (s == null) return "";
+        String t = escapeHtml(s);
+        // inline code
+        t = t.replaceAll("`([^`]+)`", "<code>$1</code>");
+        // bold
+        t = t.replaceAll("\\*\\*([^*]+)\\*\\*", "<strong>$1</strong>");
+        // links [text](url)
+        t = t.replaceAll("\\[([^\\]]+)\\]\\(([^)]+)\\)", "<a href='$2'>$1</a>");
+        return t;
+    }
+
+    private static String escapeHtml(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    private void askProjectFromPrompt() {
+        final String q = promptArea.getText() == null ? "" : promptArea.getText().trim();
+        if (q.isEmpty()) {
+            showInfo("Digite uma pergunta no prompt do chat e clique em Ask Projeto.");
+            return;
+        }
+        addUserMessage("[Ask Projeto] " + q);
+        promptArea.clear();
+        showStreamingAssistant();
+        runAsync("Perguntando ao projeto...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                String payload = "{\"question\":" + jsonQuote(q) + "}";
+                return httpSend(apiBase() + "/intelligence/ask", "POST", payload, true);
+            }
+        }, result -> {
+            removeStreamingRowIfAny();
+            String answer = extractJsonString(result, "answer");
+            if (answer == null || answer.trim().isEmpty()) answer = "(sem resposta)";
+            String refsText = extractJsonString(result, "referencesText");
+            StringBuilder msg = new StringBuilder(answer);
+            if (refsText != null && !refsText.trim().isEmpty()) {
+                msg.append("\n\nReferencias (indice):\n").append(refsText);
+            }
+            addAssistantMessage(msg.toString(), extractCommandsFromText(msg.toString()));
+            status("Ask Projeto concluido");
+        }, err -> {
+            removeStreamingRowIfAny();
+            showError("Erro no Ask Projeto", err.getMessage());
+        });
+    }
+
+    private void showHoverInsight(final EditorWidget widget, final String token, final int x, final int y) {
+        if (widget == null || token == null || token.trim().isEmpty()) return;
+        final String key = token.trim();
+        if (hoverInsightCache.containsKey(key)) {
+            final String cached = hoverInsightCache.get(key);
+            Platform.runLater(() -> {
+                try { widget.engine.executeScript("window.__showHover(" + jsString(cached) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
+            });
+            return;
+        }
+        Task<String> t = new Task<String>() {
+            @Override protected String call() throws Exception {
+                String raw = httpGet(apiBase() + "/intelligence/search?q=" + urlEnc(key) + "&limit=3", true);
+                List<String> items = extractJsonStringListItems(raw);
+                if (items == null || items.isEmpty()) return "Simbolo: " + key + "\n(sem correspondencia no indice)";
+                StringBuilder sb = new StringBuilder();
+                sb.append("Simbolo: ").append(key).append("\n");
+                for (int i = 0; i < items.size() && i < 3; i++) sb.append("- ").append(items.get(i)).append("\n");
+                sb.append("(Ctrl+I para insight profundo)");
+                return sb.toString();
+            }
+        };
+        t.setOnSucceeded(e -> {
+            String msg = t.getValue();
+            if (msg == null) msg = "";
+            hoverInsightCache.put(key, msg);
+            try { widget.engine.executeScript("window.__showHover(" + jsString(msg) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
+        });
+        Thread th = new Thread(t, "hover-insight");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private void scheduleAutoInsight(final String selection) {
+        if (!autoInsightEnabled) return;
+        final String sel = selection == null ? "" : selection.trim();
+        if (sel.length() < 10) return;
+        final String key = (getCurrentPath() == null ? "" : getCurrentPath()) + "|" + Integer.toString(sel.length()) + "|" + sel.substring(0, Math.min(80, sel.length()));
+        if (key.equals(autoInsightLastKey)) return;
+        autoInsightLastKey = key;
+        if (autoInsightTimer != null) autoInsightTimer.stop();
+        autoInsightTimer = new Timeline(new KeyFrame(Duration.seconds(1.5), e -> runCodeInsight()));
+        autoInsightTimer.setCycleCount(1);
+        autoInsightTimer.play();
+    }
+
+    private void runCodeInsight() {
+        final String path = getCurrentPath();
+        final String selection = getSelectedEditorText();
+        final String content = selection != null && !selection.trim().isEmpty() ? selection : getCurrentEditorText();
+        if ((content == null || content.trim().isEmpty()) && (path == null || path.trim().isEmpty())) {
+            showInfo("Abra um arquivo ou selecione um trecho para gerar insight.");
+            return;
+        }
+        final String q = "Explique o codigo selecionado/arquivo: responsabilidade, fluxo, riscos e melhorias.";
+        addUserMessage("[Insight] " + (path == null ? "(sem arquivo)" : path));
+        showStreamingAssistant();
+        runAsync("Gerando insight...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                String payload = "{"
+                        + "\"path\":" + jsonQuote(path == null ? "" : path) + ","
+                        + "\"selection\":" + jsonQuote(selection == null ? "" : selection) + ","
+                        + "\"question\":" + jsonQuote(q)
+                        + "}";
+                return httpSend(apiBase() + "/intelligence/insight", "POST", payload, true);
+            }
+        }, result -> {
+            removeStreamingRowIfAny();
+            String answer = extractJsonString(result, "answer");
+            String cached = extractJsonString(result, "cached");
+            if (answer == null || answer.trim().isEmpty()) answer = "(sem resposta)";
+            String prefix = "true".equalsIgnoreCase(cached) ? "[cache] " : "";
+            addAssistantMessage(prefix + answer, extractCommandsFromText(answer));
+            status("Insight gerado");
+        }, err -> {
+            removeStreamingRowIfAny();
+            showError("Erro no insight", err.getMessage());
+        });
+    }
+
+    private void generateKnowledgeBaseDocs() {
+        runAsync("Gerando documenta\u00e7\u00e3o...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/intelligence/docs/generate", "POST", "{}", true);
+            }
+        }, result -> {
+            status("Documenta\u00e7\u00e3o gerada em .nocturne/docs");
+            log("[docs] geradas: " + (result == null ? "" : result.trim()));
+            refreshWorkspace(true);
+            openFileInEditor(".nocturne/docs/overview.md");
+        }, err -> showError("Erro ao gerar docs", err.getMessage()));
     }
 
     private Button miniAction(String text, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
@@ -492,27 +912,27 @@ public class IdeLlmDesktop extends Application {
     }
 
     private VBox buildSettingsPanel() {
-        Label kicker = new Label("CONFIGURA??ES");
+        Label kicker = new Label("CONFIGURA\u00c7\u00d5ES");
         kicker.getStyleClass().add("panel-kicker");
         Label title = new Label("Ambiente");
         title.getStyleClass().add("panel-title");
-        Label sub = new Label("Conex?o local do backend, modelo Ollama e prefer?ncias do chat.");
+        Label sub = new Label("Conex\u00e3o local do backend, modelo Ollama e prefer\u00eancias do chat.");
         sub.getStyleClass().add("panel-sub");
         sub.setWrapText(true);
 
         languageBox = new ComboBox<String>();
-        languageBox.getItems().addAll("Portugu?s (pt-BR)", "English (en)");
-        languageBox.setValue("en".equals(chatLanguage()) ? "English (en)" : "Portugu?s (pt-BR)");
+        languageBox.getItems().addAll("Portugu\u00eas (pt-BR)", "English (en)");
+        languageBox.setValue("en".equals(chatLanguage()) ? "English (en)" : "Portugu\u00eas (pt-BR)");
         languageBox.setMaxWidth(Double.MAX_VALUE);
         languageBox.valueProperty().addListener((obs, o, n) -> {
             String lang = (n != null && n.toLowerCase().contains("english")) ? "en" : "pt-BR";
             uiPrefs.setProperty("chat.language", lang);
             saveUiPrefs();
-            log("[config] idioma da IA: " + ("en".equals(lang) ? "English" : "Portugu?s (pt-BR)"));
-            status("Idioma da IA: " + ("en".equals(lang) ? "English" : "Portugu?s (pt-BR)"));
+            log("[config] idioma da IA: " + ("en".equals(lang) ? "English" : "Portugu\u00eas (pt-BR)"));
+            status("Idioma da IA: " + ("en".equals(lang) ? "English" : "Portugu\u00eas (pt-BR)"));
         });
 
-        Label langHint = new Label("For?a o idioma das respostas da IA (recomendado: Portugu?s pt-BR).");
+        Label langHint = new Label("For\u00e7a o idioma das respostas da IA (recomendado: Portugu\u00eas pt-BR).");
         langHint.getStyleClass().add("muted");
         langHint.setWrapText(true);
 
@@ -527,14 +947,14 @@ public class IdeLlmDesktop extends Application {
         GridPane.setHgrow(modelBox, Priority.ALWAYS);
         GridPane.setHgrow(languageBox, Priority.ALWAYS);
 
-        Button test = new Button("Testar conex?o");
+        Button test = new Button("Testar conex\u00e3o");
         test.getStyleClass().add("primary-cta");
         test.setOnAction(e -> { checkStatus(); refreshModels(); refreshWorkspace(); });
         Button refreshModels = new Button("Recarregar modelos");
         refreshModels.getStyleClass().add("ghost-btn");
         refreshModels.setOnAction(e -> refreshModels());
 
-        Label hint = new Label("Dica: para abrir pastas do Windows, execute o .jar localmente. No Docker, o workspace padr?o ? /data/workspace.");
+        Label hint = new Label("Dica: para abrir pastas do Windows, execute o .jar localmente. No Docker, o workspace padr\u00e3o \u00e9 /data/workspace.");
         hint.getStyleClass().add("muted");
         hint.setWrapText(true);
 
@@ -552,7 +972,7 @@ public class IdeLlmDesktop extends Application {
         editorTabs.getStyleClass().add("editor-tabs");
         editorTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
 
-        breadcrumbLabel = new Label("Pronto para come?ar");
+        breadcrumbLabel = new Label("Pronto para come\u00e7ar");
         breadcrumbLabel.getStyleClass().add("breadcrumb-text");
         Label crumbIcon = new Label("◦");
         crumbIcon.getStyleClass().add("breadcrumb-active");
@@ -601,7 +1021,7 @@ public class IdeLlmDesktop extends Application {
         kicker.getStyleClass().add("panel-kicker");
         Label title = new Label("Inteligencia de codigo");
         title.getStyleClass().add("ai-title");
-        chatModelLabel = new Label("Ollama local ? " + safeModelName());
+        chatModelLabel = new Label("Ollama local \u00b7 " + safeModelName());
         chatModelLabel.getStyleClass().add("ai-sub");
         VBox titleBox = new VBox(2, kicker, title, chatModelLabel);
 
@@ -674,7 +1094,7 @@ public class IdeLlmDesktop extends Application {
 
         promptArea.textProperty().addListener((obs, o, n) -> {
             boolean has = n != null && !n.trim().isEmpty();
-            // mant?m habilitado (cancelar) durante envio
+            // mant\u00e9m habilitado (cancelar) durante envio
             if (chatTask != null && chatTask.isRunning()) return;
             sendButton.setDisable(!has);
         });
@@ -683,10 +1103,26 @@ public class IdeLlmDesktop extends Application {
         ctxActive.getStyleClass().add("ctx-active");
         Region promptSpacer = new Region();
         HBox.setHgrow(promptSpacer, Priority.ALWAYS);
+        ctxIncludeWorkspace = new CheckBox("Workspace");
+        ctxIncludeWorkspace.setSelected(true);
+        ctxIncludeWorkspace.getStyleClass().add("muted");
+        ctxIncludeFile = new CheckBox("Arquivo");
+        ctxIncludeFile.setSelected(true);
+        ctxIncludeFile.getStyleClass().add("muted");
+        ctxIncludeSelection = new CheckBox("Sele\u00e7\u00e3o");
+        ctxIncludeSelection.setSelected(true);
+        ctxIncludeSelection.getStyleClass().add("muted");
+        HBox ctxToggles = new HBox(10, new Label("Contexto:"), ctxIncludeWorkspace, ctxIncludeFile, ctxIncludeSelection);
+        ctxToggles.setAlignment(Pos.CENTER_LEFT);
+        ctxToggles.getStyleClass().add("muted");
+
         HBox promptBottom = new HBox(8, ctxActive, promptSpacer, sendButton);
         promptBottom.setAlignment(Pos.CENTER_LEFT);
 
-        VBox promptShell = new VBox(8, promptArea, promptBottom);
+        HBox promptBottom2 = new HBox(8, ctxToggles);
+        promptBottom2.setAlignment(Pos.CENTER_LEFT);
+
+        VBox promptShell = new VBox(8, promptArea, promptBottom, promptBottom2);
         promptShell.getStyleClass().add("prompt-shell");
 
         FlowPane quick = new FlowPane(8, 8);
@@ -734,7 +1170,7 @@ public class IdeLlmDesktop extends Application {
         Button stopTerm = new Button("Parar (Ctrl+C)");
         stopTerm.getStyleClass().add("ghost-btn");
         stopTerm.setOnAction(e -> interruptTerminal());
-        Label promptMark = new Label("?");
+        Label promptMark = new Label("\u203a");
         promptMark.getStyleClass().add("prompt-mark");
         HBox termRow = new HBox(8, promptMark, terminalInput, runBtn, clearTerm, restartTerm, stopTerm);
         HBox.setHgrow(terminalInput, Priority.ALWAYS);
@@ -777,7 +1213,7 @@ public class IdeLlmDesktop extends Application {
         open.setOnAction(e -> openFolderPicker());
         Button connect = new Button("Conectar backend/Ollama");
         connect.getStyleClass().add("ghost-btn");
-        connect.setOnAction(e -> { checkStatus(); refreshModels(); refreshWorkspace(); });
+        connect.setOnAction(e -> connectBackendAndOllama());
         Button newFile = new Button("Novo arquivo");
         newFile.getStyleClass().add("ghost-btn");
         newFile.setOnAction(e -> createNewFile());
@@ -866,8 +1302,8 @@ public class IdeLlmDesktop extends Application {
             return "LANGUAGE INSTRUCTION: Reply in English by default.\n";
         }
         return "INSTRU??O DE IDIOMA (OBRIGAT?RIA): Responda SEMPRE em Portugu?s do Brasil (pt-BR), mesmo que a pergunta, o c?digo, logs, erros ou trechos colados estejam em ingl?s. "
-                + "Mantenha em ingl?s apenas identificadores de c?digo, nomes de arquivos, comandos, chaves/valores literais quando necess?rio. "
-                + "As explica??es, t?tulos, listas e coment?rios da resposta devem ser em pt-BR.\n";
+                + "Mantenha em ingl\u00eas apenas identificadores de c\u00f3digo, nomes de arquivos, comandos, chaves/valores literais quando necess\u00e1rio. "
+                + "As explica\u00e7\u00f5es, t\u00edtulos, listas e coment\u00e1rios da resposta devem ser em pt-BR.\n";
     }
 
     private void loadRecents() {
@@ -886,6 +1322,8 @@ public class IdeLlmDesktop extends Application {
             return;
         }
         for (final String path : recents) {
+            File f = new File(path);
+            if (!f.isDirectory()) continue; // apenas projetos (pastas) nesta lista
             HBox row = new HBox(10);
             row.getStyleClass().add("recent-item");
             row.setAlignment(Pos.CENTER_LEFT);
@@ -1072,18 +1510,18 @@ public class IdeLlmDesktop extends Application {
         if (selected != null && !selected.trim().isEmpty()) {
             sb.append("\n\n");
             if (path != null) sb.append("Arquivo: ").append(path).append("\n");
-            sb.append("C?digo selecionado:\n```\n").append(selected).append("\n```");
+            sb.append("C\u00f3digo selecionado:\n```\n").append(selected).append("\n```");
         } else if (path != null && !path.trim().isEmpty()) {
             sb.append("\n\nArquivo em contexto: ").append(path);
-            sb.append("\n(Se precisar, use o conte?do do arquivo aberto no contexto enviado pela IDE.)");
+            sb.append("\n(Se precisar, use o conte\u00fado do arquivo aberto no contexto enviado pela IDE.)");
         } else {
-            sb.append("\n\n(Nenhum arquivo aberto/selecionado no momento. Cole o c?digo aqui se quiser.)");
+            sb.append("\n\n(Nenhum arquivo aberto/selecionado no momento. Cole o c\u00f3digo aqui se quiser.)");
         }
         promptArea.setText(sb.toString());
         promptArea.requestFocus();
         promptArea.positionCaret(promptArea.getText().length());
         updateChatContextChip();
-        status("Prompt preenchido pela a??o r?pida");
+        status("Prompt preenchido pela a\u00e7\u00e3o r\u00e1pida");
     }
 
     private Button quickBtn(String text, Runnable action) {
@@ -1137,8 +1575,9 @@ public class IdeLlmDesktop extends Application {
         MenuItem rename = new MenuItem("Renomear"); rename.setOnAction(e -> renameSelected());
         MenuItem del = new MenuItem("Mover para lixeira"); del.setOnAction(e -> deleteSelected());
         MenuItem copyPath = new MenuItem("Copiar caminho"); copyPath.setOnAction(e -> { TreeItem<ExplorerEntry> s = tree.getSelectionModel().getSelectedItem(); if (s!=null) copyToClipboard(treePath(s)); });
+        MenuItem fav = new MenuItem("Favoritar / Remover favorito"); fav.setOnAction(e -> { TreeItem<ExplorerEntry> s = tree.getSelectionModel().getSelectedItem(); if (s!=null && s.getValue()!=null && !"directory".equals(s.getValue().type)){ String p=treePath(s); if(p!=null && !p.isEmpty()) toggleFavorite(p);} });
         MenuItem refresh = new MenuItem("Atualizar"); refresh.setOnAction(e -> refreshWorkspace());
-        menu.getItems().addAll(open, rename, del, copyPath, new SeparatorMenuItem(), refresh);
+        menu.getItems().addAll(open, rename, del, copyPath, fav, new SeparatorMenuItem(), refresh);
         tree.setContextMenu(menu);
         return tree;
     }
@@ -1226,7 +1665,7 @@ public class IdeLlmDesktop extends Application {
                 currentWorkspaceRoot = root;
                 if (workspaceLabel != null) workspaceLabel.setText(root);
                 if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
-                if (breadcrumbLabel != null && ("Pronto para come?ar".equals(breadcrumbLabel.getText()) || breadcrumbLabel.getText() == null || breadcrumbLabel.getText().trim().isEmpty())) {
+                if (breadcrumbLabel != null && ("Pronto para come\u00e7ar".equals(breadcrumbLabel.getText()) || breadcrumbLabel.getText() == null || breadcrumbLabel.getText().trim().isEmpty())) {
                     breadcrumbLabel.setText(root);
                 }
             }
@@ -1245,7 +1684,7 @@ public class IdeLlmDesktop extends Application {
     private void setWorkspaceRoot(final String path) {
         final String requested = path == null ? "" : path.trim();
         if (requested.isEmpty()) {
-            showError("Abrir pasta", "Informe um caminho de pasta v?lido.");
+            showError("Abrir pasta", "Informe um caminho de pasta v\u00e1lido.");
             return;
         }
         log("[workspace] solicitando abertura: " + requested);
@@ -1283,14 +1722,183 @@ public class IdeLlmDesktop extends Application {
         }, err -> {
             log("[erro abrir pasta] " + err.getMessage());
             status("Falha ao abrir pasta");
-            showError("Erro ao abrir pasta", err.getMessage() + "\n\nVerifique se o backend est? rodando e se a pasta existe.");
+            showError("Erro ao abrir pasta", err.getMessage() + "\n\nVerifique se o backend est\u00e1 rodando e se a pasta existe.");
         });
     }
-    private void refreshWorkspace() {
-        runAsync("Carregando workspace...", new Task<String>() {
+    private File favoritesFile() {
+        return new File(System.getProperty("user.home"), ".ide-llm/favorites.txt");
+    }
+
+    private List<String> readFavorites() {
+        List<String> out = new ArrayList<String>();
+        File f = favoritesFile();
+        if (!f.exists()) return out;
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            try {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    String t = line.trim();
+                    if (!t.isEmpty() && !out.contains(t)) out.add(t);
+                }
+            } finally { br.close(); }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void writeFavorites(List<String> favs) {
+        try {
+            File f = favoritesFile();
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(f, false), "UTF-8");
+            try {
+                for (String p : favs) { w.write(p); w.write("\n"); }
+            } finally { w.close(); }
+        } catch (Exception ignored) {}
+    }
+
+    private boolean isFavorite(String path) {
+        if (path == null) return false;
+        return readFavorites().contains(path);
+    }
+
+    private void toggleFavorite(String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        List<String> favs = readFavorites();
+        if (favs.contains(path)) {
+            favs.remove(path);
+            status("Removido dos favoritos");
+        } else {
+            favs.add(0, path);
+            status("Adicionado aos favoritos");
+        }
+        writeFavorites(favs);
+        loadFavorites();
+        refreshWorkspace(); // keep UI consistent
+    }
+
+    private void loadFavorites() {
+        if (favoritesBox == null) return;
+        favoritesBox.getChildren().clear();
+        boolean any = false;
+        for (final String path : readFavorites()) {
+            if (path == null || path.trim().isEmpty()) continue;
+            File f = new File(path);
+            if (!f.exists() || f.isDirectory()) continue;
+            any = true;
+            HBox row = new HBox(10);
+            row.getStyleClass().add("recent-item");
+            row.setAlignment(Pos.CENTER_LEFT);
+            Label icon = new Label("\u2605"); icon.getStyleClass().add("brand-mark");
+            String name = shortName(path.replace('\\', '/'));
+            Label n = new Label(name.isEmpty() ? path : name); n.getStyleClass().add("recent-name");
+            Label p = new Label(path); p.getStyleClass().add("recent-path");
+            VBox texts = new VBox(2, n, p);
+            HBox.setHgrow(texts, Priority.ALWAYS);
+            Button open = new Button("Abrir");
+            open.getStyleClass().addAll("ghost-btn", "small-btn");
+            open.setOnAction(e -> openFileInEditor(path));
+            Button rem = new Button("x");
+            rem.getStyleClass().addAll("ghost-btn", "small-btn");
+            rem.setOnAction(e -> { toggleFavorite(path); });
+            row.getChildren().addAll(icon, texts, open, rem);
+            row.setOnMouseClicked(e -> {
+                if (e.getTarget() instanceof Button) return;
+                openFileInEditor(path);
+            });
+            favoritesBox.getChildren().add(row);
+        }
+        if (!any) {
+            Label empty = new Label("Nenhum favorito. Use o menu de contexto no Explorador.");
+            empty.getStyleClass().add("muted");
+            empty.setWrapText(true);
+            favoritesBox.getChildren().add(empty);
+        }
+    }
+
+    private String compactError(String msg) {
+        if (msg == null) return "erro desconhecido";
+        String m = msg.replaceAll("\\s+", " ").trim();
+        return m.length() > 140 ? m.substring(0, 140) + "..." : m;
+    }
+
+    private void startWorkspaceAutoRefresh() {
+        if (workspaceAutoRefresh != null) return;
+        workspaceAutoRefresh = new Timeline(new KeyFrame(Duration.seconds(8), e -> {
+            try {
+                if (workspaceRefreshInFlight) return;
+                // s? atualiza se j? houver workspace configurado/conectado
+                String wr = currentWorkspaceRoot;
+                if (wr == null || wr.trim().isEmpty()) {
+                    // tenta mesmo assim (backend pode ter workspace padr?o)
+                }
+                refreshWorkspace(true);
+            } catch (Exception ignored) {}
+        }));
+        workspaceAutoRefresh.setCycleCount(Timeline.INDEFINITE);
+        workspaceAutoRefresh.play();
+    }
+
+    private void loadRecentFiles() {
+        if (recentFilesBox == null) return;
+        recentFilesBox.getChildren().clear();
+        boolean any = false;
+        for (final String path : readRecents()) {
+            if (path == null || path.trim().isEmpty()) continue;
+            File f = new File(path);
+            if (f.isDirectory() || !f.exists()) continue;
+            any = true;
+            HBox row = new HBox(10);
+            row.getStyleClass().add("recent-item");
+            row.setAlignment(Pos.CENTER_LEFT);
+            Label icon = new Label("?"); icon.getStyleClass().add("brand-mark");
+            String name = shortName(path.replace('\\', '/'));
+            Label n = new Label(name.isEmpty() ? path : name); n.getStyleClass().add("recent-name");
+            Label p = new Label(path); p.getStyleClass().add("recent-path");
+            VBox texts = new VBox(2, n, p);
+            HBox.setHgrow(texts, Priority.ALWAYS);
+            Button open = new Button("Abrir");
+            open.getStyleClass().addAll("ghost-btn", "small-btn");
+            open.setOnAction(e -> openFileInEditor(path));
+            row.getChildren().addAll(icon, texts, open);
+            row.setOnMouseClicked(e -> {
+                if (e.getTarget() instanceof Button) return;
+                openFileInEditor(path);
+            });
+            recentFilesBox.getChildren().add(row);
+        }
+        if (!any) {
+            Label empty = new Label("Nenhum arquivo recente ainda.");
+            empty.getStyleClass().add("muted");
+            recentFilesBox.getChildren().add(empty);
+        }
+    }
+
+    private void applyExplorerFilter() {
+        // A filtragem ? aplicada na montagem da ?rvore (refreshWorkspace).
+        refreshWorkspace();
+    }
+
+    private void refreshWorkspace() { refreshWorkspace(false); }
+
+    private void refreshWorkspace(final boolean silent) {
+        if (workspaceRefreshInFlight) return;
+        workspaceRefreshInFlight = true;
+        workspaceRefreshSilent = silent;
+        runAsync(silent ? null : "Carregando workspace...", new Task<String>() {
             @Override protected String call() throws Exception { return httpGet(apiBase() + "/workspace", true); }
         }, result -> {
             List<WorkspaceItemDto> items = parseWorkspaceItems(result);
+            String filterQ = explorerFilter == null ? "" : explorerFilter.trim().toLowerCase(Locale.ROOT);
+            if (!filterQ.isEmpty()) {
+                List<WorkspaceItemDto> filtered = new ArrayList<WorkspaceItemDto>();
+                for (WorkspaceItemDto it : items) {
+                    if (it == null || it.path == null) continue;
+                    if (it.path.toLowerCase(Locale.ROOT).contains(filterQ)) filtered.add(it);
+                }
+                items = filtered;
+            }
             String rootName = "workspace";
             String rootPath = getCurrentWorkspaceRootCached();
             if (rootPath != null && !rootPath.isEmpty()) {
@@ -1350,16 +1958,23 @@ public class IdeLlmDesktop extends Application {
                 }
             }
             explorer.setRoot(root);
+            applyExplorerFilter();
             log("[workspace] " + items.size() + " itens carregados.");
-            status(items.isEmpty() ? "Workspace aberto (vazio)" : "Workspace carregado (" + items.size() + " itens)");
+            if (!workspaceRefreshSilent) status(items.isEmpty() ? "Workspace aberto (vazio)" : "Workspace carregado (" + items.size() + " itens)");
             String wr = getCurrentWorkspaceRootCached();
             if (wr != null && !wr.isEmpty() && workspaceLabel != null) workspaceLabel.setText(wr);
             if (wr != null && !wr.isEmpty() && workspaceFooterLabel != null) workspaceFooterLabel.setText(wr);
             if (wr != null && !wr.isEmpty() && breadcrumbLabel != null) breadcrumbLabel.setText(wr);
+            workspaceRefreshInFlight = false;
         }, err -> {
-            log("[erro workspace] " + err.getMessage());
-            status("Falha ao carregar workspace");
-            showError("Erro ao carregar workspace", err.getMessage() + "\n\nDica: confirme se o backend est? rodando e se a pasta existe.");
+            workspaceRefreshInFlight = false;
+            String msg = err == null ? "Erro desconhecido" : (err.getMessage() == null ? err.toString() : err.getMessage());
+            log("[erro workspace] " + msg);
+            if (!workspaceRefreshSilent) status("Falha ao carregar workspace");
+            if (workspaceFooterLabel != null) workspaceFooterLabel.setText("Erro ao carregar workspace: " + compactError(msg));
+            if (!workspaceRefreshSilent) {
+                showError("Erro ao carregar workspace", msg + "\n\nDica: confirme se o backend est\u00e1 rodando e se a pasta existe.");
+            }
         });
     }
 
@@ -1384,6 +1999,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void openTab(String path, String content) {
+        if (path != null && !path.trim().isEmpty()) saveRecent(path);
         for (Tab tab : editorTabs.getTabs()) {
             if (path.equals(tab.getUserData())) {
                 editorTabs.getSelectionModel().select(tab);
@@ -1398,6 +2014,7 @@ public class IdeLlmDesktop extends Application {
         EditorWidget widget = createEditorWidget(path, content == null ? "" : content);
         widget.webView.setOnKeyPressed(e -> {
             if (e.getCode() == KeyCode.S && e.isControlDown()) { saveCurrentTab(); e.consume(); }
+            if (e.getCode() == KeyCode.I && e.isControlDown()) { runCodeInsight(); e.consume(); }
         });
 
         BorderPane wrap = new BorderPane(widget.webView);
@@ -1424,7 +2041,7 @@ public class IdeLlmDesktop extends Application {
     private void updateBreadcrumb(String path) {
         if (breadcrumbLabel == null) return;
         if (path == null || path.trim().isEmpty()) {
-            breadcrumbLabel.setText("Pronto para come?ar");
+            breadcrumbLabel.setText("Pronto para come\u00e7ar");
         } else {
             breadcrumbLabel.setText(path.replace('\\', '/'));
         }
@@ -1455,11 +2072,14 @@ public class IdeLlmDesktop extends Application {
     private void setEditorText(EditorWidget widget, String text) {
         if (widget == null) return;
         widget.lastText = text == null ? "" : text;
+        widget.originalText = widget.lastText;
         widget.currentText = widget.lastText;
+        widget.dirty = false;
         if (widget.ready) {
             try { widget.engine.executeScript("window.__setText(" + jsString(widget.lastText) + ");"); }
             catch (Exception e) { log("[editor] falha ao atualizar texto: " + e.getMessage()); }
         }
+        updateTabDirtyIndicator(widget);
     }
 
     private String getEditorText(EditorWidget widget) {
@@ -1474,6 +2094,18 @@ public class IdeLlmDesktop extends Application {
             } catch (Exception ignored) {}
         }
         return widget.currentText == null ? "" : widget.currentText;
+    }
+
+    private void updateTabDirtyIndicator(EditorWidget widget) {
+        if (widget == null || editorTabs == null) return;
+        for (Tab tab : editorTabs.getTabs()) {
+            if (widget.path != null && widget.path.equals(tab.getUserData())) {
+                String base = shortName(widget.path);
+                String title = widget.dirty ? "* " + base : base;
+                if (!title.equals(tab.getText())) tab.setText(title);
+                return;
+            }
+        }
     }
 
     private String getEditorSelection(EditorWidget widget) {
@@ -1535,8 +2167,11 @@ public class IdeLlmDesktop extends Application {
                 String json = "{\"path\":" + jsonQuote(path) + ",\"content\":" + jsonQuote(content) + "}";
                 return httpSend(apiBase() + "/workspace/file", "POST", json, true);
             }
-        }, result -> { status("Salvo: " + path); log("[salvo] " + path); refreshWorkspace(); },
-           err -> showError("Erro ao salvar", err.getMessage()));
+        }, result -> {
+            status("Salvo: " + path); log("[salvo] " + path);
+            if (widget != null) { widget.originalText = content; widget.dirty = false; updateTabDirtyIndicator(widget); }
+            refreshWorkspace();
+        }, err -> showError("Erro ao salvar", err.getMessage()));
     }
 
     private void closeCurrentTab() {
@@ -1616,15 +2251,82 @@ public class IdeLlmDesktop extends Application {
 
     // --------------------- Chat (Ollama via backend) ---------------------
 
+    private void loadChatHistoryFromBackend() {
+        runAsync("Carregando hist\u00f3rico...", new Task<String>() {
+            @Override protected String call() throws Exception { return httpGet(apiBase() + "/history", true); }
+        }, result -> {
+            if (result == null || result.trim().isEmpty()) return;
+            java.util.regex.Matcher m = Pattern.compile("\"id\"\\s*:\\s*\"([^\"]*)\"").matcher(result);
+            if (m.find()) {
+                final String id = m.group(1);
+                chatHistoryId = id;
+                loadConversationMessages(id);
+            }
+        }, err -> log("[history load] " + err.getMessage()));
+    }
+
+    private void loadConversationMessages(final String id) {
+        runAsync("Carregando conversa...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/history/" + urlEnc(id), true);
+            }
+        }, result -> {
+            if (result == null || result.trim().isEmpty()) return;
+            List<String[]> msgs = parseHistoryMessages(result);
+            for (String[] msg : msgs) {
+                Map<String, String> map = new HashMap<String, String>();
+                map.put("role", msg[0]);
+                map.put("content", msg[1]);
+                conversation.add(map);
+                if ("user".equals(msg[0])) addUserMessage(msg[1]);
+                else if ("assistant".equals(msg[0])) addAssistantMessage(msg[1], null);
+            }
+        }, err -> log("[history load] " + err.getMessage()));
+    }
+
+    private List<String[]> parseHistoryMessages(String json) {
+        List<String[]> out = new ArrayList<String[]>();
+        if (json == null) return out;
+        Pattern p = Pattern.compile("\\{\\s*\"role\"\\s*:\\s*\"(\\w+)\"\\s*,\\s*\"content\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"\\s*\\}");
+        Matcher m = p.matcher(json);
+        while (m.find()) {
+            out.add(new String[]{m.group(1), unescapeJsonString(m.group(2))});
+        }
+        return out;
+    }
+
+    private void persistChatHistory() {
+        if (conversation.isEmpty()) return;
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < conversation.size(); i++) {
+            if (i > 0) json.append(",");
+            Map<String, String> msg = conversation.get(i);
+            json.append("{\"role\":").append(jsonQuote(msg.get("role")))
+                .append(",\"content\":").append(jsonQuote(msg.get("content"))).append("}");
+        }
+        json.append("]");
+        final String payload = json.toString();
+        final String id = chatHistoryId;
+        runAsync("Salvando hist\u00f3rico...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/history/" + urlEnc(id), "POST", payload, true);
+            }
+        }, result -> log("[history] salvo"), err -> log("[history] erro: " + err.getMessage()));
+    }
+
     private void sendChat() {
-        // Se j? h? uma requisi??o em andamento, o bot?o funciona como "Cancelar".
+        // Se ja ha uma requisicao em andamento, o botao funciona como "Cancelar".
         if (chatTask != null && chatTask.isRunning()) {
             chatTask.cancel(true);
             chatTask = null;
+            java.net.HttpURLConnection c = activeChatConnection;
+            activeChatConnection = null;
+            if (c != null) { try { c.disconnect(); } catch (Exception ignored) {} }
             hideTyping();
+            removeStreamingRowIfAny();
             sendButton.setText("Enviar");
             sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
-            status("Gera\u00e7\u00e3o cancelada");
+            status("Geracao cancelada");
             return;
         }
         final String prompt = promptArea.getText() == null ? "" : promptArea.getText().trim();
@@ -1634,96 +2336,200 @@ public class IdeLlmDesktop extends Application {
             return;
         }
         final String model = modelBox.getValue() != null ? modelBox.getValue().trim() : DEFAULT_MODEL;
-        final String currentPath = getCurrentPath();
-        final String currentContent = getCurrentEditorText();
-        final String selected = getSelectedEditorText();
+        final boolean includeWorkspace = ctxIncludeWorkspace == null || ctxIncludeWorkspace.isSelected();
+        final boolean includeFile = ctxIncludeFile == null || ctxIncludeFile.isSelected();
+        final boolean includeSelection = ctxIncludeSelection == null || ctxIncludeSelection.isSelected();
+        final String currentPath = includeFile ? getCurrentPath() : null;
+        final String currentContent = includeFile ? getCurrentEditorText() : null;
+        final String selected = includeSelection ? getSelectedEditorText() : null;
         final String rootCached = currentWorkspaceRoot;
-        // mant?m o tamanho do campo est?vel (n?o encolhe ap?s envio)
+        // mantem o tamanho do campo estavel (nao encolhe apos envio)
         addUserMessage(prompt);
         promptArea.clear();
-        promptArea.setPrefRowCount(5);
-        promptArea.setMinHeight(120);
-        promptArea.setPrefHeight(130);
+        promptArea.setPrefRowCount(1);
+        showStreamingAssistant();
+        status("Consultando Ollama (" + model + ")...");
+        log("[chat] modelo=" + model + " prompt=" + oneLine(prompt));
+
         Map<String, String> userMsg = new HashMap<String, String>();
         userMsg.put("role", "user");
         userMsg.put("content", prompt);
         conversation.add(userMsg);
 
-        sendButton.setDisable(false);
-        sendButton.setText("Cancelar");
-        showTyping();
-        status("Consultando Ollama (" + model + ")...");
-        log("[chat] enviando para modelo " + model + " (com contexto do workspace)");
-        updateChatContextChip();
-
-        final String apiBaseNow = apiBase();
-        final String apiKeyNow = apiKey();
-        final String languageInstruction = chatLanguageInstruction();
         final Task<String> task = new Task<String>() {
             @Override protected String call() throws Exception {
-                String context = buildWorkspaceContext(apiBaseNow, apiKeyNow, rootCached, currentPath, currentContent, selected);
-                StringBuilder json = new StringBuilder();
-                json.append("{");
-                json.append("\"prompt\":").append(jsonQuote(prompt)).append(",");
-                json.append("\"model\":").append(jsonQuote(model)).append(",");
-                json.append("\"messages\":[");
-                // system prompt + contexto do projeto + ultimas mensagens
-                json.append("{\"role\":\"system\",\"content\":").append(jsonQuote(languageInstruction + SYSTEM_PROMPT)).append("}");
-                if (context != null && !context.isEmpty()) {
-                    json.append(",{\"role\":\"system\",\"content\":").append(jsonQuote(context)).append("}");
+                String workspaceContext = buildWorkspaceContext(apiBase(), apiKey(), rootCached, currentPath, currentContent, selected, includeWorkspace);
+                StringBuilder sys = new StringBuilder(SYSTEM_PROMPT);
+                sys.append("\n\n").append(chatLanguageInstruction());
+                if (workspaceContext != null && !workspaceContext.trim().isEmpty()) {
+                    sys.append("\n\n=== CONTEXTO DO PROJETO (IDE) ===\n").append(workspaceContext);
                 }
-                int start = Math.max(0, conversation.size() - 20);
-                for (int i = start; i < conversation.size(); i++) {
-                    Map<String, String> m = conversation.get(i);
-                    json.append(",{\"role\":").append(jsonQuote(m.get("role")))
-                        .append(",\"content\":").append(jsonQuote(m.get("content"))).append("}");
+                StringBuilder fullPrompt = new StringBuilder();
+                fullPrompt.append("Contexto da sessao (mensagens anteriores):\n");
+                int startIdx = Math.max(0, conversation.size() - 10);
+                for (int i = startIdx; i < conversation.size(); i++) {
+                    Map<String, String> msg = conversation.get(i);
+                    fullPrompt.append(msg.get("role")).append(": ").append(msg.get("content")).append("\n");
                 }
-                json.append("]}");
-                return httpSend(apiBase() + "/chat", "POST", json.toString(), true);
+                fullPrompt.append("user: ").append(prompt);
+
+                String payload = "{"
+                        + "\"model\":" + jsonQuote(model) + ","
+                        + "\"prompt\":" + jsonQuote(fullPrompt.toString()) + ","
+                        + "\"system\":" + jsonQuote(sys.toString())
+                        + "}";
+
+                // Try streaming endpoint first; fallback to /chat.
+                try {
+                    return streamChatRequest(payload);
+                } catch (Exception streamErr) {
+                    log("[chat] stream falhou, fallback /chat: " + streamErr.getMessage());
+                    String json = httpSend(apiBase() + "/chat", "POST", payload, true);
+                    return extractJsonString(json, "response");
+                }
             }
         };
         chatTask = task;
-        runAsync("Chat...", task, result -> {
+        sendButton.setText("Cancelar");
+        sendButton.setDisable(false);
+        task.setOnSucceeded(e -> {
+            sendButton.setText("Enviar");
+            sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
             chatTask = null;
             hideTyping();
-            String response = extractJsonString(result, "response");
-            if (response == null) response = result;
-            List<String> commands = extractJsonStringArray(result, "commands");
+            String response = task.getValue();
+            if (response == null || response.trim().isEmpty()) response = "(resposta vazia)";
             Map<String, String> assistantMsg = new HashMap<String, String>();
             assistantMsg.put("role", "assistant");
             assistantMsg.put("content", response);
             conversation.add(assistantMsg);
-            addAssistantMessage(response, commands);
-            if (!commands.isEmpty()) {
-                appendTerminal("[sugest?es da IA]\n" + join(commands, "\n") + "\n");
-            }
-            sendButton.setText("Enviar ?");
-            sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
-            promptArea.setPrefRowCount(5);
-            promptArea.setMinHeight(120);
-            promptArea.setPrefHeight(130);
+            finishStreaming(response, extractCommandsFromText(response));
+            persistChatHistory();
             status("Resposta recebida");
             log("[chat] resposta recebida (" + response.length() + " chars)");
-            updateChatContextChip();
-        }, err -> {
+        });
+        task.setOnCancelled(e -> {
+            sendButton.setText("Enviar");
+            sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
             chatTask = null;
             hideTyping();
-            String msg = err.getMessage();
-            addErrorMessage("N?o foi poss?vel obter resposta do assistente.\n\n" + msg +
-                    "\n\nVerifique se o backend est? rodando, se o Ollama est? ativo e se o modelo selecionado est? instalado.");
-            log("[erro chat] " + msg);
-            sendButton.setText("Enviar ?");
-            sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
-            promptArea.setPrefRowCount(5);
-            promptArea.setMinHeight(120);
-            promptArea.setPrefHeight(130);
-            status("Erro no chat");
+            removeStreamingRowIfAny();
+            status("Geracao cancelada");
         });
+        task.setOnFailed(e -> {
+            sendButton.setText("Enviar");
+            sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
+            chatTask = null;
+            hideTyping();
+            removeStreamingRowIfAny();
+            Throwable ex = task.getException();
+            String msg = ex == null ? "erro desconhecido" : ex.getMessage();
+            addAssistantMessage("Nao foi possivel obter resposta do assistente.\n\n" + msg + "\n\nVerifique se o backend esta rodando, se o Ollama esta ativo e se o modelo selecionado esta instalado.", Collections.<String>emptyList());
+            status("Falha no chat");
+            log("[erro chat] " + msg);
+        });
+        Thread t = new Thread(task, "chat-task");
+        t.setDaemon(true);
+        t.start();
     }
 
+    private void removeStreamingRowIfAny() {
+        if (chatMessages != null && chatStreamingRow != null) {
+            chatMessages.getChildren().remove(chatStreamingRow);
+        }
+        chatStreamingRow = null;
+        chatStreamingLabel = null;
+    }
 
+    private String streamChatRequest(String payload) throws Exception {
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new URL(apiBase() + "/chat/stream").openConnection();
+        activeChatConnection = conn;
+        conn.setRequestMethod("POST");
+        conn.setDoOutput(true);
+        conn.setConnectTimeout(10000);
+        conn.setReadTimeout(0);
+        conn.setRequestProperty("Content-Type", "application/json");
+        conn.setRequestProperty("Accept", "text/event-stream");
+        conn.setRequestProperty("X-API-KEY", apiKey());
+        byte[] bytes = payload.getBytes("UTF-8");
+        OutputStream os = conn.getOutputStream();
+        try { os.write(bytes); } finally { os.close(); }
+        int code = conn.getResponseCode();
+        InputStream is = (code >= 200 && code < 300) ? conn.getInputStream() : conn.getErrorStream();
+        if (is == null) throw new IOException("HTTP " + code);
+        BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+        final StringBuilder full = new StringBuilder();
+        try {
+            String line;
+            String eventName = null;
+            StringBuilder dataBuf = new StringBuilder();
+            while ((line = br.readLine()) != null) {
+                if (Thread.currentThread().isInterrupted()) {
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                    break;
+                }
+                if (line.startsWith("event:")) {
+                    eventName = line.substring(6).trim();
+                    continue;
+                }
+                if (line.startsWith("data:")) {
+                    if (dataBuf.length() > 0) dataBuf.append("\n");
+                    dataBuf.append(line.substring(5).trim());
+                    continue;
+                }
+                if (line.trim().isEmpty()) {
+                    // dispatch event
+                    String data = dataBuf.toString();
+                    if ("token".equals(eventName)) {
+                        String token = unescapeSseData(data);
+                        full.append(token);
+                        final String tkn = token;
+                        Platform.runLater(() -> appendStreamingToken(tkn));
+                    } else if ("error".equals(eventName)) {
+                        throw new IOException(unescapeSseData(data));
+                    } else if ("done".equals(eventName)) {
+                        // done data may be full text; prefer accumulated
+                        break;
+                    }
+                    eventName = null;
+                    dataBuf.setLength(0);
+                }
+            }
+        } finally {
+            activeChatConnection = null;
+            try { br.close(); } catch (Exception ignored) {}
+            try { conn.disconnect(); } catch (Exception ignored) {}
+        }
+        return full.toString();
+    }
 
-    private String buildWorkspaceContext(String base, String key, String rootCached, String currentPath, String currentContent, String selected) {
+    private String unescapeSseData(String s) {
+        if (s == null) return "";
+        // SseEmitter sends JSON-encoded string data sometimes; handle quoted strings.
+        String t = s;
+        if (t.length() >= 2 && t.charAt(0) == '"' && t.charAt(t.length()-1) == '"') {
+            t = unescapeJsonString(t.substring(1, t.length()-1));
+        }
+        return t;
+    }
+
+    private List<String> extractCommandsFromText(String content) {
+        List<String> commands = new ArrayList<String>();
+        if (content == null) return commands;
+        java.util.regex.Pattern pattern = java.util.regex.Pattern.compile("```(?:cmd|shell|bash|sh|terminal)\\s*\\n(.*?)```", java.util.regex.Pattern.DOTALL);
+        java.util.regex.Matcher matcher = pattern.matcher(content);
+        while (matcher.find()) {
+            String block = matcher.group(1).trim();
+            String[] lines = block.split("\\n");
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i].trim();
+                if (!line.isEmpty() && !line.startsWith("#")) commands.add(line);
+            }
+        }
+        return commands;
+    }
+
+    private String buildWorkspaceContext(String base, String key, String rootCached, String currentPath, String currentContent, String selected, boolean includeWorkspace) {
         StringBuilder ctx = new StringBuilder();
         ctx.append("CONTEXTO DO PROJETO (IDE ide_llm)\n");
         String root = rootCached;
@@ -1738,6 +2544,7 @@ public class IdeLlmDesktop extends Application {
             ctx.append("Pasta do workspace: (não informada)\n");
         }
 
+        if (includeWorkspace) {
         try {
             String listJson = httpGetRaw(base + "/workspace", true, key);
             List<WorkspaceItemDto> items = parseWorkspaceItems(listJson);
@@ -1750,6 +2557,9 @@ public class IdeLlmDesktop extends Application {
             if (items.size() > max) ctx.append("- ... (").append(items.size() - max).append(" itens omitidos)\n");
         } catch (Exception e) {
             ctx.append( "Não foi possível listar o workspace: ").append(e.getMessage()).append("\n");
+        }
+        } else {
+            ctx.append("Lista do workspace: (omitida por configura\u00e7\u00e3o do chat)\n");
         }
 
         if (currentPath != null && !currentPath.isEmpty()) {
@@ -1769,8 +2579,8 @@ public class IdeLlmDesktop extends Application {
 
         if (selected != null && !selected.trim().isEmpty()) {
             String sel = selected;
-            if (sel.length() > 4000) sel = sel.substring(0, 4000) + "\n... [sele??o truncada]";
-            ctx.append("\nTrecho selecionado pelo usu?rio no editor:\n```\n").append(sel).append("\n```\n");
+            if (sel.length() > 4000) sel = sel.substring(0, 4000) + "\n... [sele\u00e7\u00e3o truncada]";
+            ctx.append("\nTrecho selecionado pelo usu\u00e1rio no editor:\n```\n").append(sel).append("\n```\n");
         }
 
         ctx.append("\nUse este contexto para responder sobre o projeto real. Se precisar de outro arquivo, peça o nome exato do caminho.");
@@ -1782,7 +2592,7 @@ public class IdeLlmDesktop extends Application {
             Map<String, String> m = conversation.get(i);
             if ("assistant".equals(m.get("role"))) { copyToClipboard(m.get("content")); status("Resposta copiada"); return; }
         }
-        showInfo("N?o h? resposta da IA para copiar.");
+        showInfo("N\u00e3o h\u00e1 resposta da IA para copiar.");
     }
 
     private void resendLastUserPrompt() {
@@ -1798,22 +2608,22 @@ public class IdeLlmDesktop extends Application {
                 return;
             }
         }
-        showInfo("N?o h? pergunta anterior para reenviar.");
+        showInfo("N\u00e3o h\u00e1 pergunta anterior para reenviar.");
     }
 
     private void copyFirstCodeBlock(String markdown) {
         if (markdown == null) return;
         String md = markdown.replace("\r\n", "\n");
         int start = md.indexOf("```");
-        if (start < 0) { showInfo("Nenhum bloco de c?digo encontrado na resposta."); return; }
+        if (start < 0) { showInfo("Nenhum bloco de c\u00f3digo encontrado na resposta."); return; }
         int lineEnd = md.indexOf('\n', start);
-        if (lineEnd < 0) { showInfo("Nenhum bloco de c?digo encontrado na resposta."); return; }
+        if (lineEnd < 0) { showInfo("Nenhum bloco de c\u00f3digo encontrado na resposta."); return; }
         int end = md.indexOf("```", lineEnd + 1);
         if (end < 0) end = md.length();
         String code = md.substring(lineEnd + 1, end);
         if (code.endsWith("\n")) code = code.substring(0, code.length() - 1);
         copyToClipboard(code);
-        status("C?digo copiado");
+        status("C\u00f3digo copiado");
     }
 
     // --------------------- Terminal ---------------------
@@ -2001,7 +2811,7 @@ public class IdeLlmDesktop extends Application {
     private void sendToTerminalRaw(String command) {
         synchronized (terminalLock) {
             if (!terminalAlive || terminalWriter == null) {
-                appendTerminal("[shell n?o est? em execu??o. Clique em Reiniciar.]\n");
+                appendTerminal("[shell n\u00e3o est\u00e1 em execu\u00e7\u00e3o. Clique em Reiniciar.]\n");
                 return;
             }
             try {
@@ -2047,21 +2857,144 @@ public class IdeLlmDesktop extends Application {
 
     // --------------------- Status/connection ---------------------
 
-        private void checkStatus() {
-        runAsync("Testando conex?o...", new Task<String>() {
+        private void connectBackendAndOllama() {
+        final String base = apiBase();
+        status("Conectando ao backend/Ollama...");
+        log("[conectar] Verificando backend e Ollama...");
+        Task<String> t = new Task<String>() {
+            @Override protected String call() throws Exception {
+                boolean backendOk = false;
+                // O backend embutido pode estar subindo: tenta por alguns segundos.
+                for (int attempt = 0; attempt < 3 && !backendOk; attempt++) {
+                    try { httpGetRaw(base + "/workspace/root", false, null); backendOk = true; } catch (Exception ignored) {}
+                    if (!backendOk) {
+                        try { httpGetRaw(base + "/chat/status", true, apiKey()); backendOk = true; } catch (Exception ignored) {}
+                    }
+                    if (!backendOk && attempt < 2) {
+                        try { Thread.sleep(1000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
+                    }
+                }
+                if (!backendOk) return "BACKEND_OFF";
+
+                if (isOllamaRunningLocal()) return "OK";
+
+                startOllamaLocalProcess();
+                for (int i = 0; i < 20; i++) {
+                    if (isCancelled()) return "CANCELLED";
+                    Thread.sleep(1000);
+                    if (isOllamaRunningLocal()) return "STARTED";
+                }
+                return isOllamaRunningLocal() ? "STARTED" : "OLLAMA_TIMEOUT";
+            }
+        };
+        t.setOnSucceeded(e -> {
+            String r = t.getValue();
+            if ("BACKEND_OFF".equals(r)) {
+                status("Backend n\u00e3o conectado");
+                showError("Backend n\u00e3o conectado",
+                        "N\u00e3o foi poss\u00edvel acessar o backend em " + base + ".\n\n" +
+                        "Se voc\u00ea abriu pelo c\u00f3digo-fonte, inicie o backend Spring Boot.\n" +
+                        "Se abriu pelo JAR, verifique se a porta 8080 est\u00e1 livre.");
+                if (ollamaLabel != null) {
+                    ollamaLabel.setText("Sem conex\u00e3o");
+                    ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
+                    ollamaLabel.getStyleClass().add("conn-err");
+                }
+                return;
+            }
+            if ("OLLAMA_TIMEOUT".equals(r)) {
+                status("Ollama n\u00e3o respondeu");
+                log("[conectar] Ollama n\u00e3o respondeu ap?s tentativa de inicializa??o.");
+                showError("Ollama n\u00e3o iniciou",
+                        "Tentei iniciar o Ollama localmente, mas ele n\u00e3o respondeu em http://localhost:11434.\n\n" +
+                        "Verifique se o Ollama est\u00e1 instalado e no PATH do Windows.\n" +
+                        "Voc\u00ea tamb\u00e9m pode iniciar manualmente em um terminal:\n" +
+                        "  ollama serve");
+                checkStatus();
+                return;
+            }
+            if ("STARTED".equals(r)) {
+                log("[conectar] Ollama iniciado com sucesso.");
+                status("Ollama iniciado");
+            } else {
+                log("[conectar] Ollama j\u00e1 estava em execu\u00e7\u00e3o.");
+            }
+            checkStatus();
+            refreshModels();
+            refreshWorkspace();
+            refreshWorkspaceRootLabel();
+        });
+        t.setOnFailed(e -> {
+            Throwable err = t.getException();
+            String msg = err == null ? "Falha desconhecida ao conectar" : err.getMessage();
+            log("[erro conectar] " + msg);
+            showError("Erro ao conectar", msg);
+            if (ollamaLabel != null) {
+                ollamaLabel.setText("Sem conex\u00e3o");
+                ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
+                ollamaLabel.getStyleClass().add("conn-err");
+            }
+        });
+        Thread th = new Thread(t, "connect-ollama");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private boolean isOllamaRunningLocal() {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("http://localhost:11434/api/tags").openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(2000);
+            int code = conn.getResponseCode();
+            return code >= 200 && code < 300;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void startOllamaLocalProcess() throws Exception {
+        if (isOllamaRunningLocal()) return;
+        log("[conectar] Iniciando Ollama (ollama serve)...");
+        // Sa?da vai para um log tempor?rio para n?o bloquear o processo.
+        File ollamaLog = new File(System.getProperty("java.io.tmpdir"), "ide_llm_ollama.log");
+        try {
+            // Windows: inicia em background sem abrir janela nova bloqueante
+            ProcessBuilder pb = new ProcessBuilder("cmd", "/c", "start", "", "/B", "ollama", "serve");
+            pb.redirectErrorStream(true);
+            pb.redirectOutput(ProcessBuilder.Redirect.appendTo(ollamaLog));
+            pb.start();
+        } catch (Exception ex) {
+            // fallback
+            ProcessBuilder pb = new ProcessBuilder("powershell", "-NoProfile", "-WindowStyle", "Hidden",
+                    "-Command", "Start-Process -FilePath 'ollama' -ArgumentList 'serve' -WindowStyle Hidden");
+            pb.redirectErrorStream(true);
+            pb.redirectOutput(ProcessBuilder.Redirect.appendTo(ollamaLog));
+            pb.start();
+        }
+    }
+
+    private void checkStatus() {
+        checkStatus(4);
+    }
+
+    private void checkStatus(final int retriesLeft) {
+        runAsync("Testando conex\u00e3o...", new Task<String>() {
             @Override protected String call() throws Exception { return httpGet(apiBase() + "/chat/status", true); }
         }, result -> {
             String raw = result == null ? "" : result.trim();
             String available = extractJsonString(raw, "available");
             String msg = extractJsonString(raw, "message");
-            String lower = raw.toLowerCase();
+            String lower = raw.toLowerCase(Locale.ROOT);
 
             boolean ollamaOk = "true".equalsIgnoreCase(available)
-                    || (msg != null && msg.toLowerCase().contains("running"))
+                    || (msg != null && msg.toLowerCase(Locale.ROOT).contains("is running"))
                     || lower.contains("ollama is running");
             boolean ollamaDown = "false".equalsIgnoreCase(available)
                     || lower.contains("not available")
-                    || lower.contains("n?o est?")
                     || lower.contains("not running");
 
             // Qualquer resposta HTTP 200 do endpoint j? confirma backend acess?vel.
@@ -2076,32 +3009,39 @@ public class IdeLlmDesktop extends Application {
                 ollamaLabel.setText(ollamaDown ? "Backend ok ? Ollama off" : "Backend conectado");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-off");
-                status(ollamaDown ? "Backend ok, Ollama indispon?vel" : "Backend conectado");
+                status(ollamaDown ? "Backend ok, Ollama indispon\u00edvel (clique em Conectar para iniciar)" : "Backend conectado");
             } else {
-                ollamaLabel.setText("Sem conex?o");
+                ollamaLabel.setText("Sem conex\u00e3o");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-err");
-                status("Sem conex?o");
+                status("Sem conex\u00e3o");
             }
             if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + safeModelName());
             updateChatContextChip();
             log("[status] " + (msg != null ? msg : raw));
         }, err -> {
             // Fallback: tenta endpoint que responde JSON para confirmar backend
-            runAsync("Testando conex?o...", new Task<String>() {
+            runAsync("Testando conex\u00e3o...", new Task<String>() {
                 @Override protected String call() throws Exception { return httpGet(apiBase() + "/workspace/root", true); }
             }, r2 -> {
                 ollamaLabel.setText("Backend conectado");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-off");
-                    status("Backend conectado (status do Ollama indispon?vel)");
+                status("Backend conectado (status do Ollama indispon\u00edvel)");
                 log("[status] fallback workspace/root ok");
             }, err2 -> {
-                ollamaLabel.setText("Sem conex?o");
+                if (retriesLeft > 0) {
+                    // O backend embutido pode ainda estar subindo: tenta novamente em 2s.
+                    Timeline retry = new Timeline(new KeyFrame(Duration.seconds(2), ev -> checkStatus(retriesLeft - 1)));
+                    retry.play();
+                    log("[status] backend indispon\u00edvel, tentando novamente (" + retriesLeft + ")...");
+                    return;
+                }
+                ollamaLabel.setText("Sem conex\u00e3o");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-err");
-                    log("[erro status] " + err.getMessage());
-                status("Erro de conex?o");
+                log("[erro status] " + err.getMessage());
+                status("Erro de conex\u00e3o");
             });
         });
     }
@@ -2253,6 +3193,20 @@ public class IdeLlmDesktop extends Application {
         return null;
     }
 
+    private static List<String> extractJsonStringListItems(String json) {
+        List<String> result = new ArrayList<String>();
+        if (json == null) return result;
+        int start = json.indexOf('[');
+        if (start < 0) return result;
+        int end = json.lastIndexOf(']');
+        if (end <= start) return result;
+        String inner = json.substring(start + 1, end);
+        Pattern p = Pattern.compile("\"((?:\\\\.|[^\"\\\\])*)\"");
+        Matcher m = p.matcher(inner);
+        while (m.find()) result.add(unescapeJsonString(m.group(1)));
+        return result;
+    }
+
     private static List<String> extractJsonStringArray(String json, String key) {
         List<String> result = new ArrayList<String>();
         if (json == null) return result;
@@ -2296,7 +3250,6 @@ public class IdeLlmDesktop extends Application {
         return out.toString();
     }
 
-    private static class WorkspaceItemDto { String path; String type; WorkspaceItemDto(String path, String type) { this.path = path; this.type = type; } }
     private static List<WorkspaceItemDto> parseWorkspaceItems(String json) {
         List<WorkspaceItemDto> items = new ArrayList<WorkspaceItemDto>();
         if (json == null) return items;
@@ -2321,7 +3274,7 @@ public class IdeLlmDesktop extends Application {
     private interface UiError { void err(Exception e); }
 
     private void runAsync(String statusMsg, final Task<String> task, final UiSuccess onOk, final UiError onErr) {
-        status(statusMsg);
+        if (statusMsg != null && !statusMsg.trim().isEmpty()) status(statusMsg);
         task.setOnSucceeded(e -> onOk.ok(task.getValue()));
         task.setOnFailed(e -> { Throwable ex = task.getException(); Exception err = (ex instanceof Exception) ? (Exception) ex : new Exception(String.valueOf(ex)); onErr.err(err); });
         Thread t = new Thread(task, "ide-llm-task");
@@ -2432,6 +3385,50 @@ public class IdeLlmDesktop extends Application {
         row.setAlignment(Pos.CENTER_RIGHT);
         row.setMaxWidth(Double.MAX_VALUE);
         chatMessages.getChildren().add(row);
+    }
+
+    private void showStreamingAssistant() {
+        if (chatMessages == null) return;
+        removeEmptyState();
+        VBox bubble = new VBox(8);
+        bubble.getStyleClass().addAll("msg", "msg-assistant");
+        bubble.setMaxWidth(Double.MAX_VALUE);
+        Label avatar = new Label("\u2726");
+        avatar.getStyleClass().add("msg-avatar");
+        Label who = new Label("Assistente");
+        who.getStyleClass().add("msg-author-assistant");
+        HBox head = new HBox(8, avatar, who);
+        head.setAlignment(Pos.CENTER_LEFT);
+        chatStreamingLabel = new Label("");
+        chatStreamingLabel.setWrapText(true);
+        chatStreamingLabel.getStyleClass().add("msg-body");
+        chatStreamingLabel.setStyle("-fx-font-family: 'Segoe UI'; -fx-text-fill: #d7deea;");
+        bubble.getChildren().addAll(head, chatStreamingLabel);
+        chatStreamingRow = new HBox(bubble);
+        chatStreamingRow.setAlignment(Pos.CENTER_LEFT);
+        chatStreamingRow.setMaxWidth(Double.MAX_VALUE);
+        chatMessages.getChildren().add(chatStreamingRow);
+        scrollChatToBottom();
+    }
+
+    private void appendStreamingToken(String token) {
+        if (chatStreamingLabel == null || token == null) return;
+        String cur = chatStreamingLabel.getText();
+        String next = (cur == null ? "" : cur) + token;
+        // limit UI overhead for very long outputs
+        if (next.length() > 12000) next = next.substring(next.length() - 12000);
+        chatStreamingLabel.setText(next);
+        scrollChatToBottom();
+    }
+
+    private void finishStreaming(String markdown, List<String> commands) {
+        if (chatMessages != null && chatStreamingRow != null) {
+            chatMessages.getChildren().remove(chatStreamingRow);
+        }
+        chatStreamingRow = null;
+        chatStreamingLabel = null;
+        addAssistantMessageNode(markdown, commands, true);
+        scrollChatToBottom();
     }
 
     private void addAssistantMessage(String markdown, List<String> commands) {
@@ -2756,6 +3753,14 @@ public class IdeLlmDesktop extends Application {
         return box;
     }
 
+    private void applyCodeBlockToEditor(String code) {
+        if (code == null || code.trim().isEmpty()) return;
+        String path = "snippet-" + System.currentTimeMillis() + ".txt";
+        openTab(path, code);
+        status("C\u00f3digo aberto no editor");
+        log("[chat] bloco aplicado no editor: " + path);
+    }
+
     private Node buildCodeBlock(String lang, String code) {
         VBox block = new VBox(0);
         block.getStyleClass().add("code-block");
@@ -2776,8 +3781,11 @@ public class IdeLlmDesktop extends Application {
         final Button run = new Button("\u25B6");
         run.getStyleClass().add("code-btn");
         run.setTooltip(new Tooltip("Enviar para o terminal"));
+        final Button apply = new Button("\u21B8");
+        apply.getStyleClass().add("code-btn");
+        apply.setTooltip(new Tooltip("Abrir no editor"));
 
-        HBox head = new HBox(8, langLabel, spacer, wrapBtn, copy, run);
+        HBox head = new HBox(8, langLabel, spacer, wrapBtn, copy, run, apply);
         head.setAlignment(Pos.CENTER_LEFT);
         head.getStyleClass().add("code-head");
 
@@ -2830,6 +3838,7 @@ public class IdeLlmDesktop extends Application {
             }).start();
         });
         run.setOnAction(e -> runInTerminal(codeText));
+        apply.setOnAction(e -> applyCodeBlockToEditor(codeText));
 
         block.getChildren().addAll(head, codeScroll);
         return block;
@@ -3063,6 +4072,42 @@ public class IdeLlmDesktop extends Application {
         }
     }
 
+    private void openIntelligenceResult(String item) {
+        if (item == null) return;
+        String s = item.trim();
+        // format: path:line [kind] name
+        int colon = s.indexOf(':');
+        if (colon > 0) {
+            String path = s.substring(0, colon).trim();
+            // remove any leading stuff
+            if (!path.isEmpty()) {
+                openFileInEditor(path);
+                return;
+            }
+        }
+        // fallback: try first token that looks like a path
+        String[] parts = s.split("\\s+");
+        for (int i = 0; i < parts.length; i++) {
+            String p = parts[i].replace('\\', '/');
+            if (looksLikeFilePath(p) || p.indexOf('/') >= 0) { openFileInEditor(p); return; }
+        }
+    }
+
+    private boolean looksLikeFilePath(String s) {
+        if (s == null) return false;
+        String t = s.trim();
+        if (t.isEmpty() || t.length() > 260) return false;
+        if (t.contains(" ") || t.contains("\n") || t.contains("\t")) return false;
+        // common path patterns
+        boolean hasSep = t.indexOf('/') >= 0 || t.indexOf('\\') >= 0;
+        String lower = t.toLowerCase(Locale.ROOT);
+        boolean hasExt = lower.matches(".*\\.(java|xml|md|txt|json|yaml|yml|properties|gradle|kt|js|ts|tsx|jsx|css|html|sql|py|sh|bat|ps1|rb|go|rs|c|cpp|h|hpp|cs)$");
+        if (!hasExt) return false;
+        // avoid URLs
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return false;
+        return hasSep || hasExt;
+    }
+
     private void appendInline(TextFlow flow, String text) {
         if (text == null || text.isEmpty()) return;
         int i = 0;
@@ -3073,7 +4118,17 @@ public class IdeLlmDesktop extends Application {
             if (c == '`') {
                 int end = text.indexOf('`', i + 1);
                 if (end > i) {
-                    tok(flow, text.substring(i + 1, end), "md-code-inline");
+                    String code = text.substring(i + 1, end);
+                    if (looksLikeFilePath(code)) {
+                        final String p = code.trim().replace('\\', '/');
+                        Text link = new Text(code);
+                        link.getStyleClass().addAll("md-code-inline", "md-link");
+                        link.setOnMouseClicked(e -> openFileInEditor(p));
+                        Tooltip.install(link, new Tooltip("Abrir " + p));
+                        flow.getChildren().add(link);
+                    } else {
+                        tok(flow, code, "md-code-inline");
+                    }
                     i = end + 1;
                     continue;
                 }
@@ -3104,7 +4159,13 @@ public class IdeLlmDesktop extends Application {
                     final String url = text.substring(rb + 2, rp);
                     Text link = new Text(text.substring(i + 1, rb));
                     link.getStyleClass().add("md-link");
-                    if (url.startsWith("http")) link.setOnMouseClicked(ev -> openLink(url));
+                    if (url.startsWith("http")) {
+                        link.setOnMouseClicked(ev -> openLink(url));
+                    } else {
+                        final String p = url.trim().replace('\\', '/');
+                        link.setOnMouseClicked(ev -> openFileInEditor(p));
+                        Tooltip.install(link, new Tooltip("Abrir " + p));
+                    }
                     flow.getChildren().add(link);
                     i = rp + 1;
                     continue;
@@ -3184,13 +4245,14 @@ public class IdeLlmDesktop extends Application {
         final WebEngine engine = webView.getEngine();
         final EditorWidget widget = new EditorWidget(webView, engine, path);
         widget.lastText = content == null ? "" : content;
+        widget.originalText = widget.lastText;
         widget.currentText = widget.lastText;
 
         engine.getLoadWorker().stateProperty().addListener((obs, o, n) -> {
             if (n == Worker.State.SUCCEEDED) {
                 try {
                     JSObject win = (JSObject) engine.executeScript("window");
-                    win.setMember("javaBridge", new EditorBridge(widget));
+                    win.setMember("javaBridge", new EditorBridge(widget, IdeLlmDesktop.this));
                     engine.executeScript("window.__setText(" + jsString(widget.lastText) + ");");
                     engine.executeScript("window.__setLang(" + jsString(editorLangForPath(path)) + ");");
                     widget.ready = true;
@@ -3206,16 +4268,35 @@ public class IdeLlmDesktop extends Application {
 
     public static class EditorBridge {
         private final EditorWidget widget;
-        public EditorBridge(EditorWidget widget) { this.widget = widget; }
+        private final IdeLlmDesktop owner;
+        public EditorBridge(EditorWidget widget, IdeLlmDesktop owner) { this.widget = widget; this.owner = owner; }
         public void onTextChanged(String text, int line, int col) {
             widget.currentText = text == null ? "" : text;
             widget.caretLine = Math.max(1, line);
             widget.caretCol = Math.max(1, col);
+            final boolean dirty = !widget.currentText.equals(widget.originalText == null ? "" : widget.originalText);
+            if (dirty != widget.dirty) {
+                widget.dirty = dirty;
+                final IdeLlmDesktop o = owner;
+                Platform.runLater(() -> { if (o != null) o.updateTabDirtyIndicator(widget); });
+            }
         }
         public void onSelectionChanged(String text, int line, int col) {
             widget.selectedText = text == null ? "" : text;
             widget.caretLine = Math.max(1, line);
             widget.caretCol = Math.max(1, col);
+            final String sel = widget.selectedText;
+            final IdeLlmDesktop o = owner;
+            if (o != null && sel != null && sel.trim().length() > 10) {
+                Platform.runLater(() -> o.scheduleAutoInsight(sel));
+            }
+        }
+
+        public void onHover(String token, int x, int y) {
+            final IdeLlmDesktop o = owner;
+            final String t = token == null ? "" : token.trim();
+            if (o == null || t.length() < 2) return;
+            o.showHoverInsight(widget, t, x, y);
         }
     }
 
@@ -3372,6 +4453,12 @@ public class IdeLlmDesktop extends Application {
                 + "ta.addEventListener('mouseup', notify);"
                 + "ta.addEventListener('select', notify);"
                 + "ta.addEventListener('keydown', function(e){ if(e.key==='Tab'){ e.preventDefault(); var s=ta.selectionStart||0; var en=ta.selectionEnd||0; var v=ta.value||''; ta.value=v.substring(0,s)+'    '+v.substring(en); ta.selectionStart=ta.selectionEnd=s+4; render(); } });"
+                + "var tip=document.createElement('div'); tip.id='hoverTip'; tip.style.cssText='display:none;position:fixed;z-index:99;max-width:520px;padding:8px 10px;border-radius:8px;background:#1b2230;border:1px solid #3a4a66;color:#d7deea;font:12px/1.4 Segoe UI,Arial;white-space:pre-wrap;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.35)'; document.body.appendChild(tip);"
+                + "window.__showHover=function(txt,x,y){ if(!txt){ tip.style.display='none'; return;} tip.textContent=String(txt); tip.style.left=(x+12)+'px'; tip.style.top=(y+12)+'px'; tip.style.display='block'; };"
+                + "function tokenAtCaret(ev){ try{ var p=ta.selectionStart||0; var v=ta.value||''; var s=p; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; var e=p; while(e<v.length && /[A-Za-z0-9_.$]/.test(v.charAt(e))) e++; var t=v.substring(s,e); return t && t.length>1 ? t : ''; }catch(err){ return ''; } }"
+                + "var hoverTimer=null,lastHover='';"
+                + "ta.addEventListener('mousemove', function(ev){ if(hoverTimer) clearTimeout(hoverTimer); var x=ev.clientX,y=ev.clientY; hoverTimer=setTimeout(function(){ var t=tokenAtCaret(ev); if(!t||t===lastHover){ if(!t){ window.__showHover('',x,y); lastHover=''; } return;} lastHover=t; try{ if(window.javaBridge && window.javaBridge.onHover){ window.javaBridge.onHover(t, x, y); } }catch(err){} }, 450); });"
+                + "ta.addEventListener('mouseleave', function(){ lastHover=''; window.__showHover('',0,0); });"
                 + "try{ render(); }catch(e){ ta.className='plain'; nums(ta.value||''); code.textContent=ta.value||''; }"
                 + "})();</script></body></html>";
     }

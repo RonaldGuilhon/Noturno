@@ -40,6 +40,29 @@ ide_llm/
 └── pom.xml
 ```
 
+## Project Intelligence (an?lise do projeto)
+
+A IDE inclui um m?dulo de **Project Intelligence**: varre o workspace, analisa
+os arquivos (Java com JavaParser; outros linguagens por heur?stica) e gera um
+?ndice estrutural em `<workspace>/.nocturne/index/project-index.json`.
+
+A pasta `.nocturne` ? gerenciada pela IDE e fica fora do Explorer.
+
+### Endpoints (protegidos pela API key)
+
+| M?todo | Rota | Descri??o |
+|---|---|---|
+| `POST` | `/api/intelligence/scan` (corpo opcional `{"full":true}`) | Analisa o workspace (ou reaproveita por hash) |
+| `GET` | `/api/intelligence/status` | Vis?o geral (arquivos, s?mbolos, linguagens) |
+| `GET` | `/api/intelligence/search?q=...&limit=...` | Busca de s?mbolos (`file -> name`) |
+| `GET` | `/api/intelligence/symbols?file=...` | S?mbolos de um arquivo |
+| `GET` | `/api/intelligence/dependencies` | Imports, heran?a, implementa??es e chamadas |
+
+### O que ? coletado
+- **Java**: classes, interfaces, enums, m?todos, construtores, campos, imports, heran?a/implementa??o e chamadas de m?todo (com linha).
+- **Outras linguagens** (Python, JS/TS, Go, Rust, Ruby, PHP, SQL, Markdown, C/C++/C#): detec??o heur?stica de s?mbolos (fun??es, classes, headings, tabelas, etc.).
+- ?ndice persistido por arquivo com hash (SHA-256) para atualiza??o incremental.
+
 ## Como executar (recomendado)
 
 ### Pre-requisitos
