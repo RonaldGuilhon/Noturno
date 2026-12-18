@@ -1,4 +1,4 @@
-# ide_llm (IDE local com IA via Ollama)
+# Noturno (IDE local com IA via Ollama)
 
 IDE desktop estilo VS Code, especializada em desenvolvimento, com chat de IA integrado ao **Ollama** rodando localmente.
 
@@ -28,11 +28,11 @@ A arquitetura e: **Desktop JavaFX** -> **Backend Spring Boot** -> **Ollama** (lo
 ## Estrutura
 
 ```text
-ide_llm/
-├── src/main/java/com/ide_llm/   # Backend Spring Boot
-├── src/test/java/com/ide_llm/   # Testes (JUnit 5 + Mockito)
+noturno/
+├── src/main/java/com/noturno/   # Backend Spring Boot
+├── src/test/java/com/noturno/   # Testes (JUnit 5 + Mockito)
 ├── desktop/                     # Cliente desktop JavaFX (IDE)
-│   ├── src/main/java/com/ide_llm/desktop/IdeLlmDesktop.java
+│   ├── src/main/java/com/noturno/desktop/NoturnoDesktop.java
 │   ├── src/main/resources/style.css
 │   └── run.ps1                  # Script para compilar/rodar o desktop
 ├── Dockerfile
@@ -44,9 +44,9 @@ ide_llm/
 
 A IDE inclui um m?dulo de **Project Intelligence**: varre o workspace, analisa
 os arquivos (Java com JavaParser; outros linguagens por heur?stica) e gera um
-?ndice estrutural em `<workspace>/.nocturne/index/project-index.json`.
+?ndice estrutural em `<workspace>/.noturno/index/project-index.json`.
 
-A pasta `.nocturne` ? gerenciada pela IDE e fica fora do Explorer.
+A pasta `.noturno` ? gerenciada pela IDE e fica fora do Explorer.
 
 ### Endpoints (protegidos pela API key)
 
@@ -89,14 +89,14 @@ curl.exe http://localhost:11434/api/tags
 Gere o artefato:
 
 ```powershell
-cd c:\Users\rsimplicio\Documents\GitHub\ide_llm
+cd c:\Users\rsimplicio\Documents\GitHub\noturno
 mvn -DskipTests clean package
 ```
 
-Isso gera `target/de-llm-java-2.0.0.jar`. Rode:
+Isso gera `target/noturno-2.0.0.jar`. Rode:
 
 ```powershell
-java -jar target/de-llm-java-2.0.0.jar
+java -jar target/noturno-2.0.0.jar
 ```
 
 Teste rapido:
@@ -110,7 +110,7 @@ curl.exe -H "X-API-KEY: change-me-in-production" http://localhost:8080/api/works
 
 ```powershell
 docker compose up -d --build
-docker logs -f ide_llm-backend
+docker logs -f noturno-backend
 ```
 
 ### 3) Abrir a IDE (cliente desktop JavaFX)
@@ -118,14 +118,14 @@ docker logs -f ide_llm-backend
 O `.jar` inclui a IDE desktop. Em um JDK com JavaFX (ex.: JDK 8), rodar o jar abre a janela e sobe o backend por tras:
 
 ```powershell
-java -jar target\de-llm-java-2.0.0.jar
+java -jar target\noturno-2.0.0.jar
 ```
 
 Modos uteis:
 
 ```powershell
-java -jar target\de-llm-java-2.0.0.jar --server   # so backend (sem janela)
-java -jar target\de-llm-java-2.0.0.jar --desktop   # forca abrir a IDE
+java -jar target\noturno-2.0.0.jar --server   # so backend (sem janela)
+java -jar target\noturno-2.0.0.jar --desktop   # forca abrir a IDE
 ```
 
 Se o JavaFX nao estiver disponivel (JDK 11+), o jar sobe apenas o backend. Nesse caso, compile/rode o modulo desktop separado:
@@ -139,7 +139,7 @@ powershell -ExecutionPolicy Bypass -File .\desktop\run.ps1
 ### 4) Usar a IDE
 
 - Confira **API**: `http://localhost:8080/api`
-- Confira **API Key**: `change-me-in-production` (ou o valor de `IDE_LLM_API_KEY`)
+- Confira **API Key**: `change-me-in-production` (ou o valor de `NOTURNO_API_KEY`)
 - Clique em **Conectar/Testar** (valida backend + Ollama e carrega modelos)
 - Use:
   - **Abrir pasta**: selecione uma pasta de projeto existente (menu `Arquivo > Abrir pasta...`, atalho `Ctrl+Shift+O`, ou botao "Abrir pasta")
@@ -156,7 +156,7 @@ Requer **Java 8+** e **Maven 3.8+**, com o Ollama rodando.
 
 ```powershell
 mvn clean package
-java -jar target/de-llm-java-2.0.0.jar
+java -jar target/noturno-2.0.0.jar
 ```
 
 Ou em desenvolvimento:
@@ -177,13 +177,13 @@ ollama.url=http://localhost:11434
 ollama.model=qwen2.5-coder:7b
 ollama.timeout=120
 
-workspace.root=${user.home}/ide_llm_workspace
-workspace.trash=${user.home}/.ide_llm_trash
+workspace.root=${user.home}/noturno_workspace
+workspace.trash=${user.home}/.noturno_trash
 
 ide.llm.api.key=change-me-in-production
 ide.llm.allowed.origins=http://localhost:5173,http://127.0.0.1:5173
 
-spring.datasource.url=jdbc:h2:file:./data/ide_llm
+spring.datasource.url=jdbc:h2:file:./data/noturno
 ```
 
 No Docker, sobrescreva via `docker-compose.yml`/variaveis de ambiente:
@@ -192,10 +192,10 @@ No Docker, sobrescreva via `docker-compose.yml`/variaveis de ambiente:
 |----------|-------------------|-----------|
 | `OLLAMA_URL` | `http://host.docker.internal:11434` | Endereco do Ollama visto pelo container |
 | `OLLAMA_MODEL` | `qwen2.5-coder:7b` | Modelo padrao |
-| `IDE_LLM_API_KEY` | `change-me-in-production` | Valor do header `X-API-KEY` |
+| `NOTURNO_API_KEY` | `change-me-in-production` | Valor do header `X-API-KEY` |
 | `WORKSPACE_ROOT` | `/data/workspace` | Pasta do workspace |
 | `WORKSPACE_TRASH` | `/data/trash` | Lixeira |
-| `SPRING_DATASOURCE_URL` | `jdbc:h2:file:/data/ide_llm` | Banco H2 |
+| `SPRING_DATASOURCE_URL` | `jdbc:h2:file:/data/noturno` | Banco H2 |
 
 ## API (principais rotas)
 

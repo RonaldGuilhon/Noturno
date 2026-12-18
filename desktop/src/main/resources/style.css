@@ -1,5 +1,5 @@
 /* ===========================================
-   ide_llm "Nocturne" — Desktop UI
+   noturno "Noturno" — Desktop UI
    JavaFX 8-safe. Tokens de cor + regras enxutas.
    =========================================== */
 
@@ -53,6 +53,12 @@
 .top-unified .workspace-pill { -fx-padding: 6 12 6 12; }
 .top-unified .primary-cta { -fx-padding: 7 14 7 14; }
 .top-unified .ghost-btn { -fx-padding: 7 10 7 10; }
+
+/* ---- Controles da janela (barra de título própria) ---- */
+.win-controls { -fx-padding: 0 0 0 4; }
+.win-btn { -fx-padding: 5 9 5 9; -fx-background-radius: 8; }
+.win-btn:hover { -fx-background-color: -c-surface; }
+.win-close:hover { -fx-background-color: #e5484d; }
 .model-pill { -fx-cursor: default; -fx-text-fill: #d7dbe3; }
 .brand-bar {
     -fx-background-color: linear-gradient(to bottom, #12151a, -c-bg);
@@ -471,23 +477,22 @@
 /* code block wrap toggle active */
 .code-btn-active { -fx-text-fill: -c-accent; -fx-border-color: rgba(245,200,76,0.40); -fx-background-color: -c-accent-soft; }
 
-/* ---- Chat conversation ---- */
+/* ---- Chat conversation (sem card: mensagens planas para ganhar espaço) ---- */
 .chat-scroll {
     -fx-background: transparent;
     -fx-background-color: transparent;
-    -fx-border-color: -c-line;
-    -fx-border-width: 1;
-    -fx-border-radius: 14;
-    -fx-background-radius: 14;
+    -fx-border-width: 0;
+    -fx-border-radius: 0;
+    -fx-background-radius: 0;
 }
-.chat-scroll > .viewport { -fx-background-color: -c-bg; -fx-background-radius: 14; }
+.chat-scroll > .viewport { -fx-background-color: transparent; -fx-background-radius: 0; }
 .chat-scroll .scroll-bar:vertical { -fx-background-color: transparent; -fx-pref-width: 8; }
 .chat-scroll .scroll-bar:vertical .thumb { -fx-background-color: #2f3541; -fx-background-radius: 8; }
 .chat-scroll .scroll-bar:vertical .thumb:hover { -fx-background-color: #454d5c; }
 .chat-scroll .scroll-bar .increment-button,
 .chat-scroll .scroll-bar .decrement-button { -fx-padding: 0; -fx-opacity: 0; }
 
-.chat-messages { -fx-background-color: -c-bg; }
+.chat-messages { -fx-background-color: transparent; }
 
 .chat-empty { -fx-padding: 28 18 20 18; }
 .chat-empty-icon {
@@ -510,20 +515,16 @@
     -fx-background-color: transparent;
 }
 .msg-user {
-    -fx-background-color: #1a1e27;
-    -fx-background-radius: 12;
-    -fx-border-color: #2f3642;
-    -fx-border-radius: 12;
-    -fx-border-width: 1;
-    -fx-padding: 12 14 12 14;
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-border-width: 0;
+    -fx-padding: 4 2 4 2;
 }
 .msg-assistant {
-    -fx-background-color: -c-panel;
-    -fx-background-radius: 14;
-    -fx-border-color: -c-line;
-    -fx-border-radius: 14;
-    -fx-border-width: 1;
-    -fx-padding: 12 14 12 14;
+    -fx-background-color: transparent;
+    -fx-background-radius: 0;
+    -fx-border-width: 0;
+    -fx-padding: 4 2 4 2;
 }
 .msg-error { -fx-background-color: rgba(248,113,113,0.08); -fx-border-color: rgba(248,113,113,0.28); -fx-border-width: 1; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 10 12 10 12; }
 .msg-typing { -fx-background-color: transparent; -fx-border-color: transparent; -fx-background-radius: 0; -fx-border-radius: 0; -fx-padding: 6 4 6 4; }

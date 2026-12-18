@@ -37,5 +37,5 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: de-llm-java-${{ matrix.os }}
+          name: noturno-${{ matrix.os }}
           path: target/*.jar

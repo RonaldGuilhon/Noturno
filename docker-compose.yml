@@ -1,8 +1,8 @@
 services:
   backend:
     build: .
-    image: ide_llm-backend:2.0.0
-    container_name: ide_llm-backend
+    image: noturno-backend:2.0.0
+    container_name: noturno-backend
     ports:
       - "8080:8080"
     environment:
@@ -10,11 +10,11 @@ services:
       OLLAMA_URL: http://host.docker.internal:11434
       OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
       # Todas as rotas exigem o header X-API-KEY com este valor
-      IDE_LLM_API_KEY: ${IDE_LLM_API_KEY:-change-me-in-production}
+      NOTURNO_API_KEY: ${NOTURNO_API_KEY:-change-me-in-production}
       # Dados persistidos no volume montado em ./data
       WORKSPACE_ROOT: /data/workspace
       WORKSPACE_TRASH: /data/trash
-      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/ide_llm
+      SPRING_DATASOURCE_URL: jdbc:h2:file:/data/noturno
     volumes:
       - ./data:/data
     extra_hosts:

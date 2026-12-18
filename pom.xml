@@ -4,12 +4,12 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>com.ide_llm</groupId>
-    <artifactId>de-llm-java</artifactId>
+    <groupId>com.noturno</groupId>
+    <artifactId>noturno</artifactId>
     <version>2.0.0</version>
     <packaging>jar</packaging>
 
-    <name>ide_llm Backend</name>
+    <name>Noturno Backend</name>
     <description>IDE local com IA executada localmente via Ollama - Backend Spring Boot</description>
 
     <properties>
@@ -109,7 +109,7 @@
           Inclui o cliente desktop (JavaFX) no jar SOMENTE quando o build roda no JDK 8,
           onde o JavaFX e embutido na JVM. Em JDKs 11+ (Docker/CI) o codigo desktop fica
           de fora, evitando "package javafx.application does not exist".
-          O launcher em IdeLlmApplication usa reflection e cai para modo servidor quando
+          O launcher em NoturnoApplication usa reflection e cai para modo servidor quando
           o desktop nao esta presente.
         -->
         <profile>
