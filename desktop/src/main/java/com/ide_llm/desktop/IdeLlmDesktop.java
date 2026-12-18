@@ -26,6 +26,7 @@ import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
 import javafx.scene.layout.*;
 import javafx.scene.shape.SVGPath;
+import javafx.scene.shape.Rectangle;
 import javafx.scene.paint.Color;
 import javafx.stage.DirectoryChooser;
 import javafx.stage.Stage;
@@ -180,6 +181,7 @@ public class IdeLlmDesktop extends Application {
     private VBox recentFilesBox;             // caixa de arquivos recentes
     private Button sendButton;
     private volatile boolean workspaceRefreshInFlight = false;
+    private volatile String lastWorkspaceFingerprint = "";
     private Timeline workspaceAutoRefresh;
     private volatile boolean workspaceRefreshSilent = false;
     private volatile boolean autoInsightEnabled = false;
@@ -206,6 +208,7 @@ public class IdeLlmDesktop extends Application {
     private TabPane bottomDock;
     private Stage terminalModal;
     private double lastExplorerDividerPos = 0.20;
+    private double lastChatDividerPos = 0.74;
     private Button[] railButtons;
     private VBox explorerPanel;
     private VBox searchPanel;
@@ -257,8 +260,12 @@ public class IdeLlmDesktop extends Application {
 
         mainSplit = new SplitPane();
         mainSplit.setOrientation(Orientation.HORIZONTAL);
+        mainSplit.getStyleClass().add("main-split");
         mainSplit.getItems().addAll(left, center, aiPanel);
         mainSplit.setDividerPositions(0.20, 0.74);
+        applyPaneCard(left);
+        applyPaneCard(center);
+        applyPaneCard(aiPanel);
         SplitPane.setResizableWithParent(left, Boolean.FALSE);
         SplitPane.setResizableWithParent(aiPanel, Boolean.FALSE);
 
@@ -315,21 +322,9 @@ public class IdeLlmDesktop extends Application {
         modelBox.setValue(DEFAULT_MODEL);
         modelBox.setPrefWidth(220);
 
-        Button openBtn = new Button("Abrir pasta");
-        openBtn.getStyleClass().add("primary-cta");
-        openBtn.setOnAction(e -> openFolderPicker());
+        Button saveBtn = iconActionSvg("M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16c-1.66 0-3-1.34-3-3s1.34-3 3-3 3 1.34 3 3-1.34 3-3 3zm3-10H5V5h10v4z", "Salvar", e -> saveCurrentTab());
 
-        Button saveBtn = new Button("Salvar");
-        saveBtn.getStyleClass().add("ghost-btn");
-        saveBtn.setOnAction(e -> saveCurrentTab());
-
-        Button homeBtn = new Button("In?cio");
-        homeBtn.getStyleClass().add("ghost-btn");
-        homeBtn.setOnAction(e -> openHomeTab());
-
-        Button settingsBtn = new Button("Config");
-        settingsBtn.getStyleClass().add("ghost-btn");
-        settingsBtn.setOnAction(e -> toggleSettings());
+        Button homeBtn = iconActionSvg("M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z", "Início", e -> openHomeTab());
 
         Label modelHint = new Label("Modelo:");
         modelHint.getStyleClass().add("muted");
@@ -342,7 +337,7 @@ public class IdeLlmDesktop extends Application {
 
         Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
 
-        ollamaLabel = new Label("Verificando conex?o...");
+        ollamaLabel = new Label("Verificando conexão...");
         ollamaLabel.getStyleClass().addAll("conn-pill", "conn-off");
 
         Button connectBtn = new Button("Conectar");
@@ -353,11 +348,11 @@ public class IdeLlmDesktop extends Application {
                 brand,
                 new Separator(Orientation.VERTICAL),
                 workspaceLabel,
-                openBtn, saveBtn, homeBtn,
+                saveBtn, homeBtn,
                 new Separator(Orientation.VERTICAL),
                 modelHint, modelValue,
                 sp,
-                ollamaLabel, connectBtn, settingsBtn);
+                ollamaLabel, connectBtn);
         top.setAlignment(Pos.CENTER_LEFT);
         top.getStyleClass().addAll("top-shell", "top-unified");
 
@@ -379,7 +374,7 @@ public class IdeLlmDesktop extends Application {
         if (terminalModal == null) {
             Label kicker = new Label("TERMINAL INTEGRADO");
             kicker.getStyleClass().add("panel-kicker");
-            Label title = new Label("Terminal & Console");
+            Label title = new Label("Terminal e Console");
             title.getStyleClass().add("panel-title");
             Label sub = new Label("Execute comandos do shell local no diret\u00f3rio do projeto. Sa\u00edda, problemas e logs aparecem nas abas ao lado.");
             sub.getStyleClass().add("panel-sub");
@@ -416,11 +411,12 @@ public class IdeLlmDesktop extends Application {
         rail.getStyleClass().add("activity-rail");
         rail.setAlignment(Pos.TOP_CENTER);
 
-        Button navExplorer = railBtn(railIcon("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"), "Explorer");
+        Button navExplorer = railBtn(railIcon("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"), "Explorador");
         Button navGit = railBtn(railIcon("M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4zm-4 0H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3z"), "Git");
         Button navProj = railBtn(railIcon("M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"), "Projetos");
         Button navTerm = railBtn(railIcon("M7 6L5.6 7.4L9.2 11L5.6 14.6L7 16L12 11ZM13 15h7v2h-7z"), "Terminal");
         Button navIntel = railBtn(railIcon("M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"), "Intelig\u00eancia do Projeto");
+        Button navKb = railBtn(railIcon("M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"), "Base de Conhecimento (NCI)");
         Region grow = new Region(); VBox.setVgrow(grow, Priority.ALWAYS);
         Button navSettings = railBtn(railIcon("M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"), "Configura\u00e7\u00f5es");
 
@@ -429,9 +425,10 @@ public class IdeLlmDesktop extends Application {
         navProj.setOnAction(e -> toggleSidePanel("projects"));
         navTerm.setOnAction(e -> showBottomDock());
         navIntel.setOnAction(e -> showIntelligenceModal());
+        navKb.setOnAction(e -> openKnowledgeBaseTab());
         navSettings.setOnAction(e -> toggleSidePanel("settings"));
 
-        rail.getChildren().addAll(navExplorer, navGit, navProj, navTerm, navIntel, grow, navSettings);
+        rail.getChildren().addAll(navExplorer, navGit, navProj, navTerm, navIntel, navKb, grow, navSettings);
         // store refs by userData
         navExplorer.setUserData("explorer");
         navGit.setUserData("git");
@@ -516,7 +513,11 @@ public class IdeLlmDesktop extends Application {
         if (sidePanelStack == null) return;
         boolean wasVisible = sidePanelStack.isVisible() && sidePanelStack.isManaged();
         if (mainSplit != null && !visible && wasVisible) {
-            try { if (mainSplit.getDividerPositions().length > 0) lastExplorerDividerPos = mainSplit.getDividerPositions()[0]; } catch (Exception ignored) {}
+            try {
+                double[] pos = mainSplit.getDividerPositions();
+                if (pos.length > 0) lastExplorerDividerPos = pos[0];
+                if (pos.length > 1) lastChatDividerPos = pos[1];
+            } catch (Exception ignored) {}
         }
         sidePanelStack.setVisible(visible);
         sidePanelStack.setManaged(visible);
@@ -524,13 +525,31 @@ public class IdeLlmDesktop extends Application {
         sidePanelStack.setPrefWidth(visible ? Region.USE_COMPUTED_SIZE : 0);
         if (mainSplit != null) {
             if (visible && !wasVisible) {
-                mainSplit.setDividerPositions(lastExplorerDividerPos, 0.74);
+                // preserva a largura atual do chat (pode ter sido ajustada com o explorador recolhido)
+                double[] cur = mainSplit.getDividerPositions();
+                double chatPos = cur.length > 1 ? cur[1] : lastChatDividerPos;
+                mainSplit.setDividerPositions(lastExplorerDividerPos, chatPos);
             } else if (!visible && wasVisible) {
-                mainSplit.setDividerPositions(0.04, 0.74); // deixa so a rail
+                // mantém a largura do chat; só recolhe o explorador até a rail
+                mainSplit.setDividerPositions(0.04, lastChatDividerPos);
             }
         }
         if (sidePanelStack.getParent() != null) sidePanelStack.getParent().requestLayout();
         if (rootShell != null) rootShell.requestLayout();
+    }
+
+    private void applyPaneCard(Node pane) {
+        if (pane == null) return;
+        pane.getStyleClass().add("pane-card");
+        if (pane instanceof Region) {
+            Region r = (Region) pane;
+            Rectangle clip = new Rectangle();
+            clip.setArcWidth(24);
+            clip.setArcHeight(24);
+            clip.widthProperty().bind(r.widthProperty());
+            clip.heightProperty().bind(r.heightProperty());
+            r.setClip(clip);
+        }
     }
 
     private void setPanelVisible(VBox panel, boolean v) { panel.setVisible(v); panel.setManaged(v); }
@@ -583,20 +602,20 @@ public class IdeLlmDesktop extends Application {
         intelDeps.getStyleClass().add("ghost-btn");
         intelDeps.setTooltip(new Tooltip("Mostrar dependências do projeto"));
         intelDeps.setOnAction(e -> showDependencies());
-        Button intelDocs = new Button("Gerar docs");
+        Button intelDocs = new Button("Gerar documentação");
         intelDocs.getStyleClass().add("ghost-btn");
-        intelDocs.setTooltip(new Tooltip("Gerar documentação da Knowledge Base"));
+        intelDocs.setTooltip(new Tooltip("Gerar documentação da base de conhecimento"));
         intelDocs.setOnAction(e -> generateKnowledgeBaseDocs());
         Button intelInsight = new Button("Insight");
         intelInsight.getStyleClass().add("ghost-btn");
         intelInsight.setTooltip(new Tooltip("Gerar insight sobre código selecionado"));
         intelInsight.setOnAction(e -> runCodeInsight());
-        Button intelAsk = new Button("Ask Projeto");
+        Button intelAsk = new Button("Perguntar ao Projeto");
         intelAsk.getStyleClass().add("ghost-btn");
         intelAsk.setTooltip(new Tooltip("Fazer pergunta ao projeto inteiro"));
         intelAsk.setOnAction(e -> askProjectFromPrompt());
 
-        final CheckBox insightToggle = new CheckBox("Auto Insight");
+        final CheckBox insightToggle = new CheckBox("Insight automático");
         insightToggle.setSelected(false);
         insightToggle.getStyleClass().add("muted");
         insightToggle.setTooltip(new Tooltip("Gera insight automaticamente para a sele\u00e7\u00e3o (Ctrl+I)"));
@@ -605,15 +624,15 @@ public class IdeLlmDesktop extends Application {
 
         Region toolbarSpacer = new Region();
         HBox.setHgrow(toolbarSpacer, Priority.ALWAYS);
-        Button intelKb = new Button("Knowledge Base");
+        Button intelKb = new Button("Base de Conhecimento");
         intelKb.getStyleClass().add("ghost-btn");
-        intelKb.setTooltip(new Tooltip("Abrir Knowledge Base (NCI)"));
+        intelKb.setTooltip(new Tooltip("Abrir base de conhecimento (NCI)"));
         intelKb.setOnAction(e -> openKnowledgeBaseTab());
         Button intelNciScan = new Button("Analisar NCI");
         intelNciScan.getStyleClass().add("ghost-btn");
         intelNciScan.setTooltip(new Tooltip("Executar análise completa do projeto"));
         intelNciScan.setOnAction(e -> scanAndGenerateNciDocs());
-        Button intelNciDocs = new Button("Docs NCI");
+        Button intelNciDocs = new Button("Documentação NCI");
         intelNciDocs.getStyleClass().add("ghost-btn");
         intelNciDocs.setTooltip(new Tooltip("Gerar documentação NCI"));
         intelNciDocs.setOnAction(e -> generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected()));
@@ -680,7 +699,7 @@ public class IdeLlmDesktop extends Application {
     }
 
     private VBox buildExplorerPanel() {
-        Label kicker = new Label("WORKSPACE");
+        Label kicker = new Label("ESPAÇO DE TRABALHO");
         kicker.getStyleClass().add("panel-kicker");
         Label title = new Label("Explorador");
         title.getStyleClass().add("panel-title");
@@ -692,7 +711,7 @@ public class IdeLlmDesktop extends Application {
         Button newFile = iconActionSvg("M9 3h2v4h4v2h-4v4H9V9H5V7h4z", "Novo arquivo", e -> createNewFile());
         Button newFolder = iconActionSvg("M2 4h4l1.2 1.5H14V13H2V4zm1.2 2.8V11.8h9.6V6.8H2.2z", "Nova pasta", e -> createNewFolder());
         Button refresh = iconActionSvg("M12.8 7.2A4.9 4.9 0 1 0 12 11l1.2 1.2A6.5 6.5 0 1 1 14.4 6.6V4h-1.6v3.2z", "Atualizar workspace", e -> refreshWorkspace());
-        Button knowledge = iconActionSvg("M4 5.5A2.5 2.5 0 0 1 6.5 3H19a1 1 0 0 1 1 1v14.5a.5.5 0 0 1-.8.4A6.6 6.6 0 0 0 14 18H6.5A2.5 2.5 0 0 1 4 15.5z", "Knowledge Base (NCI)", e -> openKnowledgeBaseTab());
+        Button knowledge = iconActionSvg("M4 5.5A2.5 2.5 0 0 1 6.5 3H19a1 1 0 0 1 1 1v14.5a.5.5 0 0 1-.8.4A6.6 6.6 0 0 0 14 18H6.5A2.5 2.5 0 0 1 4 15.5z", "Base de Conhecimento (NCI)", e -> openKnowledgeBaseTab());
         knowledge.getStyleClass().add("kb-entry-btn");
         HBox actions = new HBox(6, newFile, newFolder, refresh, knowledge);
         actions.setAlignment(Pos.TOP_RIGHT);
@@ -1085,10 +1104,10 @@ public class IdeLlmDesktop extends Application {
     private void askProjectFromPrompt() {
         final String q = promptArea.getText() == null ? "" : promptArea.getText().trim();
         if (q.isEmpty()) {
-            showInfo("Digite uma pergunta no prompt do chat e clique em Ask Projeto.");
+            showInfo("Digite uma pergunta no prompt do chat e clique em Perguntar ao Projeto.");
             return;
         }
-        addUserMessage("[Ask Projeto] " + q);
+        addUserMessage("[Perguntar ao Projeto] " + q);
         promptArea.clear();
         showStreamingAssistant();
         runAsync("Perguntando ao projeto...", new Task<String>() {
@@ -1106,10 +1125,10 @@ public class IdeLlmDesktop extends Application {
                 msg.append("\n\nReferencias (indice):\n").append(refsText);
             }
             addAssistantMessage(msg.toString(), extractCommandsFromText(msg.toString()));
-            status("Ask Projeto concluido");
+            status("Pergunta ao projeto concluída");
         }, err -> {
             removeStreamingRowIfAny();
-            showError("Erro no Ask Projeto", err.getMessage());
+            showError("Erro ao perguntar ao projeto", err.getMessage());
         });
     }
 
@@ -1164,12 +1183,11 @@ public class IdeLlmDesktop extends Application {
 
     // Constrói o conteúdo do modal Knowledge Base (reutilizado)
     private VBox buildKnowledgeBaseModalContent() {
-        VBox modalContent = new VBox(10);
+        VBox modalContent = new VBox();
         modalContent.getStyleClass().add("kb-root");
-        modalContent.getChildren().addAll(
-            buildKnowledgeBar(),
-            buildKnowledgeBaseView()
-        );
+        Node view = buildKnowledgeBaseView();
+        VBox.setVgrow(view, Priority.ALWAYS);
+        modalContent.getChildren().add(view);
         return modalContent;
     }
 
@@ -1183,7 +1201,7 @@ public class IdeLlmDesktop extends Application {
             return;
         }
         kbModalStage = new Stage();
-        kbModalStage.setTitle("Knowledge Base - NCI");
+        kbModalStage.setTitle("Base de Conhecimento - NCI");
         kbModalStage.setMaximized(true);
         kbModalStage.initOwner(editorTabs.getScene().getWindow());
         kbModalStage.setOnHiding(e -> kbModalStage = null);
@@ -1201,163 +1219,10 @@ public class IdeLlmDesktop extends Application {
         kbModalStage.show();
     }
 
-    private Node buildKnowledgeBar() {
-        Label kicker = new Label("NCI / NOCTURNE CODE INTELLIGENCE");
-        kicker.getStyleClass().add("panel-kicker");
-        Label title = new Label("Knowledge Base");
-        title.getStyleClass().add("panel-title");
-        VBox titles = new VBox(2, kicker, title);
-
-        Button closeBtn = new Button("×");
-        closeBtn.getStyleClass().add("close-btn");
-        closeBtn.setOnAction(e -> kbModalStage.hide());
-
-        Button scanBtn = new Button("Analisar + gerar");
-        scanBtn.getStyleClass().add("primary-cta");
-        scanBtn.setOnAction(e -> scanAndGenerateNciDocs());
-        Button genBtn = new Button("Gerar docs");
-        genBtn.getStyleClass().add("ghost-btn");
-        genBtn.setOnAction(e -> generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected()));
-        Button cancelBtn = new Button("Cancelar");
-        cancelBtn.getStyleClass().add("ghost-btn");
-        cancelBtn.setOnAction(e -> cancelNciOperation());
-        Button refreshBtn = new Button("Atualizar");
-        refreshBtn.getStyleClass().add("ghost-btn");
-        refreshBtn.setOnAction(e -> { refreshKbTree(); nciDocsStatus(); });
-        HBox actions = new HBox(8, closeBtn, scanBtn, genBtn, cancelBtn, refreshBtn);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-
-        kbAiToggle = new CheckBox("Usar IA (Ollama)");
-        kbAiToggle.setSelected(false);
-        kbAiToggle.setTooltip(new Tooltip("Gera explicações por arquivo. Requer nci.ai.enabled=true no backend."));
-        kbAiToggle.getStyleClass().add("muted");
-
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        HBox topRow = new HBox(10, titles, spacer, actions, kbAiToggle);
-        topRow.setAlignment(Pos.CENTER_LEFT);
-
-        kbStatusLabel = new Label("Knowledge Base pronta");
-        kbStatusLabel.getStyleClass().add("kb-status");
-        kbProgress = new ProgressBar(-1);
-        kbProgress.setMaxWidth(Double.MAX_VALUE);
-        kbProgress.setVisible(false);
-        kbProgress.setManaged(false);
-        HBox statusRow = new HBox(10, kbStatusLabel, kbProgress);
-        statusRow.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(kbProgress, Priority.ALWAYS);
-        statusRow.getStyleClass().add("kb-status-row");
-
-        kbSearchField = new TextField();
-        kbSearchField.setPromptText("Buscar documento, arquivo, método ou variável...");
-        kbSearchField.setMaxWidth(Double.MAX_VALUE);
-        kbSearchField.textProperty().addListener((obs, o, n) -> {
-            final String q = n == null ? "" : n.trim();
-            Timeline old = (Timeline) kbSearchField.getProperties().get("kbDebounce");
-            if (old != null) old.stop();
-            Timeline debounce = new Timeline(new KeyFrame(Duration.millis(300), ev -> searchKnowledge(q)));
-            debounce.setCycleCount(1);
-            kbSearchField.getProperties().put("kbDebounce", debounce);
-            debounce.play();
-        });
-        kbSearchField.setOnAction(e -> searchKnowledge(kbSearchField.getText()));
-
-        // Filtro por categoria
-        ToggleGroup catGroup = new ToggleGroup();
-        RadioButton rbAnalysis = new RadioButton("Analysis");
-        rbAnalysis.setToggleGroup(catGroup);
-        rbAnalysis.setUserData("analysis");
-        rbAnalysis.setSelected(true);
-        rbAnalysis.setOnAction(e -> { kbSearchByCategory = "analysis".equals(rbAnalysis.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
-        RadioButton rbFiles = new RadioButton("Files");
-        rbFiles.setToggleGroup(catGroup);
-        rbFiles.setUserData("files");
-        rbFiles.setOnAction(e -> { kbSearchByCategory = "files".equals(rbFiles.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
-        RadioButton rbDiags = new RadioButton("Diagrams");
-        rbDiags.setToggleGroup(catGroup);
-        rbDiags.setUserData("diagrams");
-        rbDiags.setOnAction(e -> { kbSearchByCategory = "diagrams".equals(rbDiags.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
-        RadioButton rbDatabase = new RadioButton("Database");
-        rbDatabase.setToggleGroup(catGroup);
-        rbDatabase.setUserData("database");
-        rbDatabase.setOnAction(e -> { kbSearchByCategory = "database".equals(rbDatabase.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
-        HBox catBar = new HBox(6, rbAnalysis, rbFiles, rbDiags, rbDatabase);
-        catBar.setAlignment(Pos.CENTER_LEFT);
-        catBar.setVisible(false);
-
-        kbTree = new TreeView<NciDocEntry>();
-        kbTree.getStyleClass().add("kb-tree");
-        kbTree.setShowRoot(false);
-        kbTree.setCellFactory(tv -> new TreeCell<NciDocEntry>() {
-            @Override protected void updateItem(NciDocEntry item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) { setText(null); setGraphic(null); return; }
-                String display = item.label;
-                if (kbShowMetadata) {
-                    if (!"".equals(item.confidence)) display += " [" + item.confidence + "]";
-                    if (item.stale) display += " (obsoleto)";
-                    if (item.aiEnhanced) display += " ✦";
-                } else {
-                    display += (item.stale ? "  (obsoleto)" : "") + (item.aiEnhanced ? "  ✦" : "");
-                }
-                setText(display);
-                getStyleClass().removeAll("kb-cell-dir", "kb-cell-doc", "kb-cell-symbol", "kb-cell-stale");
-                if ("directory".equals(item.kind) || "root".equals(item.kind)) getStyleClass().add("kb-cell-dir");
-                else if ("symbol".equals(item.kind)) getStyleClass().add("kb-cell-symbol");
-                else getStyleClass().add("kb-cell-doc");
-                if (item.stale) getStyleClass().add("kb-cell-stale");
-            }
-        });
-        kbTree.setOnMouseClicked(e -> {
-            if (e.getClickCount() < 2) return;
-            TreeItem<NciDocEntry> sel = kbTree.getSelectionModel().getSelectedItem();
-            if (sel == null || sel.getValue() == null) return;
-            NciDocEntry d = sel.getValue();
-            if ("symbol".equals(d.kind)) {
-                if (d.source != null && !d.source.isEmpty()) openFileInEditorAtLine(d.source, d.line > 0 ? d.line : 1);
-            } else if (!"directory".equals(d.kind) && !"root".equals(d.kind) && !"empty".equals(d.kind)) {
-                loadKbDoc(d.path);
-            }
-        });
-        VBox left = new VBox(8, kbSearchField, catBar, kbTree);
-        VBox.setVgrow(kbTree, Priority.ALWAYS);
-        left.getStyleClass().add("kb-left");
-
-        kbDocPathLabel = new Label("(nenhum documento)");
-        kbDocPathLabel.getStyleClass().add("kb-doc-path");
-        Button openSource = new Button("Abrir origem");
-        openSource.getStyleClass().add("ghost-btn");
-        openSource.setOnAction(e -> openKbSource());
-        Region docSp = new Region();
-        HBox.setHgrow(docSp, Priority.ALWAYS);
-        HBox docHeader = new HBox(8, kbDocPathLabel, docSp, openSource);
-        docHeader.setAlignment(Pos.CENTER_LEFT);
-        docHeader.getStyleClass().add("kb-doc-header");
-
-        kbContent = new VBox(10);
-        kbContent.getStyleClass().add("md-root");
-        kbScroll = new ScrollPane(kbContent);
-        kbScroll.setFitToWidth(true);
-        kbScroll.getStyleClass().add("kb-scroll");
-        VBox.setVgrow(kbScroll, Priority.ALWAYS);
-        BorderPane right = new BorderPane(kbScroll);
-        right.setTop(docHeader);
-
-        SplitPane split = new SplitPane(left, right);
-        split.setDividerPositions(0.26);
-        VBox.setVgrow(split, Priority.ALWAYS);
-
-        VBox root = new VBox(10, topRow, statusRow, split);
-        root.setPadding(new Insets(14));
-        VBox.setVgrow(split, Priority.ALWAYS);
-        root.getStyleClass().add("kb-root");
-        return root;
-    }
-
     private Node buildKnowledgeBaseView() {
-        Label kicker = new Label("NCI / NOCTURNE CODE INTELLIGENCE");
+        Label kicker = new Label("NCI / INTELIGÊNCIA DE CÓDIGO NOCTURNE");
         kicker.getStyleClass().add("panel-kicker");
-        Label title = new Label("Knowledge Base");
+        Label title = new Label("Base de Conhecimento");
         title.getStyleClass().add("panel-title");
         VBox titles = new VBox(2, kicker, title);
 
@@ -1369,7 +1234,7 @@ public class IdeLlmDesktop extends Application {
         Button scanBtn = new Button("Analisar + gerar");
         scanBtn.getStyleClass().add("primary-cta");
         scanBtn.setOnAction(e -> scanAndGenerateNciDocs());
-        Button genBtn = new Button("Gerar docs");
+        Button genBtn = new Button("Gerar documentação");
         genBtn.getStyleClass().add("ghost-btn");
         genBtn.setOnAction(e -> generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected()));
         Button cancelBtn = new Button("Cancelar");
@@ -1384,7 +1249,11 @@ public class IdeLlmDesktop extends Application {
         Button nextBtn = new Button(">");
         nextBtn.getStyleClass().add("nav-btn");
         nextBtn.setOnAction(e -> navigateKbHistory(1));
-        HBox actions = new HBox(8, prevBtn, nextBtn, scanBtn, genBtn, cancelBtn, refreshBtn);
+        Button closeBtn = new Button("\u00d7");
+        closeBtn.getStyleClass().add("close-btn");
+        closeBtn.setTooltip(new Tooltip("Fechar base de conhecimento"));
+        closeBtn.setOnAction(e -> { if (kbModalStage != null) kbModalStage.hide(); });
+        HBox actions = new HBox(8, prevBtn, nextBtn, scanBtn, genBtn, cancelBtn, refreshBtn, closeBtn);
         actions.setAlignment(Pos.CENTER_RIGHT);
 
         kbAiToggle = new CheckBox("Usar IA (Ollama)");
@@ -1397,7 +1266,7 @@ public class IdeLlmDesktop extends Application {
         HBox topRow = new HBox(10, titles, spacer, actions, kbAiToggle);
         topRow.setAlignment(Pos.CENTER_LEFT);
 
-        kbStatusLabel = new Label("Knowledge Base pronta");
+        kbStatusLabel = new Label("Base de conhecimento pronta");
         kbStatusLabel.getStyleClass().add("kb-status");
         kbProgress = new ProgressBar(-1);
         kbProgress.setMaxWidth(Double.MAX_VALUE);
@@ -1424,20 +1293,20 @@ public class IdeLlmDesktop extends Application {
 
         // Filtro por categoria
         ToggleGroup catGroup = new ToggleGroup();
-        RadioButton rbAnalysis = new RadioButton("Analysis");
+        RadioButton rbAnalysis = new RadioButton("Análise");
         rbAnalysis.setToggleGroup(catGroup);
         rbAnalysis.setUserData("analysis");
         rbAnalysis.setSelected(true);
         rbAnalysis.setOnAction(e -> { kbSearchByCategory = "analysis".equals(rbAnalysis.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
-        RadioButton rbFiles = new RadioButton("Files");
+        RadioButton rbFiles = new RadioButton("Arquivos");
         rbFiles.setToggleGroup(catGroup);
         rbFiles.setUserData("files");
         rbFiles.setOnAction(e -> { kbSearchByCategory = "files".equals(rbFiles.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
-        RadioButton rbDiags = new RadioButton("Diagrams");
+        RadioButton rbDiags = new RadioButton("Diagramas");
         rbDiags.setToggleGroup(catGroup);
         rbDiags.setUserData("diagrams");
         rbDiags.setOnAction(e -> { kbSearchByCategory = "diagrams".equals(rbDiags.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
-        RadioButton rbDatabase = new RadioButton("Database");
+        RadioButton rbDatabase = new RadioButton("Banco de dados");
         rbDatabase.setToggleGroup(catGroup);
         rbDatabase.setUserData("database");
         rbDatabase.setOnAction(e -> { kbSearchByCategory = "database".equals(rbDatabase.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
@@ -1479,7 +1348,21 @@ public class IdeLlmDesktop extends Application {
                 loadKbDoc(d.path);
             }
         });
-        VBox left = new VBox(8, kbSearchField, catBar, kbTree);
+        kbTree.setMaxHeight(Double.MAX_VALUE);
+        kbTree.setMinHeight(120);
+
+        Button expandAll = new Button("Expandir tudo");
+        expandAll.getStyleClass().addAll("ghost-btn", "small-btn");
+        expandAll.setTooltip(new Tooltip("Expandir todos os grupos da árvore"));
+        expandAll.setOnAction(e -> setKbTreeExpanded(true));
+        Button collapseAll = new Button("Recolher tudo");
+        collapseAll.getStyleClass().addAll("ghost-btn", "small-btn");
+        collapseAll.setTooltip(new Tooltip("Recolher todos os grupos da árvore"));
+        collapseAll.setOnAction(e -> setKbTreeExpanded(false));
+        HBox treeTools = new HBox(6, expandAll, collapseAll);
+        treeTools.setAlignment(Pos.CENTER_LEFT);
+
+        VBox left = new VBox(8, kbSearchField, catBar, treeTools, kbTree);
         VBox.setVgrow(kbTree, Priority.ALWAYS);
         left.getStyleClass().add("kb-left");
 
@@ -1502,16 +1385,32 @@ public class IdeLlmDesktop extends Application {
         VBox.setVgrow(kbScroll, Priority.ALWAYS);
         BorderPane right = new BorderPane(kbScroll);
         right.setTop(docHeader);
+        right.getStyleClass().add("kb-viewer");
 
         SplitPane split = new SplitPane(left, right);
-        split.setDividerPositions(0.26);
+        split.setDividerPositions(0.3);
+        split.getStyleClass().add("kb-split");
+        left.setMinWidth(220);
+        right.setMinWidth(320);
         VBox.setVgrow(split, Priority.ALWAYS);
 
-        VBox root = new VBox(10, topRow, statusRow, split);
-        root.setPadding(new Insets(14));
+        HBox crumbRow = new HBox(8, kbBreadcrumb);
+        crumbRow.setAlignment(Pos.CENTER_LEFT);
+        crumbRow.getStyleClass().add("kb-status-row");
+
+        VBox root = new VBox(10, topRow, statusRow, crumbRow, split);
+        root.setPadding(new Insets(16, 16, 16, 16));
         VBox.setVgrow(split, Priority.ALWAYS);
         root.getStyleClass().add("kb-root");
         return root;
+    }
+
+    /** Expande ou recolhe todos os grupos da árvore da base de conhecimento. */
+    private void setKbTreeExpanded(boolean expanded) {
+        if (kbTree == null || kbTree.getRoot() == null) return;
+        for (TreeItem<NciDocEntry> group : kbTree.getRoot().getChildren()) {
+            group.setExpanded(expanded);
+        }
     }
 
     private void refreshKbTree() {
@@ -1532,7 +1431,7 @@ public class IdeLlmDesktop extends Application {
         if (kbTree == null) return;
         String q = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
         TreeItem<NciDocEntry> root = new TreeItem<NciDocEntry>(
-                new NciDocEntry("Knowledge Base", "root", "", "", false, false));
+                new NciDocEntry("Base de Conhecimento", "root", "", "", false, false));
         root.setExpanded(true);
         Map<String, TreeItem<NciDocEntry>> dirs = new LinkedHashMap<String, TreeItem<NciDocEntry>>();
         for (NciDocEntry d : kbDocs) {
@@ -1541,7 +1440,9 @@ public class IdeLlmDesktop extends Application {
             String dir = d.path.contains("/") ? d.path.substring(0, d.path.lastIndexOf('/')) : "(raiz)";
             TreeItem<NciDocEntry> group = dirs.get(dir);
             if (group == null) {
-                group = new TreeItem<NciDocEntry>(new NciDocEntry(dir, "directory", "", "", false, false));
+                NciDocEntry groupEntry = new NciDocEntry(dir, "directory", "", "", false, false);
+                groupEntry.label = kbDirLabel(dir);
+                group = new TreeItem<NciDocEntry>(groupEntry);
                 group.setExpanded(true);
                 dirs.put(dir, group);
                 root.getChildren().add(group);
@@ -1554,6 +1455,21 @@ public class IdeLlmDesktop extends Application {
                     new NciDocEntry("Nenhum documento encontrado", "empty", "", "", false, false)));
         }
         kbTree.setRoot(root);
+    }
+
+    /** Nome em pt-BR para os agrupamentos da árvore da base de conhecimento (os caminhos reais não mudam). */
+    private static String kbDirLabel(String dir) {
+        if (dir == null || dir.isEmpty()) return "(raiz)";
+        String d = dir.replace('\\', '/');
+        if (d.equals("(raiz)")) return "(raiz)";
+        if (d.equals("analysis") || d.startsWith("analysis/")) return "Análise" + d.substring("analysis".length());
+        if (d.equals("files")) return "Arquivos";
+        if (d.startsWith("files/")) return "Arquivos/" + d.substring("files/".length());
+        if (d.equals("diagrams") || d.startsWith("diagrams/")) return "Diagramas" + d.substring("diagrams".length());
+        if (d.equals("database") || d.startsWith("database/")) return "Banco de dados" + d.substring("database".length());
+        if (d.equals("symbols") || d.startsWith("symbols/")) return "Símbolos" + d.substring("symbols".length());
+        if (d.equals("index") || d.startsWith("index/")) return "Índice" + d.substring("index".length());
+        return d;
     }
 
     private void searchKnowledge(String q) {
@@ -1579,13 +1495,19 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void loadKbDoc(final String path) {
+        loadKbDoc(path, true);
+    }
+
+    private void loadKbDoc(final String path, boolean recordHistory) {
         if (path == null || path.trim().isEmpty()) return;
-        // register in history
         kbCurrentPath = path;
-        kbHistoryPaths.add(path);
-        kbCurrentIndex = kbHistoryPaths.size() - 1;
-        // update breadcrumb
-        kbBreadcrumb.setText("Histórico posição " + (kbCurrentIndex + 1) + " de " + kbHistoryPaths.size() + ": " + (path != null ? path : ""));
+        if (recordHistory) {
+            kbHistoryPaths.add(path);
+            kbCurrentIndex = kbHistoryPaths.size() - 1;
+        }
+        if (kbBreadcrumb != null) {
+            kbBreadcrumb.setText("Histórico " + (kbCurrentIndex + 1) + "/" + kbHistoryPaths.size() + " · " + path);
+        }
         final String safe = path.replace('\\', '/').trim();
         if (kbDocPathLabel != null) kbDocPathLabel.setText(safe);
         if (kbContent != null) kbContent.getChildren().setAll(new Label("Carregando " + safe + "..."));
@@ -1631,14 +1553,9 @@ public class IdeLlmDesktop extends Application {
         // bounds check
         if (kbCurrentIndex < 0) kbCurrentIndex = 0;
         if (kbCurrentIndex >= kbDocs.size()) kbCurrentIndex = kbDocs.size() - 1;
-        // update breadcrumb
         NciDocEntry entry = kbDocs.get(kbCurrentIndex);
-        String target = entry != null ? entry.path : "";
-        kbBreadcrumb.setText("Histórico posição " + (kbCurrentIndex + 1) + " de " + kbDocs.size() + ": " + (target != null ? target : ""));
-        // load the doc at kbCurrentIndex
-        if (kbCurrentIndex >= 0 && kbCurrentIndex < kbDocs.size()) {
-            loadKbDoc(entry.path);
-        }
+        if (entry == null) return;
+        loadKbDoc(entry.path, false);
     }
 
     private void setKbBusy(boolean busy, String msg) {
@@ -1914,8 +1831,8 @@ public class IdeLlmDesktop extends Application {
 
         GridPane grid = new GridPane();
         grid.setHgap(10); grid.setVgap(10);
-        grid.add(new Label("API base"), 0, 0); grid.add(apiBaseField, 1, 0);
-        grid.add(new Label("API key"), 0, 1); grid.add(apiKeyField, 1, 1);
+        grid.add(new Label("URL da API"), 0, 0); grid.add(apiBaseField, 1, 0);
+        grid.add(new Label("Chave da API"), 0, 1); grid.add(apiKeyField, 1, 1);
         grid.add(new Label("Modelo"), 0, 2); grid.add(modelBox, 1, 2);
         grid.add(new Label("Idioma da IA"), 0, 3); grid.add(languageBox, 1, 3);
         GridPane.setHgrow(apiBaseField, Priority.ALWAYS);
@@ -1984,13 +1901,13 @@ public class IdeLlmDesktop extends Application {
         if (aiPanel == null) aiPanel = buildAiPanel();
         if (!mainSplit.getItems().contains(aiPanel)) {
             mainSplit.getItems().add(aiPanel);
-            mainSplit.setDividerPositions(0.20, 0.74);
+            mainSplit.setDividerPositions(lastExplorerDividerPos, lastChatDividerPos);
             SplitPane.setResizableWithParent(aiPanel, Boolean.FALSE);
         }
     }
 
     private VBox buildAiPanel() {
-        Label kicker = new Label("ASSISTENTE DE CODIGO");
+        Label kicker = new Label("ASSISTENTE DE CÓDIGO");
         kicker.getStyleClass().add("panel-kicker");
         Label title = new Label("Inteligencia de codigo");
         title.getStyleClass().add("ai-title");
@@ -2383,7 +2300,7 @@ public class IdeLlmDesktop extends Application {
         Menu view = new Menu("Exibir");
         MenuItem miHome = new MenuItem("Início");
         miHome.setOnAction(e -> openHomeTab());
-        MenuItem miExplorer = new MenuItem("Explorer");
+        MenuItem miExplorer = new MenuItem("Explorador");
         miExplorer.setOnAction(e -> showSidePanel("explorer"));
         MenuItem miTerminal = new MenuItem("Terminal");
         miTerminal.setOnAction(e -> { showBottomDock(); terminalInput.requestFocus(); });
@@ -2602,8 +2519,8 @@ public class IdeLlmDesktop extends Application {
         MenuItem copyPath = new MenuItem("Copiar caminho"); copyPath.setOnAction(e -> { TreeItem<ExplorerEntry> s = tree.getSelectionModel().getSelectedItem(); if (s!=null) copyToClipboard(treePath(s)); });
         MenuItem fav = new MenuItem("Favoritar / Remover favorito"); fav.setOnAction(e -> { TreeItem<ExplorerEntry> s = tree.getSelectionModel().getSelectedItem(); if (s!=null && s.getValue()!=null && !"directory".equals(s.getValue().type)){ String p=treePath(s); if(p!=null && !p.isEmpty()) toggleFavorite(p);} });
         MenuItem refresh = new MenuItem("Atualizar"); refresh.setOnAction(e -> refreshWorkspace());
-        MenuItem kb = new MenuItem("Knowledge Base (NCI)"); kb.setOnAction(e -> openKnowledgeBaseTab());
-        MenuItem kbScan = new MenuItem("Analisar com NCI e gerar docs"); kbScan.setOnAction(e -> scanAndGenerateNciDocs());
+        MenuItem kb = new MenuItem("Base de Conhecimento (NCI)"); kb.setOnAction(e -> openKnowledgeBaseTab());
+        MenuItem kbScan = new MenuItem("Analisar com NCI e gerar documentação"); kbScan.setOnAction(e -> scanAndGenerateNciDocs());
         menu.getItems().addAll(open, rename, del, copyPath, fav, new SeparatorMenuItem(), refresh,
                 new SeparatorMenuItem(), kb, kbScan);
         tree.setContextMenu(menu);
@@ -2934,6 +2851,46 @@ public class IdeLlmDesktop extends Application {
         for (TreeItem<ExplorerEntry> ch : node.getChildren()) restoreExpandedExplorerPaths(ch, expanded);
     }
 
+    /** Impressão digital do conteúdo do workspace para detectar mudanças reais. */
+    private static String workspaceFingerprint(List<WorkspaceItemDto> items) {
+        StringBuilder sb = new StringBuilder();
+        if (items != null) {
+            for (WorkspaceItemDto it : items) {
+                if (it == null) continue;
+                sb.append(it.path).append('|').append(it.type).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    /** Posição vertical atual do Explorador; -1 quando indisponível. */
+    private double explorerScrollPos() {
+        try {
+            Node n = explorer.lookup(".scroll-bar:vertical");
+            if (n instanceof ScrollBar) return ((ScrollBar) n).getValue();
+        } catch (Exception ignored) {}
+        return -1;
+    }
+
+    /** Restaura a posição vertical do Explorador após reconstruir a árvore (evita saltar ao topo). */
+    private void restoreExplorerScroll(final double pos) {
+        if (pos <= 0) return;
+        Platform.runLater(new Runnable() {
+            @Override public void run() {
+                try {
+                    Node n = explorer.lookup(".scroll-bar:vertical");
+                    if (n instanceof ScrollBar) {
+                        final ScrollBar bar = (ScrollBar) n;
+                        bar.setValue(pos);
+                        Platform.runLater(new Runnable() {
+                            @Override public void run() { bar.setValue(pos); }
+                        });
+                    }
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
 
     private void bootstrapWorkspaceAndTerminal() {
         // Descobre o workspace atual do backend antes de abrir o terminal,
@@ -2978,6 +2935,13 @@ public class IdeLlmDesktop extends Application {
                 }
                 items = filtered;
             }
+            // Evita reconstruir a árvore (e perder rolagem/expansão) quando o conteúdo não mudou.
+            String fp = workspaceFingerprint(items);
+            if (silent && fp.equals(lastWorkspaceFingerprint) && explorer != null && explorer.getRoot() != null) {
+                workspaceRefreshInFlight = false;
+                return;
+            }
+            lastWorkspaceFingerprint = fp;
             String rootName = "workspace";
             String rootPath = getCurrentWorkspaceRootCached();
             if (rootPath != null && !rootPath.isEmpty()) {
@@ -3036,10 +3000,12 @@ public class IdeLlmDesktop extends Application {
                     parent = node;
                 }
             }
+            double scrollBefore = explorerScrollPos();
             java.util.Set<String> expanded = collectExpandedExplorerPaths();
             explorer.setRoot(root);
             restoreExpandedExplorerPaths(root, expanded);
             applyExplorerFilter();
+            restoreExplorerScroll(scrollBefore);
             log("[workspace] " + items.size() + " itens carregados.");
             if (!workspaceRefreshSilent) status(items.isEmpty() ? "Workspace aberto (vazio)" : "Workspace carregado (" + items.size() + " itens)");
             String wr = getCurrentWorkspaceRootCached();
