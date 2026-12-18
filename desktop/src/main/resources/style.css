@@ -45,6 +45,15 @@
     -fx-border-color: -c-line;
     -fx-border-width: 0 0 1 0;
 }
+.top-unified {
+    -fx-background-color: linear-gradient(to bottom, #12151a, -c-bg);
+    -fx-padding: 8 14 8 14;
+    -fx-min-height: 48px;
+}
+.top-unified .workspace-pill { -fx-padding: 6 12 6 12; }
+.top-unified .primary-cta { -fx-padding: 7 14 7 14; }
+.top-unified .ghost-btn { -fx-padding: 7 10 7 10; }
+.model-pill { -fx-cursor: default; -fx-text-fill: #d7dbe3; }
 .brand-bar {
     -fx-background-color: linear-gradient(to bottom, #12151a, -c-bg);
     -fx-padding: 12 18 10 18;
@@ -389,8 +398,9 @@
     -fx-background-radius: 12;
     -fx-border-color: -c-line;
     -fx-border-radius: 12;
-    -fx-padding: 10 12 10 12;
+    -fx-padding: 8 10 8 10;
 }
+.ai-header .ctx-card { -fx-min-width: 220px; }
 .ctx-icon {
     -fx-text-fill: -c-accent;
     -fx-font-family: "Consolas", "JetBrains Mono", monospace;
@@ -508,13 +518,15 @@
     -fx-padding: 12 14 12 14;
 }
 .msg-assistant {
-    -fx-background-color: transparent;
-    -fx-border-color: transparent;
-    -fx-border-width: 0;
-    -fx-padding: 6 4 6 4;
+    -fx-background-color: -c-panel;
+    -fx-background-radius: 14;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 14;
+    -fx-border-width: 1;
+    -fx-padding: 12 14 12 14;
 }
 .msg-error { -fx-background-color: rgba(248,113,113,0.08); -fx-border-color: rgba(248,113,113,0.28); -fx-border-width: 1; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 10 12 10 12; }
-.msg-typing { -fx-background-color: transparent; -fx-border-color: transparent; -fx-padding: 6 4 6 4; }
+.msg-typing { -fx-background-color: transparent; -fx-border-color: transparent; -fx-background-radius: 0; -fx-border-radius: 0; -fx-padding: 6 4 6 4; }
 .msg-body { -fx-text-fill: #e3e7ee; -fx-font-size: 13px; -fx-line-spacing: 2px; }
 .msg-author { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; -fx-font-weight: 800; }
 .msg-error .msg-author { -fx-text-fill: -c-err; }
@@ -536,8 +548,26 @@
     -fx-font-family: "Consolas", "JetBrains Mono", monospace;
     -fx-font-size: 11px;
 }
+/* inline code como "pilula" */
+.md-code-badge {
+    -fx-text-fill: -c-accent-hi;
+    -fx-font-family: "Consolas", "JetBrains Mono", monospace;
+    -fx-font-size: 11px;
+    -fx-background-color: rgba(245,200,76,0.10);
+    -fx-background-radius: 5;
+    -fx-border-color: rgba(245,200,76,0.22);
+    -fx-border-radius: 5;
+    -fx-padding: 1 5 1 5;
+}
 .md-bullet { -fx-fill: -c-accent; -fx-font-size: 12px; }
-.md-list { -fx-padding: 0 0 0 6; }
+.md-list { -fx-padding: 0 0 0 8; }
+/* cabecalhos: espaco e regra para separar secoes */
+.md-heading { -fx-padding: 8 0 2 0; }
+.md-heading-rule {
+    -fx-border-color: transparent transparent -c-line transparent;
+    -fx-border-width: 0 0 1 0;
+    -fx-padding: 6 0 8 0;
+}
 .md-h1 { -fx-fill: #f6f7f9; -fx-font-size: 18px; -fx-font-weight: 800; }
 .md-h2 { -fx-fill: -c-fg-strong; -fx-font-size: 15px; -fx-font-weight: 800; }
 .md-h3 { -fx-fill: #eceef2; -fx-font-size: 14px; -fx-font-weight: 800; }
@@ -808,3 +838,31 @@
 .intel-result-kind { -fx-fill: -c-accent; -fx-font-size: 10px; -fx-font-weight: 800; }
 .intel-result-name { -fx-fill: #e7e9ee; -fx-font-size: 12px; }
 .intel-result-hit { -fx-fill: -c-accent-hi; -fx-font-size: 12px; -fx-font-weight: 800; }
+
+/* ---- Knowledge Base (NCI) ---- */
+.kb-root { -fx-background-color: -c-bg; }
+.kb-entry-btn { -fx-background-color: -c-surface; }
+.kb-status { -fx-text-fill: -c-fg-faint; -fx-font-size: 11px; }
+.kb-status-row { -fx-padding: 0 0 4 0; }
+.kb-left { -fx-padding: 0 8 0 0; }
+.kb-tree {
+    -fx-background-color: -c-bg-deep;
+    -fx-control-inner-background: -c-bg-deep;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 10;
+    -fx-background-radius: 10;
+}
+.kb-tree .tree-cell { -fx-background-color: transparent; -fx-text-fill: #cfd4dd; -fx-padding: 5 8 5 8; }
+.kb-tree .tree-cell:filled:hover { -fx-background-color: -c-surface; }
+.kb-tree .tree-cell:filled:selected { -fx-background-color: #232833; -fx-text-fill: #ffffff; }
+.kb-cell-dir { -fx-font-weight: 700; -fx-text-fill: -c-accent; }
+.kb-cell-doc { -fx-font-size: 12px; }
+.kb-cell-symbol { -fx-font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace; -fx-font-size: 11px; }
+.kb-cell-stale { -fx-opacity: 0.55; }
+.kb-doc-header { -fx-padding: 0 0 8 0; }
+.kb-doc-path {
+    -fx-text-fill: -c-accent;
+    -fx-font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+    -fx-font-size: 11px;
+}
+.kb-scroll { -fx-background-color: transparent; -fx-padding: 0 10 0 0; }

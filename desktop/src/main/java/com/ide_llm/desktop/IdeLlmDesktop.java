@@ -49,6 +49,11 @@ public class IdeLlmDesktop extends Application {
         final WebView webView;
         final WebEngine engine;
         final String path;
+        final boolean markdown;
+        final StackPane stack;
+        final ScrollPane mdScroll;
+        final VBox mdBox;
+        final ToggleButton viewModeBtn;
         String lastText = "";
         volatile String originalText = "";
         volatile String currentText = "";
@@ -58,14 +63,56 @@ public class IdeLlmDesktop extends Application {
         volatile boolean ready = false;
         volatile boolean dirty = false;
         volatile int pendingLine = 0;
+        volatile boolean markdownPreviewMode = false;
 
-        EditorWidget(WebView webView, WebEngine engine, String path) {
+        EditorWidget(WebView webView, WebEngine engine, String path, boolean markdown,
+                     StackPane stack, ScrollPane mdScroll, VBox mdBox, ToggleButton viewModeBtn) {
             this.webView = webView;
             this.engine = engine;
             this.path = path;
+            this.markdown = markdown;
+            this.stack = stack;
+            this.mdScroll = mdScroll;
+            this.mdBox = mdBox;
+            this.viewModeBtn = viewModeBtn;
         }
     }
 
+
+    private static final class NciDocEntry {
+        final String path;
+        final String kind;
+        final String source;
+        final String confidence;
+        final boolean stale;
+        final boolean aiEnhanced;
+        final int line;
+        String label;
+
+        NciDocEntry(String path, String kind, String source, String confidence,
+                    boolean stale, boolean aiEnhanced) {
+            this(path, kind, source, confidence, stale, aiEnhanced, 0);
+        }
+
+        NciDocEntry(String path, String kind, String source, String confidence,
+                    boolean stale, boolean aiEnhanced, int line) {
+            this.path = path == null ? "" : path;
+            this.kind = kind == null ? "" : kind;
+            this.source = source == null ? "" : source;
+            this.confidence = confidence == null ? "" : confidence;
+            this.stale = stale;
+            this.aiEnhanced = aiEnhanced;
+            this.line = line;
+            this.label = shortKbName(this.path);
+        }
+
+        private static String shortKbName(String p) {
+            int slash = p.lastIndexOf('/');
+            return slash < 0 ? p : p.substring(slash + 1);
+        }
+
+        @Override public String toString() { return label; }
+    }
 
     private static final String DEFAULT_API_BASE = "http://localhost:8080/api";
     private static final String DEFAULT_MODEL = "qwen2.5-coder:7b";
@@ -105,8 +152,32 @@ public class IdeLlmDesktop extends Application {
     private int intelligenceSearchSeq = 0;
     private TextField explorerFilterField;
     private String explorerFilter = "";
-    private VBox recentFilesBox;
-    private VBox favoritesBox;
+
+    // Knowledge Base NCI
+    private Tab knowledgeTab;
+    private TreeView<NciDocEntry> kbTree;
+    private final List<NciDocEntry> kbDocs = new ArrayList<NciDocEntry>();
+    private TextField kbSearchField;
+    private Label kbStatusLabel;
+    private ProgressBar kbProgress;
+    private Label kbDocPathLabel;
+    private VBox kbContent;
+    private ScrollPane kbScroll;
+    private CheckBox kbAiToggle;
+    private String kbCurrentPath = "";
+    private Timeline kbPoll;
+    private Task<String> kbTask;
+    private int kbSearchSeq = 0;
+    // Navegação/Histórico
+    private int kbCurrentIndex = 0;          // posição atual na lista kbDocs
+    private final List<String> kbHistoryPaths = new ArrayList<String>();  // histórico de caminhos visitados
+    private Label kbBreadcrumb;              // breadcrumb na barra superior
+    // Busca mais completa
+    private boolean kbSearchByCategory = true; // começa com filtro por categoria
+    // Layout e legibilidade
+    private boolean kbShowMetadata = true;   // mostra metadados (confidence, stale, aiEnhanced) nos itens da árvore
+    private VBox favoritesBox;               // caixa de favoritos do explorer
+    private VBox recentFilesBox;             // caixa de arquivos recentes
     private Button sendButton;
     private volatile boolean workspaceRefreshInFlight = false;
     private Timeline workspaceAutoRefresh;
@@ -119,9 +190,12 @@ public class IdeLlmDesktop extends Application {
     private List<Map<String, String>> conversation = new ArrayList<Map<String, String>>();
     private String chatHistoryId = "default";
     private HBox chatStreamingRow;
-    private Label chatStreamingLabel;
+    private VBox chatStreamingBox;
+    private Label chatStreamingLabel; // usado s? para "Pensando..."
     private Timeline thinkingAnim;
+    private Timeline streamRenderThrottle;
     private boolean streamingStarted = false;
+    private final StringBuilder chatStreamingBuffer = new StringBuilder();
     private volatile java.net.HttpURLConnection activeChatConnection;
 
     // UI state
@@ -170,7 +244,7 @@ public class IdeLlmDesktop extends Application {
     @Override
     public void start(Stage primaryStage) {
         loadUiPrefs();
-        primaryStage.setTitle("ide_llm \u2014 Nocturne IDE");
+        primaryStage.setTitle("ide_llm \u2014 Nocturne IDE (chat-fix-2)");
         primaryStage.setMinWidth(1320);
         primaryStage.setMinHeight(820);
 
@@ -204,9 +278,8 @@ public class IdeLlmDesktop extends Application {
 
         showSidePanel("explorer");
         log("IDE iniciada.");
-        startTerminalShell();
         log("Ollama roda por tr\u00e1s (backend local). Clique em Conectar para validar.");
-        refreshWorkspace();
+        bootstrapWorkspaceAndTerminal();
         refreshModels();
         checkStatus();
         loadRecents();
@@ -214,44 +287,26 @@ public class IdeLlmDesktop extends Application {
         startWorkspaceAutoRefresh();
     }
 
-    private VBox buildTop() {
-        // Brand row
-        Label mark = new Label("◆");
+    private HBox buildTop() {
+        // Unified top bar (IDE-like): brand + workspace + actions + status (single row)
+        Label mark = new Label("\u25C6");
         mark.getStyleClass().add("brand-mark");
         Label name = new Label("ide_llm");
         name.getStyleClass().add("brand-name");
-        Label tag = new Label("NOCTURNE  •  IDE local com IA");
-        tag.getStyleClass().add("brand-tag");
-        VBox brandText = new VBox(0, name, tag);
-        HBox brand = new HBox(10, mark, brandText);
+        HBox brand = new HBox(8, mark, name);
         brand.setAlignment(Pos.CENTER_LEFT);
 
         workspaceLabel = new Label("Nenhuma pasta aberta");
         workspaceLabel.getStyleClass().add("workspace-pill");
-        workspaceLabel.setMaxWidth(520);
+        workspaceLabel.setMaxWidth(420);
         workspaceLabel.setTooltip(new Tooltip("Clique para abrir uma pasta"));
         workspaceLabel.setOnMouseClicked(e -> openFolderPicker());
 
-        Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
-
-        ollamaLabel = new Label("Verificando conex\u00e3o...");
-        ollamaLabel.getStyleClass().addAll("conn-pill", "conn-off");
-
-        Button connectBtn = new Button("Conectar");
-        connectBtn.getStyleClass().add("ghost-btn");
-        connectBtn.setOnAction(e -> connectBackendAndOllama());
-
-        HBox brandBar = new HBox(14, brand, workspaceLabel, sp, ollamaLabel, connectBtn);
-        brandBar.setAlignment(Pos.CENTER_LEFT);
-        brandBar.getStyleClass().add("brand-bar");
-
-        // Command bar
+        // Config fields created here (used by settings panel / API calls)
         apiBaseField = new TextField(DEFAULT_API_BASE);
-        apiBaseField.setPrefWidth(260);
         apiBaseField.setPromptText("http://localhost:8080/api");
         apiKeyField = new PasswordField();
         apiKeyField.setText("change-me-in-production");
-        apiKeyField.setPrefWidth(180);
         apiKeyField.setPromptText("X-API-KEY");
 
         modelBox = new ComboBox<String>();
@@ -268,43 +323,50 @@ public class IdeLlmDesktop extends Application {
         saveBtn.getStyleClass().add("ghost-btn");
         saveBtn.setOnAction(e -> saveCurrentTab());
 
-        Button previewMdBtn = new Button("Preview MD");
-        previewMdBtn.getStyleClass().add("ghost-btn");
-        previewMdBtn.setOnAction(e -> previewCurrentMarkdown());
-
-        Button homeBtn = new Button("Início");
+        Button homeBtn = new Button("In?cio");
         homeBtn.getStyleClass().add("ghost-btn");
         homeBtn.setOnAction(e -> openHomeTab());
 
-        Button settingsBtn = new Button("Configurações");
+        Button settingsBtn = new Button("Config");
         settingsBtn.getStyleClass().add("ghost-btn");
         settingsBtn.setOnAction(e -> toggleSettings());
 
         Label modelHint = new Label("Modelo:");
         modelHint.getStyleClass().add("muted");
         Label modelValue = new Label(DEFAULT_MODEL);
-        modelValue.getStyleClass().add("workspace-pill");
+        modelValue.getStyleClass().addAll("workspace-pill", "model-pill");
         modelBox.valueProperty().addListener((obs, o, n) -> {
             if (n != null) modelValue.setText(n);
             if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
         });
 
-        Region sp2 = new Region(); HBox.setHgrow(sp2, Priority.ALWAYS);
+        Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
 
-        HBox commandBar = new HBox(10,
-                openBtn, saveBtn, previewMdBtn, homeBtn,
+        ollamaLabel = new Label("Verificando conex?o...");
+        ollamaLabel.getStyleClass().addAll("conn-pill", "conn-off");
+
+        Button connectBtn = new Button("Conectar");
+        connectBtn.getStyleClass().add("ghost-btn");
+        connectBtn.setOnAction(e -> connectBackendAndOllama());
+
+        HBox top = new HBox(10,
+                brand,
+                new Separator(Orientation.VERTICAL),
+                workspaceLabel,
+                openBtn, saveBtn, homeBtn,
                 new Separator(Orientation.VERTICAL),
                 modelHint, modelValue,
-                sp2);
-        commandBar.setAlignment(Pos.CENTER_LEFT);
-        commandBar.getStyleClass().add("command-bar");
+                sp,
+                ollamaLabel, connectBtn, settingsBtn);
+        top.setAlignment(Pos.CENTER_LEFT);
+        top.getStyleClass().addAll("top-shell", "top-unified");
 
+        // keep menu bar for accelerators only
         MenuBar menuBar = buildMenuBar();
         menuBar.setVisible(false);
-        menuBar.setManaged(false); // keep for accelerators only; visual is custom
+        menuBar.setManaged(false);
+        top.getProperties().put("menuBar", menuBar);
 
-        VBox top = new VBox(menuBar, brandBar, commandBar);
-        top.getStyleClass().add("top-shell");
         return top;
     }
 
@@ -539,7 +601,17 @@ public class IdeLlmDesktop extends Application {
 
         Region toolbarSpacer = new Region();
         HBox.setHgrow(toolbarSpacer, Priority.ALWAYS);
-        HBox toolbar = new HBox(8, intelDeps, intelDocs, intelInsight, intelAsk, toolbarSpacer, insightToggle);
+        Button intelKb = new Button("Knowledge Base");
+        intelKb.getStyleClass().add("ghost-btn");
+        intelKb.setOnAction(e -> openKnowledgeBaseTab());
+        Button intelNciScan = new Button("Analisar NCI");
+        intelNciScan.getStyleClass().add("ghost-btn");
+        intelNciScan.setOnAction(e -> scanAndGenerateNciDocs());
+        Button intelNciDocs = new Button("Docs NCI");
+        intelNciDocs.getStyleClass().add("ghost-btn");
+        intelNciDocs.setOnAction(e -> generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected()));
+        HBox toolbar = new HBox(8, intelDeps, intelDocs, intelKb, intelInsight, intelAsk,
+                intelNciScan, intelNciDocs, toolbarSpacer, insightToggle);
         toolbar.setAlignment(Pos.CENTER_LEFT);
         toolbar.getStyleClass().add("intel-toolbar");
 
@@ -613,7 +685,9 @@ public class IdeLlmDesktop extends Application {
         Button newFile = iconActionSvg("M9 3h2v4h4v2h-4v4H9V9H5V7h4z", "Novo arquivo", e -> createNewFile());
         Button newFolder = iconActionSvg("M2 4h4l1.2 1.5H14V13H2V4zm1.2 2.8V11.8h9.6V6.8H2.2z", "Nova pasta", e -> createNewFolder());
         Button refresh = iconActionSvg("M12.8 7.2A4.9 4.9 0 1 0 12 11l1.2 1.2A6.5 6.5 0 1 1 14.4 6.6V4h-1.6v3.2z", "Atualizar workspace", e -> refreshWorkspace());
-        HBox actions = new HBox(6, newFile, newFolder, refresh);
+        Button knowledge = iconActionSvg("M4 5.5A2.5 2.5 0 0 1 6.5 3H19a1 1 0 0 1 1 1v14.5a.5.5 0 0 1-.8.4A6.6 6.6 0 0 0 14 18H6.5A2.5 2.5 0 0 1 4 15.5z", "Knowledge Base (NCI)", e -> openKnowledgeBaseTab());
+        knowledge.getStyleClass().add("kb-entry-btn");
+        HBox actions = new HBox(6, newFile, newFolder, refresh, knowledge);
         actions.setAlignment(Pos.TOP_RIGHT);
 
         HBox topRow = new HBox(8, titles, actions);
@@ -774,28 +848,6 @@ public class IdeLlmDesktop extends Application {
             if (intelligenceOutput != null) intelligenceOutput.setText(result == null ? "" : result.trim());
             if (intelligenceResultsList != null) intelligenceResultsList.getItems().clear();
         }, err -> log("[intelligence dependencies] " + err.getMessage()));
-    }
-
-    private void previewCurrentMarkdown() {
-        final String path = getCurrentPath();
-        final String content = getCurrentEditorText();
-        if (content == null || content.trim().isEmpty()) {
-            showInfo("Abra um arquivo Markdown para visualizar.");
-            return;
-        }
-        String html = markdownToSimpleHtml(content, path);
-        WebView wv = new WebView();
-        wv.getEngine().loadContent(html);
-        BorderPane root = new BorderPane(wv);
-        Scene scene = new Scene(root, 980, 720);
-        try {
-            java.net.URL css = IdeLlmDesktop.class.getResource("/style.css");
-            if (css != null) scene.getStylesheets().add(css.toExternalForm());
-        } catch (Exception ignored) {}
-        Stage st = new Stage();
-        st.setTitle("Preview Markdown - " + (path == null ? "sem nome" : path));
-        st.setScene(scene);
-        st.show();
     }
 
     private String markdownToSimpleHtml(String md, String title) {
@@ -1100,6 +1152,470 @@ public class IdeLlmDesktop extends Application {
         }, err -> showError("Erro ao gerar docs", err.getMessage()));
     }
 
+    // --------------------- Knowledge Base (NCI) ---------------------
+
+    private void openKnowledgeBaseTab() {
+        if (editorTabs == null) return;
+        if (knowledgeTab != null && editorTabs.getTabs().contains(knowledgeTab)) {
+            editorTabs.getSelectionModel().select(knowledgeTab);
+            refreshKbTree();
+            return;
+        }
+        knowledgeTab = new Tab("Knowledge Base", buildKnowledgeBaseView());
+        knowledgeTab.setClosable(false);
+        knowledgeTab.setTooltip(new Tooltip("Documentação NCI gerada em .nocturne"));
+        editorTabs.getTabs().add(knowledgeTab);
+        editorTabs.getSelectionModel().select(knowledgeTab);
+        refreshKbTree();
+        loadKbDoc("analysis/INDEX.md");
+    }
+
+    private Node buildKnowledgeBaseView() {
+        Label kicker = new Label("NCI / NOCTURNE CODE INTELLIGENCE");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Knowledge Base");
+        title.getStyleClass().add("panel-title");
+        VBox titles = new VBox(2, kicker, title);
+
+        // --- BreadCrumb (caminho do documento atual) ---
+        kbBreadcrumb = new Label("(nenhum documento)");
+        kbBreadcrumb.getStyleClass().add("kb-breadcrumb");
+
+        // --- Barra de ações ---
+        Button scanBtn = new Button("Analisar + gerar");
+        scanBtn.getStyleClass().add("primary-cta");
+        scanBtn.setOnAction(e -> scanAndGenerateNciDocs());
+        Button genBtn = new Button("Gerar docs");
+        genBtn.getStyleClass().add("ghost-btn");
+        genBtn.setOnAction(e -> generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected()));
+        Button cancelBtn = new Button("Cancelar");
+        cancelBtn.getStyleClass().add("ghost-btn");
+        cancelBtn.setOnAction(e -> cancelNciOperation());
+        Button refreshBtn = new Button("Atualizar");
+        refreshBtn.getStyleClass().add("ghost-btn");
+        refreshBtn.setOnAction(e -> { refreshKbTree(); nciDocsStatus(); });
+        Button prevBtn = new Button("<");
+        prevBtn.getStyleClass().add("nav-btn");
+        prevBtn.setOnAction(e -> navigateKbHistory(-1));
+        Button nextBtn = new Button(">");
+        nextBtn.getStyleClass().add("nav-btn");
+        nextBtn.setOnAction(e -> navigateKbHistory(1));
+        HBox actions = new HBox(8, prevBtn, nextBtn, scanBtn, genBtn, cancelBtn, refreshBtn);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        kbAiToggle = new CheckBox("Usar IA (Ollama)");
+        kbAiToggle.setSelected(false);
+        kbAiToggle.setTooltip(new Tooltip("Gera explicações por arquivo. Requer nci.ai.enabled=true no backend."));
+        kbAiToggle.getStyleClass().add("muted");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox topRow = new HBox(10, titles, spacer, actions, kbAiToggle);
+        topRow.setAlignment(Pos.CENTER_LEFT);
+
+        kbStatusLabel = new Label("Knowledge Base pronta");
+        kbStatusLabel.getStyleClass().add("kb-status");
+        kbProgress = new ProgressBar(-1);
+        kbProgress.setMaxWidth(Double.MAX_VALUE);
+        kbProgress.setVisible(false);
+        kbProgress.setManaged(false);
+        HBox statusRow = new HBox(10, kbStatusLabel, kbProgress);
+        statusRow.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(kbProgress, Priority.ALWAYS);
+        statusRow.getStyleClass().add("kb-status-row");
+
+        kbSearchField = new TextField();
+        kbSearchField.setPromptText("Buscar documento, arquivo, método ou variável...");
+        kbSearchField.setMaxWidth(Double.MAX_VALUE);
+        kbSearchField.textProperty().addListener((obs, o, n) -> {
+            final String q = n == null ? "" : n.trim();
+            Timeline old = (Timeline) kbSearchField.getProperties().get("kbDebounce");
+            if (old != null) old.stop();
+            Timeline debounce = new Timeline(new KeyFrame(Duration.millis(300), ev -> searchKnowledge(q)));
+            debounce.setCycleCount(1);
+            kbSearchField.getProperties().put("kbDebounce", debounce);
+            debounce.play();
+        });
+        kbSearchField.setOnAction(e -> searchKnowledge(kbSearchField.getText()));
+
+        // Filtro por categoria
+        ToggleGroup catGroup = new ToggleGroup();
+        RadioButton rbAnalysis = new RadioButton("Analysis");
+        rbAnalysis.setToggleGroup(catGroup);
+        rbAnalysis.setUserData("analysis");
+        rbAnalysis.setSelected(true);
+        rbAnalysis.setOnAction(e -> { kbSearchByCategory = "analysis".equals(rbAnalysis.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        RadioButton rbFiles = new RadioButton("Files");
+        rbFiles.setToggleGroup(catGroup);
+        rbFiles.setUserData("files");
+        rbFiles.setOnAction(e -> { kbSearchByCategory = "files".equals(rbFiles.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        RadioButton rbDiags = new RadioButton("Diagrams");
+        rbDiags.setToggleGroup(catGroup);
+        rbDiags.setUserData("diagrams");
+        rbDiags.setOnAction(e -> { kbSearchByCategory = "diagrams".equals(rbDiags.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        RadioButton rbDatabase = new RadioButton("Database");
+        rbDatabase.setToggleGroup(catGroup);
+        rbDatabase.setUserData("database");
+        rbDatabase.setOnAction(e -> { kbSearchByCategory = "database".equals(rbDatabase.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        HBox catBar = new HBox(6, rbAnalysis, rbFiles, rbDiags, rbDatabase);
+        catBar.setAlignment(Pos.CENTER_LEFT);
+        catBar.setVisible(false);
+
+        kbTree = new TreeView<NciDocEntry>();
+        kbTree.getStyleClass().add("kb-tree");
+        kbTree.setShowRoot(false);
+        kbTree.setCellFactory(tv -> new TreeCell<NciDocEntry>() {
+            @Override protected void updateItem(NciDocEntry item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) { setText(null); setGraphic(null); return; }
+                String display = item.label;
+                if (kbShowMetadata) {
+                    if (!"".equals(item.confidence)) display += " [" + item.confidence + "]";
+                    if (item.stale) display += " (obsoleto)";
+                    if (item.aiEnhanced) display += " ✦";
+                } else {
+                    display += (item.stale ? "  (obsoleto)" : "") + (item.aiEnhanced ? "  ✦" : "");
+                }
+                setText(display);
+                getStyleClass().removeAll("kb-cell-dir", "kb-cell-doc", "kb-cell-symbol", "kb-cell-stale");
+                if ("directory".equals(item.kind) || "root".equals(item.kind)) getStyleClass().add("kb-cell-dir");
+                else if ("symbol".equals(item.kind)) getStyleClass().add("kb-cell-symbol");
+                else getStyleClass().add("kb-cell-doc");
+                if (item.stale) getStyleClass().add("kb-cell-stale");
+            }
+        });
+        kbTree.setOnMouseClicked(e -> {
+            if (e.getClickCount() < 2) return;
+            TreeItem<NciDocEntry> sel = kbTree.getSelectionModel().getSelectedItem();
+            if (sel == null || sel.getValue() == null) return;
+            NciDocEntry d = sel.getValue();
+            if ("symbol".equals(d.kind)) {
+                if (d.source != null && !d.source.isEmpty()) openFileInEditorAtLine(d.source, d.line > 0 ? d.line : 1);
+            } else if (!"directory".equals(d.kind) && !"root".equals(d.kind) && !"empty".equals(d.kind)) {
+                loadKbDoc(d.path);
+            }
+        });
+        VBox left = new VBox(8, kbSearchField, catBar, kbTree);
+        VBox.setVgrow(kbTree, Priority.ALWAYS);
+        left.getStyleClass().add("kb-left");
+
+        kbDocPathLabel = new Label("(nenhum documento)");
+        kbDocPathLabel.getStyleClass().add("kb-doc-path");
+        Button openSource = new Button("Abrir origem");
+        openSource.getStyleClass().add("ghost-btn");
+        openSource.setOnAction(e -> openKbSource());
+        Region docSp = new Region();
+        HBox.setHgrow(docSp, Priority.ALWAYS);
+        HBox docHeader = new HBox(8, kbDocPathLabel, docSp, openSource);
+        docHeader.setAlignment(Pos.CENTER_LEFT);
+        docHeader.getStyleClass().add("kb-doc-header");
+
+        kbContent = new VBox(10);
+        kbContent.getStyleClass().add("md-root");
+        kbScroll = new ScrollPane(kbContent);
+        kbScroll.setFitToWidth(true);
+        kbScroll.getStyleClass().add("kb-scroll");
+        VBox.setVgrow(kbScroll, Priority.ALWAYS);
+        BorderPane right = new BorderPane(kbScroll);
+        right.setTop(docHeader);
+
+        SplitPane split = new SplitPane(left, right);
+        split.setDividerPositions(0.26);
+        VBox.setVgrow(split, Priority.ALWAYS);
+
+        VBox root = new VBox(10, topRow, statusRow, split);
+        root.setPadding(new Insets(14));
+        VBox.setVgrow(split, Priority.ALWAYS);
+        root.getStyleClass().add("kb-root");
+        return root;
+    }
+
+    private void refreshKbTree() {
+        if (kbTree == null) return;
+        runAsync("Carregando documentação NCI...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/nci/docs/tree", true);
+            }
+        }, result -> {
+            kbDocs.clear();
+            kbDocs.addAll(parseKbDocs(result));
+            buildKbTree(kbSearchField == null ? "" : kbSearchField.getText());
+            kbStatus("Documentos NCI: " + kbDocs.size());
+        }, err -> kbStatus("Falha ao carregar documentos: " + compactError(err.getMessage())));
+    }
+
+    private void buildKbTree(String filter) {
+        if (kbTree == null) return;
+        String q = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
+        TreeItem<NciDocEntry> root = new TreeItem<NciDocEntry>(
+                new NciDocEntry("Knowledge Base", "root", "", "", false, false));
+        root.setExpanded(true);
+        Map<String, TreeItem<NciDocEntry>> dirs = new LinkedHashMap<String, TreeItem<NciDocEntry>>();
+        for (NciDocEntry d : kbDocs) {
+            String hay = (d.path + " " + d.kind + " " + d.source).toLowerCase(Locale.ROOT);
+            if (!q.isEmpty() && !hay.contains(q)) continue;
+            String dir = d.path.contains("/") ? d.path.substring(0, d.path.lastIndexOf('/')) : "(raiz)";
+            TreeItem<NciDocEntry> group = dirs.get(dir);
+            if (group == null) {
+                group = new TreeItem<NciDocEntry>(new NciDocEntry(dir, "directory", "", "", false, false));
+                group.setExpanded(true);
+                dirs.put(dir, group);
+                root.getChildren().add(group);
+            }
+            TreeItem<NciDocEntry> item = new TreeItem<NciDocEntry>(d);
+            group.getChildren().add(item);
+        }
+        if (root.getChildren().isEmpty()) {
+            root.getChildren().add(new TreeItem<NciDocEntry>(
+                    new NciDocEntry("Nenhum documento encontrado", "empty", "", "", false, false)));
+        }
+        kbTree.setRoot(root);
+    }
+
+    private void searchKnowledge(String q) {
+        final String query = q == null ? "" : q.trim();
+        buildKbTree(query);
+        if (query.isEmpty()) return;
+        final int seq = ++kbSearchSeq;
+        runAsync("Buscando símbolos NCI...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/nci/symbols?q=" + urlEnc(query) + "&limit=80", true);
+            }
+        }, result -> {
+            if (seq != kbSearchSeq || kbTree == null || kbTree.getRoot() == null) return;
+            List<NciDocEntry> found = parseNciSymbols(result);
+            if (found.isEmpty()) return;
+            TreeItem<NciDocEntry> group = new TreeItem<NciDocEntry>(
+                    new NciDocEntry("Símbolos: " + query, "directory", "", "", false, false));
+            group.setExpanded(true);
+            for (NciDocEntry d : found) group.getChildren().add(new TreeItem<NciDocEntry>(d));
+            kbTree.getRoot().getChildren().add(group);
+            kbStatus(found.size() + " símbolo(s) para \"" + query + "\". Clique duas vezes para abrir a origem.");
+        }, err -> kbStatus("Busca de símbolos falhou: " + compactError(err.getMessage())));
+    }
+
+    private void loadKbDoc(final String path) {
+        if (path == null || path.trim().isEmpty()) return;
+        // register in history
+        kbCurrentPath = path;
+        kbHistoryPaths.add(path);
+        kbCurrentIndex = kbHistoryPaths.size() - 1;
+        // update breadcrumb
+        kbBreadcrumb.setText("Histórico posição " + (kbCurrentIndex + 1) + " de " + kbHistoryPaths.size() + ": " + (path != null ? path : ""));
+        final String safe = path.replace('\\', '/').trim();
+        if (kbDocPathLabel != null) kbDocPathLabel.setText(safe);
+        if (kbContent != null) kbContent.getChildren().setAll(new Label("Carregando " + safe + "..."));
+        runAsync("Abrindo documento NCI...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGetLimited(apiBase() + "/nci/docs/content?path=" + urlEnc(safe), true, 4 * 1024 * 1024);
+            }
+        }, result -> {
+            String md = extractJsonString(result, "content");
+            if (md == null) md = extractJsonStringLoose(result, "content");
+            if (md == null) md = "# Documento indisponível\n\nNão identificado com evidência no código analisado.";
+            try {
+                if (kbContent != null) kbContent.getChildren().setAll(renderMarkdown(md, safe));
+                if (kbScroll != null) kbScroll.setVvalue(0);
+                kbStatus("Aberto: " + safe);
+            } catch (Throwable t) {
+                if (kbContent != null) kbContent.getChildren().setAll(new Label("Falha ao renderizar: " + t.getMessage()));
+            }
+        }, err -> {
+            if (kbContent != null) kbContent.getChildren().setAll(new Label("Falha ao carregar: " + compactError(err.getMessage())));
+            kbStatus("Falha ao carregar documento: " + compactError(err.getMessage()));
+        });
+    }
+
+    private void openKbSource() {
+        for (NciDocEntry d : kbDocs) {
+            if (d.path.equals(kbCurrentPath)) {
+                if (d.source == null || d.source.trim().isEmpty()) {
+                    showInfo("Este documento não possui arquivo-fonte vinculado.");
+                } else {
+                    openFileInEditorAtLine(d.source, 1);
+                }
+                return;
+            }
+        }
+        showInfo("Documento sem origem vinculada: " + kbCurrentPath);
+    }
+
+    // --- Navegação/Histórico ---
+    private void navigateKbHistory(int delta) {
+        if (kbDocs.isEmpty()) return;
+        kbCurrentIndex += delta;
+        // bounds check
+        if (kbCurrentIndex < 0) kbCurrentIndex = 0;
+        if (kbCurrentIndex >= kbDocs.size()) kbCurrentIndex = kbDocs.size() - 1;
+        // update breadcrumb
+        NciDocEntry entry = kbDocs.get(kbCurrentIndex);
+        String target = entry != null ? entry.path : "";
+        kbBreadcrumb.setText("Histórico posição " + (kbCurrentIndex + 1) + " de " + kbDocs.size() + ": " + (target != null ? target : ""));
+        // load the doc at kbCurrentIndex
+        if (kbCurrentIndex >= 0 && kbCurrentIndex < kbDocs.size()) {
+            loadKbDoc(entry.path);
+        }
+    }
+
+    private void setKbBusy(boolean busy, String msg) {
+        if (kbProgress != null) {
+            kbProgress.setVisible(busy);
+            kbProgress.setManaged(busy);
+        }
+        if (msg != null) kbStatus(msg);
+    }
+
+    private void kbStatus(String msg) {
+        if (kbStatusLabel != null) kbStatusLabel.setText(msg == null ? "" : msg);
+    }
+
+    private void generateNciDocs(final boolean ai) {
+        setKbBusy(true, "Gerando documentação NCI...");
+        runAsync("Gerando documentação NCI...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                String body = "{\"full\":true,\"ai\":" + ai + "}";
+                return httpSend(apiBase() + "/nci/docs/generate", "POST", body, true);
+            }
+        }, result -> {
+            setKbBusy(false, null);
+            String count = extractJsonRaw(result, "docCount");
+            String valid = extractJsonRaw(result, "validationValid");
+            kbStatus("Documentação gerada" + (count == null ? "" : ": " + count + " documento(s)")
+                    + " · validação=" + (valid == null ? "?" : valid));
+            log("[nci docs] " + (result == null ? "ok" : result.trim()));
+            refreshKbTree();
+            loadKbDoc("analysis/INDEX.md");
+            refreshWorkspace(true);
+        }, err -> {
+            setKbBusy(false, null);
+            kbStatus("Falha ao gerar documentação: " + compactError(err.getMessage()));
+            showError("Erro ao gerar documentação NCI", err.getMessage());
+        });
+    }
+
+    private void scanAndGenerateNciDocs() {
+        openKnowledgeBaseTab();
+        setKbBusy(true, "Analisando projeto com NCI...");
+        final Timeline poll = new Timeline(new KeyFrame(Duration.seconds(1), ev -> pollNciScanStatus()));
+        poll.setCycleCount(Timeline.INDEFINITE);
+        kbPoll = poll;
+        poll.play();
+        runAsync("Analisando projeto com NCI...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/nci/scan", "POST", "{\"full\":true}", true);
+            }
+        }, result -> {
+            poll.stop();
+            if (kbPoll == poll) kbPoll = null;
+            scanKbStatus();
+            generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected());
+        }, err -> {
+            poll.stop();
+            if (kbPoll == poll) kbPoll = null;
+            setKbBusy(false, null);
+            kbStatus("Falha no scan NCI: " + compactError(err.getMessage()));
+            showError("Erro no scan NCI", err.getMessage());
+        });
+    }
+
+    private void pollNciScanStatus() {
+        Task<String> t = new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/nci/status", true);
+            }
+        };
+        t.setOnSucceeded(e -> {
+            String scan = extractJsonObject(t.getValue(), "scan");
+            if (scan == null) return;
+            String total = extractJsonRaw(scan, "filesTotal");
+            String done = extractJsonRaw(scan, "filesProcessed");
+            String msg = extractJsonString(scan, "message");
+            kbStatus("Scan NCI: " + (done == null ? "?" : done) + "/" + (total == null ? "?" : total)
+                    + (msg == null ? "" : " · " + msg));
+        });
+        Thread th = new Thread(t, "nci-status-poll");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private void scanKbStatus() {
+        Task<String> t = new Task<String>() {
+            @Override protected String call() throws Exception { return httpGet(apiBase() + "/nci/status", true); }
+        };
+        t.setOnSucceeded(e -> {
+            String msg = extractJsonString(t.getValue(), "message");
+            if (msg != null) kbStatus("Scan NCI: " + msg);
+        });
+        Thread th = new Thread(t, "nci-scan-status");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    private void nciDocsStatus() {
+        runAsync("Consultando status NCI...", new Task<String>() {
+            @Override protected String call() throws Exception { return httpGet(apiBase() + "/nci/docs/status", true); }
+        }, result -> {
+            String generated = extractJsonRaw(result, "generated");
+            String count = extractJsonRaw(result, "docCount");
+            String stale = extractJsonRaw(result, "staleCount");
+            String valid = extractJsonRaw(result, "validationValid");
+            kbStatus("Status: gerado=" + generated + " · documentos=" + (count == null ? "?" : count)
+                    + " · obsoletos=" + (stale == null ? "?" : stale)
+                    + " · válido=" + (valid == null ? "?" : valid));
+        }, err -> kbStatus("Falha ao consultar status: " + compactError(err.getMessage())));
+    }
+
+    private void cancelNciOperation() {
+        if (kbPoll != null) { kbPoll.stop(); kbPoll = null; }
+        runAsync("Cancelando scan NCI...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/nci/scan/cancel", "POST", "{}", true);
+            }
+        }, result -> {
+            setKbBusy(false, null);
+            kbStatus("Cancelamento do scan NCI solicitado");
+        }, err -> log("[nci cancel] " + err.getMessage()));
+    }
+
+    private static List<NciDocEntry> parseKbDocs(String json) {
+        List<NciDocEntry> out = new ArrayList<NciDocEntry>();
+        if (json == null) return out;
+        Pattern obj = Pattern.compile("\\{([^{}]*)\\}", Pattern.DOTALL);
+        Matcher m = obj.matcher(json);
+        while (m.find()) {
+            String o = "{" + m.group(1) + "}";
+            String path = extractJsonString(o, "path");
+            if (path == null || path.trim().isEmpty()) continue;
+            out.add(new NciDocEntry(path,
+                    extractJsonString(o, "kind"),
+                    extractJsonString(o, "source"),
+                    extractJsonString(o, "confidence"),
+                    "true".equalsIgnoreCase(extractJsonRaw(o, "stale")),
+                    "true".equalsIgnoreCase(extractJsonRaw(o, "aiEnhanced"))));
+        }
+        return out;
+    }
+
+    private static List<NciDocEntry> parseNciSymbols(String json) {
+        List<NciDocEntry> out = new ArrayList<NciDocEntry>();
+        if (json == null) return out;
+        Pattern obj = Pattern.compile("\\{([^{}]*)\\}", Pattern.DOTALL);
+        Matcher m = obj.matcher(json);
+        while (m.find()) {
+            String o = "{" + m.group(1) + "}";
+            String file = extractJsonString(o, "file");
+            String name = extractJsonString(o, "name");
+            if (file == null || name == null) continue;
+            String kind = extractJsonString(o, "kind");
+            int line = extractJsonInt(o, "startLine");
+            NciDocEntry d = new NciDocEntry(name, "symbol", file,
+                    extractJsonString(o, "confidence"), false, false, line);
+            d.label = (kind == null ? "símbolo" : kind) + " · " + name + "  (linha " + line + ")";
+            out.add(d);
+        }
+        return out;
+    }
+
     private Button miniAction(String text, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
         Button b = new Button(text);
         b.setOnAction(handler);
@@ -1298,26 +1814,27 @@ public class IdeLlmDesktop extends Application {
         chatModelLabel.getStyleClass().add("ai-sub");
         VBox titleBox = new VBox(2, kicker, title, chatModelLabel);
 
-        HBox headTop = new HBox(titleBox);
-        headTop.setAlignment(Pos.CENTER_LEFT);
-
-        // cartao de contexto (arquivo em contexto + linguagem)
+        // cartao de contexto (arquivo em contexto + linguagem) - compacto, na mesma linha do titulo
         Label ctxIcon = new Label("</>");
         ctxIcon.getStyleClass().add("ctx-icon");
         contextChipLabel = new Label("\u2014");
         contextChipLabel.getStyleClass().add("ctx-file");
         chatContextLabel = new Label("Nenhum arquivo aberto");
         chatContextLabel.getStyleClass().add("ctx-sub");
-        VBox ctxText = new VBox(1, contextChipLabel, chatContextLabel);
-        Region ctxSpacer = new Region();
-        HBox.setHgrow(ctxSpacer, Priority.ALWAYS);
+        VBox ctxText = new VBox(0, contextChipLabel, chatContextLabel);
         ctxLangLabel = new Label("");
         ctxLangLabel.getStyleClass().add("ctx-lang");
-        HBox ctxCard = new HBox(10, ctxIcon, ctxText, ctxSpacer, ctxLangLabel);
+        HBox ctxCard = new HBox(8, ctxIcon, ctxText, ctxLangLabel);
         ctxCard.setAlignment(Pos.CENTER_LEFT);
         ctxCard.getStyleClass().add("ctx-card");
+        ctxCard.setMaxWidth(360);
 
-        VBox header = new VBox(12, headTop, ctxCard);
+        Region headSpacer = new Region();
+        HBox.setHgrow(headSpacer, Priority.ALWAYS);
+        HBox headerRow = new HBox(12, titleBox, headSpacer, ctxCard);
+        headerRow.setAlignment(Pos.CENTER_LEFT);
+
+        VBox header = new VBox(0, headerRow);
         header.getStyleClass().add("ai-header");
 
         chatMessages = new VBox(12);
@@ -1784,23 +2301,68 @@ public class IdeLlmDesktop extends Application {
     private void quickAction(String instruction) {
         String selected = getSelectedEditorText();
         String path = getCurrentPath();
+        // normaliza selecao para evitar "bordas bugadas" (espacos/quebras soltas no inicio/fim)
+        if (selected != null) {
+            selected = selected.replace("\r\n", "\n").replace("\r", "\n");
+            // remove linhas vazias apenas nas bordas, preservando indentacao interna
+            selected = trimEmptyEdges(selected);
+        }
         StringBuilder sb = new StringBuilder();
         sb.append(instruction == null ? "" : instruction.trim());
         if (selected != null && !selected.trim().isEmpty()) {
             sb.append("\n\n");
-            if (path != null) sb.append("Arquivo: ").append(path).append("\n");
-            sb.append("C\u00f3digo selecionado:\n```\n").append(selected).append("\n```");
+            if (path != null && !path.trim().isEmpty()) sb.append("Arquivo: `").append(path).append("`\n");
+            String lang = guessFenceLang(path);
+            sb.append("Codigo selecionado:\n```").append(lang).append("\n").append(selected).append("\n```\n");
         } else if (path != null && !path.trim().isEmpty()) {
-            sb.append("\n\nArquivo em contexto: ").append(path);
-            sb.append("\n(Se precisar, use o conte\u00fado do arquivo aberto no contexto enviado pela IDE.)");
+            sb.append("\n\nArquivo em contexto: `").append(path).append("`");
+            sb.append("\n(Se precisar, use o conteudo do arquivo aberto no contexto enviado pela IDE.)");
         } else {
-            sb.append("\n\n(Nenhum arquivo aberto/selecionado no momento. Cole o c\u00f3digo aqui se quiser.)");
+            sb.append("\n\n(Nenhum arquivo aberto/selecionado no momento. Cole o codigo aqui se quiser.)");
         }
         promptArea.setText(sb.toString());
         promptArea.requestFocus();
         promptArea.positionCaret(promptArea.getText().length());
         updateChatContextChip();
-        status("Prompt preenchido pela a\u00e7\u00e3o r\u00e1pida");
+        status("Prompt preenchido pela acao rapida");
+    }
+
+    private static String trimEmptyEdges(String s) {
+        if (s == null) return "";
+        int start = 0;
+        int end = s.length();
+        while (start < end) {
+            int nl = s.indexOf('\n', start);
+            String line = (nl == -1 ? s.substring(start) : s.substring(start, nl));
+            if (line.trim().isEmpty()) { start = (nl == -1 ? end : nl + 1); continue; }
+            break;
+        }
+        while (end > start) {
+            int prevNl = s.lastIndexOf('\n', end - 1);
+            String line = (prevNl < start ? s.substring(start, end) : s.substring(prevNl + 1, end));
+            if (line.trim().isEmpty()) { end = (prevNl < start ? start : prevNl); continue; }
+            break;
+        }
+        return s.substring(start, end);
+    }
+
+    private static String guessFenceLang(String path) {
+        if (path == null) return "";
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".java")) return "java";
+        if (p.endsWith(".xml") || p.endsWith(".xhtml") || p.endsWith(".xsd") || p.endsWith(".xsl")) return "xml";
+        if (p.endsWith(".html") || p.endsWith(".htm")) return "html";
+        if (p.endsWith(".js")) return "javascript";
+        if (p.endsWith(".ts")) return "typescript";
+        if (p.endsWith(".css")) return "css";
+        if (p.endsWith(".sql")) return "sql";
+        if (p.endsWith(".py")) return "python";
+        if (p.endsWith(".json")) return "json";
+        if (p.endsWith(".yml") || p.endsWith(".yaml")) return "yaml";
+        if (p.endsWith(".sh")) return "bash";
+        if (p.endsWith(".ps1")) return "powershell";
+        if (p.endsWith(".md")) return "md";
+        return "";
     }
 
     private Button quickBtn(String text, Runnable action) {
@@ -1856,7 +2418,10 @@ public class IdeLlmDesktop extends Application {
         MenuItem copyPath = new MenuItem("Copiar caminho"); copyPath.setOnAction(e -> { TreeItem<ExplorerEntry> s = tree.getSelectionModel().getSelectedItem(); if (s!=null) copyToClipboard(treePath(s)); });
         MenuItem fav = new MenuItem("Favoritar / Remover favorito"); fav.setOnAction(e -> { TreeItem<ExplorerEntry> s = tree.getSelectionModel().getSelectedItem(); if (s!=null && s.getValue()!=null && !"directory".equals(s.getValue().type)){ String p=treePath(s); if(p!=null && !p.isEmpty()) toggleFavorite(p);} });
         MenuItem refresh = new MenuItem("Atualizar"); refresh.setOnAction(e -> refreshWorkspace());
-        menu.getItems().addAll(open, rename, del, copyPath, fav, new SeparatorMenuItem(), refresh);
+        MenuItem kb = new MenuItem("Knowledge Base (NCI)"); kb.setOnAction(e -> openKnowledgeBaseTab());
+        MenuItem kbScan = new MenuItem("Analisar com NCI e gerar docs"); kbScan.setOnAction(e -> scanAndGenerateNciDocs());
+        menu.getItems().addAll(open, rename, del, copyPath, fav, new SeparatorMenuItem(), refresh,
+                new SeparatorMenuItem(), kb, kbScan);
         tree.setContextMenu(menu);
         return tree;
     }
@@ -1995,6 +2560,7 @@ public class IdeLlmDesktop extends Application {
             saveRecent(root);
             // reset terminal cwd to new workspace (best effort)
             terminalCwd = root;
+            syncTerminalToWorkspace();
             refreshWorkspace();
             status("Pasta aberta: " + root);
             log("[workspace] aberto: " + root);
@@ -2184,6 +2750,31 @@ public class IdeLlmDesktop extends Application {
         for (TreeItem<ExplorerEntry> ch : node.getChildren()) restoreExpandedExplorerPaths(ch, expanded);
     }
 
+
+    private void bootstrapWorkspaceAndTerminal() {
+        // Descobre o workspace atual do backend antes de abrir o terminal,
+        // para evitar iniciar em C:\Users\... quando ja existe workspace configurado.
+        runAsync(null, new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/workspace/root", true);
+            }
+        }, result -> {
+            String root = extractJsonString(result, "root");
+            if (root != null && !root.trim().isEmpty()) {
+                currentWorkspaceRoot = root.trim();
+                terminalCwd = currentWorkspaceRoot;
+                if (workspaceLabel != null) workspaceLabel.setText(currentWorkspaceRoot);
+                if (workspaceFooterLabel != null) workspaceFooterLabel.setText(currentWorkspaceRoot);
+                if (breadcrumbLabel != null) breadcrumbLabel.setText(currentWorkspaceRoot);
+            }
+            startTerminalShell();
+            refreshWorkspace();
+        }, err -> {
+            // fallback: abre terminal mesmo sem backend/root conhecido
+            startTerminalShell();
+            refreshWorkspace();
+        });
+    }
     private void refreshWorkspace() { refreshWorkspace(false); }
 
     private void refreshWorkspace(final boolean silent) {
@@ -2294,15 +2885,33 @@ public class IdeLlmDesktop extends Application {
         log("[abrir] " + safePath);
         runAsync("Abrindo " + safePath + "...", new Task<String>() {
             @Override protected String call() throws Exception {
-                return httpGet(apiBase() + "/workspace/file?path=" + urlEnc(safePath), true);
+                // limite defensivo para evitar OOM/travamento com logs grandes
+                return httpGetLimited(apiBase() + "/workspace/file?path=" + urlEnc(safePath), true, 1024 * 1024);
             }
         }, result -> {
-            String content = extractJsonString(result, "content");
-            if (content == null) content = "";
-            openTab(safePath, content);
-            if (line > 0) goToEditorLine(safePath, line);
-            status("Aberto: " + safePath + (line > 0 ? " (linha " + line + ")" : ""));
-            log("[aberto] " + safePath);
+            try {
+                String content = extractJsonString(result, "content");
+                if (content == null) {
+                    // fallback: se JSON veio truncado pelo limite, tenta extrair campo content de forma bruta
+                    content = extractJsonStringLoose(result, "content");
+                }
+                if (content == null) content = "";
+                // Protecao: arquivos muito grandes (ex.: .log) podem travar o WebView/editor.
+                final int MAX_EDITOR_CHARS = 300_000;
+                boolean truncated = false;
+                if (content.length() > MAX_EDITOR_CHARS) {
+                    content = content.substring(0, MAX_EDITOR_CHARS)
+                            + "\n\n[... arquivo grande truncado para exibicao na IDE (" + MAX_EDITOR_CHARS + " chars) ...]\n";
+                    truncated = true;
+                }
+                openTab(safePath, content);
+                if (line > 0) goToEditorLine(safePath, line);
+                status((truncated ? "Aberto (parcial): " : "Aberto: ") + safePath + (line > 0 ? " (linha " + line + ")" : ""));
+                log("[aberto] " + safePath + (truncated ? " (truncado)" : ""));
+            } catch (Throwable ex) {
+                log("[erro abrir/render] " + ex.getMessage());
+                showError("Erro ao abrir arquivo", safePath + "\n\nFalha ao renderizar no editor: " + ex.getMessage());
+            }
         }, err -> {
             log("[erro abrir] " + err.getMessage());
             showError("Erro ao abrir arquivo", safePath + "\n\n" + err.getMessage());
@@ -2316,6 +2925,8 @@ public class IdeLlmDesktop extends Application {
             if (path.equals(tab.getUserData())) {
                 EditorWidget w = findEditorWidget(tab);
                 if (w != null) {
+                    // se estiver em preview MD, volta ao editor para posicionar no codigo
+                    if (w.markdown && w.markdownPreviewMode) setMarkdownPreviewMode(w, false);
                     if (w.ready) {
                         try { w.engine.executeScript("window.__gotoLine(" + line + ");"); } catch (Exception ignored) {}
                     } else {
@@ -2329,6 +2940,9 @@ public class IdeLlmDesktop extends Application {
 
     private void openTab(String path, String content) {
         if (path != null && !path.trim().isEmpty()) saveRecent(path);
+        if (content != null && content.length() > 400_000) {
+            content = content.substring(0, 400_000) + "\n\n[... arquivo grande truncado para exibicao ...]\n";
+        }
         for (Tab tab : editorTabs.getTabs()) {
             if (path.equals(tab.getUserData())) {
                 editorTabs.getSelectionModel().select(tab);
@@ -2346,7 +2960,13 @@ public class IdeLlmDesktop extends Application {
             if (e.getCode() == KeyCode.I && e.isControlDown()) { runCodeInsight(); e.consume(); }
         });
 
-        BorderPane wrap = new BorderPane(widget.webView);
+        HBox tabTools = new HBox(6, widget.viewModeBtn);
+        tabTools.setAlignment(Pos.CENTER_RIGHT);
+        tabTools.setPadding(new Insets(4, 8, 4, 8));
+        tabTools.setStyle("-fx-background-color: transparent;");
+
+        BorderPane wrap = new BorderPane(widget.stack);
+        wrap.setTop(tabTools);
         wrap.setPadding(Insets.EMPTY);
         wrap.setUserData(widget);
 
@@ -2408,6 +3028,7 @@ public class IdeLlmDesktop extends Application {
             try { widget.engine.executeScript("window.__setText(" + jsString(widget.lastText) + ");"); }
             catch (Exception e) { log("[editor] falha ao atualizar texto: " + e.getMessage()); }
         }
+        if (widget.markdown && widget.markdownPreviewMode) refreshMarkdownPreview(widget);
         updateTabDirtyIndicator(widget);
     }
 
@@ -2764,11 +3385,17 @@ public class IdeLlmDesktop extends Application {
 
     private void removeStreamingRowIfAny() {
         stopThinkingAnimation();
+        if (streamRenderThrottle != null) {
+            try { streamRenderThrottle.stop(); } catch (Exception ignored) {}
+            streamRenderThrottle = null;
+        }
+        chatStreamingBuffer.setLength(0);
         if (chatMessages != null && chatStreamingRow != null) {
             chatMessages.getChildren().remove(chatStreamingRow);
         }
         chatStreamingRow = null;
         chatStreamingLabel = null;
+        chatStreamingBox = null;
         streamingStarted = false;
     }
 
@@ -2840,10 +3467,24 @@ public class IdeLlmDesktop extends Application {
 
     private String unescapeSseData(String s) {
         if (s == null) return "";
-        // SseEmitter sends JSON-encoded string data sometimes; handle quoted strings.
         String t = s;
-        if (t.length() >= 2 && t.charAt(0) == '"' && t.charAt(t.length()-1) == '"') {
-            t = unescapeJsonString(t.substring(1, t.length()-1));
+        // Suporta os dois formatos:
+        // 1) JSON string (novo): "..."  (preserva espacos/newlines sem ambiguidade)
+        // 2) Texto cru (legado):  ...   (pode incluir 1 espaco separador SSE no inicio)
+        // Se vier " <quote>...<quote>" por causa do separador SSE opcional, remove so esse separador.
+        if (t.length() >= 2 && t.charAt(0) == '"' && t.charAt(t.length() - 1) == '"') {
+            return unescapeJsonString(t.substring(1, t.length() - 1));
+        }
+        if (t.length() >= 3 && t.charAt(0) == ' ' && t.charAt(1) == '"' && t.charAt(t.length() - 1) == '"') {
+            return unescapeJsonString(t.substring(2, t.length() - 1));
+        }
+        // Legado (texto cru): remove no maximo 1 espaco separador SSE opcional.
+        // (Nao usar trim: isso apagava espacos/tokens e colava as palavras.)
+        // OBS: o backend atual envia JSON string; este caminho fica so por compatibilidade.
+        if (t.startsWith(" ") && !t.startsWith("  ")) {
+            // heuristica: um unico espaco inicial pode ser separador SSE; nao temos como distinguir
+            // perfeitamente sem protocolo, mas o formato JSON acima elimina a ambiguidade.
+            // Mantemos como-est? para nao reintroduzir o bug de colagem.
         }
         return t;
     }
@@ -3003,6 +3644,20 @@ public class IdeLlmDesktop extends Application {
         startTerminalShell();
     }
 
+
+    private void syncTerminalToWorkspace() {
+        String root = getCurrentWorkspaceRootCached();
+        if (root == null || root.trim().isEmpty()) return;
+        boolean changed = (terminalCwd == null) || !terminalCwd.equals(root);
+        terminalCwd = root;
+        boolean running;
+        synchronized (terminalLock) { running = terminalAlive && terminalProcess != null; }
+        if (!running) return; // proximo startTerminalShell() ja vai usar o cwd do workspace
+        if (!changed) return;
+        // reinicia shell no diretorio do workspace para evitar ficar em C:\Users\...
+        appendTerminal("\n[workspace alterado] reiniciando terminal em: " + root + "\n");
+        startTerminalShell();
+    }
     private void startTerminalShell() {
         synchronized (terminalLock) {
             stopTerminalShell(false);
@@ -3418,6 +4073,15 @@ public class IdeLlmDesktop extends Application {
         return readResponse(conn);
     }
 
+    private String httpGetLimited(String urlStr, boolean auth, int maxBytes) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setRequestMethod("GET");
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(30000);
+        if (auth) conn.setRequestProperty("X-API-KEY", apiKey());
+        return readResponse(conn, maxBytes);
+    }
+
     private String httpSend(String urlStr, String method, String jsonBody, boolean auth) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod(method);
@@ -3433,6 +4097,10 @@ public class IdeLlmDesktop extends Application {
     }
 
     private String readResponse(HttpURLConnection conn) throws Exception {
+        return readResponse(conn, Integer.MAX_VALUE);
+    }
+
+    private String readResponse(HttpURLConnection conn, int maxBytes) throws Exception {
         int code = conn.getResponseCode();
         InputStream is = null;
         try {
@@ -3442,13 +4110,27 @@ public class IdeLlmDesktop extends Application {
                 throw new IOException("HTTP " + code);
             }
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096]; int n;
-            while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
+            byte[] buf = new byte[4096]; int n; int total = 0;
+            while ((n = is.read(buf)) != -1) {
+                int allow = maxBytes - total;
+                if (allow <= 0) {
+                    // descarta resto (evita OOM/travamento)
+                    while (is.read(buf) != -1) { /* drain */ }
+                    break;
+                }
+                int toWrite = Math.min(n, allow);
+                baos.write(buf, 0, toWrite);
+                total += toWrite;
+            }
             String body = new String(baos.toByteArray(), StandardCharsets.UTF_8);
             if (code < 200 || code >= 300) {
                 String msg = extractJsonString(body, "message");
                 if (msg == null) msg = extractJsonString(body, "error");
                 throw new IOException("HTTP " + code + (msg != null ? ": " + msg : (body.isEmpty() ? "" : ": " + trimForError(body))));
+            }
+            if (total >= maxBytes && maxBytes != Integer.MAX_VALUE) {
+                // marca truncamento de forma simples (o JSON pode ficar incompleto; tratamos no chamador)
+                return body;
             }
             return body;
         } finally {
@@ -3483,6 +4165,49 @@ public class IdeLlmDesktop extends Application {
         return sb.toString();
     }
 
+
+    // Best-effort para respostas JSON truncadas (extrai "key":"... at? onde houver)
+    private static String extractJsonStringLoose(String json, String key) {
+        if (json == null) return null;
+        String pattern = "\"" + Pattern.quote(key) + "\"\\s*:\\s*\"";
+        Matcher m = Pattern.compile(pattern).matcher(json);
+        if (!m.find()) return null;
+        int start = m.end();
+        StringBuilder out = new StringBuilder();
+        boolean esc = false;
+        for (int i = start; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (esc) {
+                switch (c) {
+                    case 'n': out.append('\n'); break;
+                    case 'r': out.append('\r'); break;
+                    case 't': out.append('\t'); break;
+                    case '"': out.append('"'); break;
+                    case '\\': out.append('\\'); break;
+                    case '/': out.append('/'); break;
+                    case 'b': out.append('\b'); break;
+                    case 'f': out.append('\f'); break;
+                    case 'u':
+                        if (i + 4 < json.length()) {
+                            String hex = json.substring(i + 1, i + 5);
+                            try { out.append((char) Integer.parseInt(hex, 16)); i += 4; }
+                            catch (Exception ex) { out.append("\\u"); }
+                        }
+                        break;
+                    default: out.append(c); break;
+                }
+                esc = false;
+            } else if (c == '\\') {
+                esc = true;
+            } else if (c == '"') {
+                return out.toString(); // fechado normalmente
+            } else {
+                out.append(c);
+            }
+        }
+        // truncado sem aspas finais
+        return out.toString();
+    }
     private static String extractJsonString(String json, String key) {
         if (json == null) return null;
         String pattern = "\"" + Pattern.quote(key) + "\"\\s*:\\s*\"";
@@ -3525,6 +4250,41 @@ public class IdeLlmDesktop extends Application {
         Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-\\d+|true|false|null)");
         Matcher m = p.matcher(json);
         if (m.find()) return m.group(1);
+        return null;
+    }
+
+    private static int extractJsonInt(String json, String key) {
+        if (json == null) return 0;
+        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*(-?\\d+)").matcher(json);
+        if (!m.find()) return 0;
+        try { return Integer.parseInt(m.group(1)); } catch (Exception ignored) { return 0; }
+    }
+
+    /** Extrai um objeto JSON aninhado, mantendo as chaves, para reusar os helpers de campo. */
+    private static String extractJsonObject(String json, String key) {
+        if (json == null) return null;
+        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\\{");
+        Matcher m = p.matcher(json);
+        if (!m.find()) return null;
+        int start = m.end() - 1;
+        int depth = 0;
+        boolean inString = false;
+        boolean esc = false;
+        for (int i = start; i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (inString) {
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') inString = true;
+            else if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) return json.substring(start, i + 1);
+            }
+        }
         return null;
     }
 
@@ -3601,6 +4361,31 @@ public class IdeLlmDesktop extends Application {
     }
 
     private static String urlEnc(String s) throws Exception { return URLEncoder.encode(s, "UTF-8"); }
+
+    /** Resolve um link Markdown relativo ao documento atual da Knowledge Base. */
+    private static String resolveKbDocPath(String base, String target) {
+        String clean = target == null ? "" : target.replace('\\', '/').split("#")[0].trim();
+        String b = base == null ? "" : base.replace('\\', '/');
+        int slash = b.lastIndexOf('/');
+        List<String> parts = new ArrayList<String>();
+        if (slash > 0) {
+            for (String p : b.substring(0, slash).split("/")) if (!p.isEmpty()) parts.add(p);
+        }
+        for (String p : clean.split("/")) {
+            if (p.isEmpty() || ".".equals(p)) continue;
+            if ("..".equals(p)) {
+                if (!parts.isEmpty()) parts.remove(parts.size() - 1);
+            } else {
+                parts.add(p);
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        for (String p : parts) {
+            if (out.length() > 0) out.append('/');
+            out.append(p);
+        }
+        return out.toString();
+    }
     private static String join(List<String> items, String sep) { StringBuilder sb = new StringBuilder(); for (int i = 0; i < items.size(); i++) { if (i > 0) sb.append(sep); sb.append(items.get(i)); } return sb.toString(); }
 
     // --------------------- UI helpers ---------------------
@@ -3711,9 +4496,7 @@ public class IdeLlmDesktop extends Application {
         VBox bubble = new VBox(6);
         bubble.getStyleClass().addAll("msg", "msg-user");
         bubble.setMaxWidth(760);
-        TextFlow body = new TextFlow();
-        body.getStyleClass().add("md-para");
-        appendInlineLines(body, text == null ? "" : text);
+        Node body = renderMarkdown(text == null ? "" : text);
         bubble.getChildren().add(body);
 
         HBox row = new HBox(bubble);
@@ -3734,15 +4517,22 @@ public class IdeLlmDesktop extends Application {
         who.getStyleClass().add("msg-author-assistant");
         HBox head = new HBox(8, avatar, who);
         head.setAlignment(Pos.CENTER_LEFT);
+
+        chatStreamingBox = new VBox(8);
+        chatStreamingBox.getStyleClass().add("md-root");
         chatStreamingLabel = new Label("Pensando");
         chatStreamingLabel.setWrapText(true);
         chatStreamingLabel.getStyleClass().add("msg-body");
         chatStreamingLabel.setStyle("-fx-text-fill: #e3e7ee; -fx-font-size: 13px;");
-        bubble.getChildren().addAll(head, chatStreamingLabel);
+        chatStreamingBox.getChildren().add(chatStreamingLabel);
+
+        bubble.getChildren().addAll(head, chatStreamingBox);
         chatStreamingRow = new HBox(bubble);
         chatStreamingRow.setAlignment(Pos.CENTER_LEFT);
         chatStreamingRow.setMaxWidth(Double.MAX_VALUE);
         chatMessages.getChildren().add(chatStreamingRow);
+
+        chatStreamingBuffer.setLength(0);
         streamingStarted = false;
         startThinkingAnimation();
         scrollChatToBottom();
@@ -3769,27 +4559,56 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void appendStreamingToken(String token) {
-        if (chatStreamingLabel == null || token == null) return;
+        if (token == null || (chatStreamingLabel == null && chatStreamingBox == null)) return;
         if (!streamingStarted) {
             streamingStarted = true;
             stopThinkingAnimation();
-            chatStreamingLabel.setText("");
+            if (chatStreamingBox != null) {
+                chatStreamingBox.getChildren().clear();
+                // durante stream renderizamos como markdown (throttled) para nao mostrar "###"/``` crus
+                chatStreamingBox.getChildren().add(renderMarkdown(""));
+            }
+            chatStreamingLabel = null;
         }
-        String cur = chatStreamingLabel.getText();
-        String next = (cur == null ? "" : cur) + token;
-        // limit UI overhead for very long outputs
-        if (next.length() > 12000) next = next.substring(next.length() - 12000);
-        chatStreamingLabel.setText(next);
+        chatStreamingBuffer.append(token);
+        // limita overhead em respostas enormes
+        if (chatStreamingBuffer.length() > 20000) {
+            chatStreamingBuffer.delete(0, chatStreamingBuffer.length() - 20000);
+        }
+        scheduleStreamingRender();
+    }
+
+    private void scheduleStreamingRender() {
+        if (chatStreamingBox == null) return;
+        if (streamRenderThrottle != null) return; // ja agendado
+        streamRenderThrottle = new Timeline(new KeyFrame(Duration.millis(90), e -> {
+            streamRenderThrottle = null;
+            renderStreamingMarkdownNow();
+        }));
+        streamRenderThrottle.setCycleCount(1);
+        streamRenderThrottle.play();
+    }
+
+    private void renderStreamingMarkdownNow() {
+        if (chatStreamingBox == null) return;
+        Node rendered = renderMarkdown(chatStreamingBuffer.toString());
+        chatStreamingBox.getChildren().setAll(rendered);
         scrollChatToBottom();
     }
 
     private void finishStreaming(String markdown, List<String> commands) {
         stopThinkingAnimation();
+        if (streamRenderThrottle != null) {
+            try { streamRenderThrottle.stop(); } catch (Exception ignored) {}
+            streamRenderThrottle = null;
+        }
+        chatStreamingBuffer.setLength(0);
         if (chatMessages != null && chatStreamingRow != null) {
             chatMessages.getChildren().remove(chatStreamingRow);
         }
         chatStreamingRow = null;
         chatStreamingLabel = null;
+        chatStreamingBox = null;
         streamingStarted = false;
         addAssistantMessageNode(markdown, commands, true);
         scrollChatToBottom();
@@ -4007,10 +4826,89 @@ public class IdeLlmDesktop extends Application {
         return grid;
     }
 
+    // Normalizacao defensiva APENAS para exibicao: nao altera o texto original armazenado.
+    // Corrige casos em que marcadores de bloco chegam colados (ex.: "texto###Titulo" ou "texto1. Item"),
+    // sem tocar dentro de blocos de codigo fenced.
+    private static String normalizeMarkdownForDisplay(String md) {
+        if (md == null || md.isEmpty()) return md;
+        String[] lines = md.split("\n", -1);
+        StringBuilder out = new StringBuilder();
+        boolean inFence = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.startsWith("```")) {
+                if (!inFence && out.length() > 0 && out.charAt(out.length() - 1) != '\n') out.append('\n');
+                out.append(line);
+                if (i < lines.length - 1) out.append('\n');
+                inFence = !inFence;
+                continue;
+            }
+            if (inFence) {
+                out.append(line);
+                if (i < lines.length - 1) out.append('\n');
+                continue;
+            }
+            String fixed = line;
+            // quebra antes de heading colado: "texto### Titulo" ou "texto###Titulo" (sem espaco)
+            fixed = fixed.replaceAll("([^\\n#])(#{1,6})(?=[A-Za-z????????????????????????????????????0-9 ])", "$1\n$2");
+            // garante espaco apos hashes quando faltar: "###Titulo" -> "### Titulo"
+            fixed = fixed.replaceAll("(^|\\n)(#{1,6})([^#\\s])", "$1$2 $3");
+            // quebra antes de fence colado
+            fixed = fixed.replaceAll("([^\\n`])(```)", "$1\n$2");
+            // quebra antes de lista numerada colada: "texto1. Item" / "texto:1. Item"
+            fixed = fixed.replaceAll("([.:;!?\\)])(\\s*)(\\d+\\.\\s+)", "$1\n$3");
+            // quebra antes de lista bullet colada: "texto- Item" (apenas apos pontuacao)
+            fixed = fixed.replaceAll("([.:;!?\\)])(\\s*)([-*+]\\s+)", "$1\n$3");
+            // pode ter inserido \n; processa cada segmento
+            String[] segs = fixed.split("\n", -1);
+            for (int si = 0; si < segs.length; si++) {
+                String seg = splitGluedHeadingBody(segs[si]);
+                out.append(seg);
+                if (si < segs.length - 1) out.append('\n');
+            }
+            if (i < lines.length - 1) out.append('\n');
+        }
+        return out.toString();
+    }
+
+    private static String splitGluedHeadingBody(String line) {
+        if (line == null) return line;
+        String t = line.trim();
+        if (!t.startsWith("#")) return line;
+        int level = 0;
+        while (level < t.length() && t.charAt(level) == '#') level++;
+        if (level == 0 || level >= t.length() || t.charAt(level) != ' ') return line;
+        String body = t.substring(level + 1);
+        // Heuristica segura: "FinalidadeO arquivo" / "FuncionamentoO arquivo"
+        // (minuscula + Maiuscula seguida de minuscula/espaco). Evita siglas comuns.
+        for (int i = 1; i < body.length() - 1; i++) {
+            char a = body.charAt(i - 1);
+            char b = body.charAt(i);
+            char c = body.charAt(i + 1);
+            boolean boundary = Character.isLowerCase(a) && Character.isUpperCase(b)
+                    && (Character.isLowerCase(c) || Character.isWhitespace(c));
+            if (boundary) {
+                String head = body.substring(0, i).trim();
+                String rest = body.substring(i).trim();
+                if (head.length() >= 3 && rest.length() >= 3) {
+                    return t.substring(0, level + 1) + head + "\n\n" + rest;
+                }
+            }
+        }
+        return line;
+    }
+
     private Node renderMarkdown(String markdown) {
-        VBox box = new VBox(8);
+        return renderMarkdown(markdown, null);
+    }
+
+    /** base != null habilita links relativos entre documentos da Knowledge Base NCI. */
+    private Node renderMarkdown(String markdown, final String base) {
+        VBox box = new VBox(10);
         box.getStyleClass().add("md-root");
         String md = markdown == null ? "" : markdown.replace("\r\n", "\n").replace("\r", "\n");
+        md = normalizeMarkdownForDisplay(md);
         String[] lines = md.split("\n", -1);
         int i = 0;
         while (i < lines.length) {
@@ -4049,7 +4947,7 @@ public class IdeLlmDesktop extends Application {
                 }
                 TextFlow tf = new TextFlow();
                 tf.getStyleClass().addAll("md-para", "md-quote");
-                appendInline(tf, quote.toString());
+                appendInline(tf, quote.toString(), base);
                 box.getChildren().add(tf);
                 continue;
             }
@@ -4075,7 +4973,8 @@ public class IdeLlmDesktop extends Application {
                 Text t = new Text(heading);
                 t.getStyleClass().add("md-h" + hl);
                 TextFlow tf = new TextFlow(t);
-                tf.getStyleClass().add("md-para");
+                tf.getStyleClass().addAll("md-para", "md-heading");
+                if (hl <= 2) tf.getStyleClass().add("md-heading-rule");
                 box.getChildren().add(tf);
                 i++;
                 continue;
@@ -4104,7 +5003,7 @@ public class IdeLlmDesktop extends Application {
                 bullet.getStyleClass().add("md-bullet");
                 TextFlow tf = new TextFlow(bullet);
                 tf.getStyleClass().addAll("md-para", "md-list");
-                appendInline(tf, content);
+                appendInline(tf, content, base);
                 box.getChildren().add(tf);
                 i++;
                 continue;
@@ -4125,7 +5024,7 @@ public class IdeLlmDesktop extends Application {
             if (para.length() == 0) { i++; continue; } // seguran?a: garante avan?o e evita loop infinito
             TextFlow tf = new TextFlow();
             tf.getStyleClass().add("md-para");
-            appendInline(tf, para.toString());
+            appendInline(tf, para.toString(), base);
             box.getChildren().add(tf);
         }
         return box;
@@ -4493,6 +5392,10 @@ public class IdeLlmDesktop extends Application {
     }
 
     private void appendInline(TextFlow flow, String text) {
+        appendInline(flow, text, null);
+    }
+
+    private void appendInline(TextFlow flow, String text, final String base) {
         if (text == null || text.isEmpty()) return;
         int i = 0;
         int n = text.length();
@@ -4500,9 +5403,9 @@ public class IdeLlmDesktop extends Application {
             char c = text.charAt(i);
             // inline code `...`
             if (c == '`') {
-                int end = text.indexOf('`', i + 1);
-                if (end > i) {
-                    String code = text.substring(i + 1, end);
+                int endTick = text.indexOf('`', i + 1);
+                if (endTick > i) {
+                    String code = text.substring(i + 1, endTick);
                     if (looksLikeFilePath(code)) {
                         final String p = code.trim().replace('\\', '/');
                         Text link = new Text(code);
@@ -4513,9 +5416,13 @@ public class IdeLlmDesktop extends Application {
                     } else {
                         tok(flow, code, "md-code-inline");
                     }
-                    i = end + 1;
+                    i = endTick + 1;
                     continue;
                 }
+                // backtick sem fechamento (stream parcial): renderiza sem mostrar o backtick cru
+                String rest = text.substring(i + 1);
+                if (!rest.isEmpty()) tok(flow, rest, "md-code-inline");
+                break;
             }
             // bold **...**
             if (c == '*' && i + 1 < n && text.charAt(i + 1) == '*') {
@@ -4525,6 +5432,9 @@ public class IdeLlmDesktop extends Application {
                     i = end + 2;
                     continue;
                 }
+                // sem fechamento durante stream: nao mostrar "**"
+                tok(flow, text.substring(i + 2), "md-bold");
+                break;
             }
             // italic *...* or _..._
             if ((c == '*' || c == '_') && i + 1 < n && text.charAt(i + 1) != ' ' && text.charAt(i + 1) != c) {
@@ -4545,6 +5455,11 @@ public class IdeLlmDesktop extends Application {
                     i = end + 2;
                     continue;
                 }
+                // sem fechamento durante stream
+                Text t = new Text(text.substring(i + 2));
+                t.getStyleClass().add("md-strike");
+                flow.getChildren().add(t);
+                break;
             }
             // link [text](url)
             if (c == '[') {
@@ -4556,10 +5471,25 @@ public class IdeLlmDesktop extends Application {
                     link.getStyleClass().add("md-link");
                     if (url.startsWith("http")) {
                         link.setOnMouseClicked(ev -> openLink(url));
+                    } else if (base != null && url.toLowerCase(Locale.ROOT).split("#")[0].trim().endsWith(".md")) {
+                        final String target = resolveKbDocPath(base, url);
+                        link.setOnMouseClicked(ev -> { openKnowledgeBaseTab(); loadKbDoc(target); });
+                        Tooltip.install(link, new Tooltip("Abrir documento: " + target));
                     } else {
-                        final String p = url.trim().replace('\\', '/');
-                        link.setOnMouseClicked(ev -> openFileInEditor(p));
-                        Tooltip.install(link, new Tooltip("Abrir " + p));
+                        final String target = url.trim().replace('\\', '/');
+                        int hash = target.indexOf('#');
+                        final String p = hash < 0 ? target : target.substring(0, hash);
+                        final String frag = hash < 0 ? "" : target.substring(hash + 1);
+                        int lineNo = 0;
+                        if (frag.startsWith("L")) {
+                            try { lineNo = Integer.parseInt(frag.substring(1)); } catch (Exception ignored) {}
+                        }
+                        final int line = lineNo;
+                        link.setOnMouseClicked(ev -> {
+                            if (line > 0) openFileInEditorAtLine(p, line);
+                            else openFileInEditor(p);
+                        });
+                        Tooltip.install(link, new Tooltip(line > 0 ? "Abrir " + p + " na linha " + line : "Abrir " + p));
                     }
                     flow.getChildren().add(link);
                     i = rp + 1;
@@ -4638,10 +5568,40 @@ public class IdeLlmDesktop extends Application {
         webView.setContextMenuEnabled(false);
         webView.getStyleClass().add("code-webview");
         final WebEngine engine = webView.getEngine();
-        final EditorWidget widget = new EditorWidget(webView, engine, path);
+
+        final boolean markdown = isMarkdownPath(path);
+        final VBox mdBox = new VBox(8);
+        mdBox.getStyleClass().add("md-root");
+        mdBox.setPadding(new Insets(14));
+        final ScrollPane mdScroll = new ScrollPane(mdBox);
+        mdScroll.setFitToWidth(true);
+        mdScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        mdScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        mdScroll.getStyleClass().add("chat-scroll");
+
+        final ToggleButton viewBtn = new ToggleButton("Preview MD");
+        viewBtn.getStyleClass().addAll("ghost-btn", "small-btn");
+        viewBtn.setVisible(markdown);
+        viewBtn.setManaged(markdown);
+
+        final StackPane stack = new StackPane(webView);
+        if (markdown) {
+            stack.getChildren().add(mdScroll);
+            mdScroll.setVisible(false);
+            mdScroll.setManaged(false);
+        }
+
+        final EditorWidget widget = new EditorWidget(webView, engine, path, markdown, stack, mdScroll, mdBox, viewBtn);
         widget.lastText = content == null ? "" : content;
         widget.originalText = widget.lastText;
         widget.currentText = widget.lastText;
+
+        viewBtn.setOnAction(e -> setMarkdownPreviewMode(widget, viewBtn.isSelected()));
+        // arquivo .md abre em Preview por padrao
+        if (markdown) {
+            viewBtn.setSelected(true);
+            setMarkdownPreviewMode(widget, true);
+        }
 
         engine.getLoadWorker().stateProperty().addListener((obs, o, n) -> {
             if (n == Worker.State.SUCCEEDED) {
@@ -4661,8 +5621,52 @@ public class IdeLlmDesktop extends Application {
                 }
             }
         });
-        engine.loadContent(buildEditorHtml(content == null ? "" : content, editorLangForPath(path)));
+        String html = buildEditorHtml(content == null ? "" : content, editorLangForPath(path));
+        try {
+            engine.loadContent(html);
+        } catch (Throwable t) {
+            // fallback: tenta abrir como texto simples sem highlight
+            try {
+                String safe = htmlEscape(content == null ? "" : content);
+                engine.loadContent("<!doctype html><html><body style='margin:0;background:#101114;color:#e8eaf0'><pre style='white-space:pre-wrap;padding:12px;font:12px Consolas,monospace'>"+safe+"</pre></body></html>");
+            } catch (Throwable ignored) {}
+            log("[editor] falha ao carregar WebView: " + t.getMessage());
+        }
         return widget;
+    }
+
+    private static boolean isMarkdownPath(String path) {
+        if (path == null) return false;
+        String p = path.toLowerCase(Locale.ROOT).trim();
+        return p.endsWith(".md") || p.endsWith(".markdown");
+    }
+
+    private void setMarkdownPreviewMode(EditorWidget widget, boolean preview) {
+        if (widget == null || !widget.markdown) return;
+        widget.markdownPreviewMode = preview;
+        if (widget.mdScroll != null) {
+            widget.mdScroll.setVisible(preview);
+            widget.mdScroll.setManaged(preview);
+        }
+        if (widget.webView != null) {
+            widget.webView.setVisible(!preview);
+            widget.webView.setManaged(!preview);
+        }
+        if (widget.viewModeBtn != null) {
+            widget.viewModeBtn.setSelected(preview);
+            widget.viewModeBtn.setText(preview ? "Editor" : "Preview MD");
+            widget.viewModeBtn.setTooltip(new Tooltip(preview ? "Voltar para o editor" : "Visualizar Markdown"));
+        }
+        if (preview) {
+            refreshMarkdownPreview(widget);
+        }
+    }
+
+    private void refreshMarkdownPreview(EditorWidget widget) {
+        if (widget == null || !widget.markdown || widget.mdBox == null) return;
+        String md = getEditorText(widget);
+        Node rendered = renderMarkdown(md == null ? "" : md);
+        widget.mdBox.getChildren().setAll(rendered);
     }
 
     public static class EditorBridge {
@@ -4678,6 +5682,10 @@ public class IdeLlmDesktop extends Application {
                 widget.dirty = dirty;
                 final IdeLlmDesktop o = owner;
                 Platform.runLater(() -> { if (o != null) o.updateTabDirtyIndicator(widget); });
+            }
+            if (widget.markdown && widget.markdownPreviewMode) {
+                final IdeLlmDesktop o = owner;
+                Platform.runLater(() -> { if (o != null) o.refreshMarkdownPreview(widget); });
             }
         }
         public void onSelectionChanged(String text, int line, int col) {
@@ -4701,7 +5709,15 @@ public class IdeLlmDesktop extends Application {
 
     private static String jsString(String s) {
         if (s == null) s = "";
-        StringBuilder sb = new StringBuilder("\"");
+        // Evita estourar memoria/bridge do WebView ao abrir arquivos enormes (.log etc.)
+        final int MAX = 400_000;
+        boolean truncated = false;
+        if (s.length() > MAX) {
+            s = s.substring(0, MAX) + "\n\n[... truncado para exibicao ...]";
+            truncated = true;
+        }
+        StringBuilder sb = new StringBuilder(s.length() + 32);
+        sb.append("\"");
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
             switch (c) {
@@ -4710,9 +5726,14 @@ public class IdeLlmDesktop extends Application {
                 case '\n': sb.append("\\n"); break;
                 case '\r': sb.append("\\r"); break;
                 case '\t': sb.append("\\t"); break;
+                case '\u2028': sb.append("\\u2028"); break;
+                case '\u2029': sb.append("\\u2029"); break;
                 default:
                     if (c < 32) sb.append(String.format("\\u%04x", (int) c));
-                    else sb.append(c);
+                    else if (c > 0x7FFF) {
+                        // mantem unicode; JS aceita direto, mas garantimos escape seguro para BMP alto/surrogates
+                        sb.append(String.format("\\u%04x", (int) c));
+                    } else sb.append(c);
             }
         }
         sb.append("\"");
@@ -4751,6 +5772,7 @@ public class IdeLlmDesktop extends Application {
         if (p.endsWith(".md")) return "markdown";
         if (p.endsWith(".sh") || p.endsWith(".bat") || p.endsWith(".ps1")) return "shell";
         if (p.endsWith(".properties") || p.endsWith(".conf") || p.endsWith(".ini")) return "properties";
+        if (p.endsWith(".log") || p.endsWith(".txt") || p.endsWith(".out")) return "plain";
         return "plain";
     }
 

@@ -44,17 +44,20 @@ public class ChatController {
                 ollamaService.streamChat(request,
                         token -> {
                             full.append(token);
-                            try { emitter.send(SseEmitter.event().name("token").data(token)); } catch (Exception ignored) {}
+                            try {
+                                // Envia como string JSON para preservar \n, espacos e caracteres especiais sem ambiguidade no SSE.
+                                emitter.send(SseEmitter.event().name("token").data(jsonString(token)));
+                            } catch (Exception ignored) {}
                         },
                         err -> {
                             try {
-                                emitter.send(SseEmitter.event().name("error").data(err == null ? "erro" : err));
+                                emitter.send(SseEmitter.event().name("error").data(jsonString(err == null ? "erro" : err)));
                                 emitter.complete();
                             } catch (Exception ignored) { try { emitter.completeWithError(new RuntimeException(err)); } catch (Exception ignored2) {} }
                         },
                         () -> {
                             try {
-                                emitter.send(SseEmitter.event().name("done").data(full.toString()));
+                                emitter.send(SseEmitter.event().name("done").data(jsonString(full.toString())));
                                 emitter.complete();
                             } catch (Exception ignored) { try { emitter.complete(); } catch (Exception ignored2) {} }
                         });
@@ -85,5 +88,26 @@ public class ChatController {
         modelsMap.put("models", ollamaService.listModels());
         modelsMap.put("default", "qwen2.5-coder:7b");
         return ResponseEntity.ok(modelsMap);
+    }
+
+    // Codifica como string JSON (com aspas) para transporte SSE seguro (preserva quebras/espacos).
+    private static String jsonString(String s) {
+        if (s == null) return "\"\"";
+        StringBuilder sb = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\': sb.append("\\\\"); break;
+                case '"': sb.append("\\\""); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 32) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        sb.append('"');
+        return sb.toString();
     }
 }
