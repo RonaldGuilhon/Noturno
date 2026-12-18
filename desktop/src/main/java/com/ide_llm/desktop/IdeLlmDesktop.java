@@ -581,15 +581,19 @@ public class IdeLlmDesktop extends Application {
         // ---- Toolbar de a\u00e7\u00f5es ----
         Button intelDeps = new Button("Depend\u00eancias");
         intelDeps.getStyleClass().add("ghost-btn");
+        intelDeps.setTooltip(new Tooltip("Mostrar dependências do projeto"));
         intelDeps.setOnAction(e -> showDependencies());
         Button intelDocs = new Button("Gerar docs");
         intelDocs.getStyleClass().add("ghost-btn");
+        intelDocs.setTooltip(new Tooltip("Gerar documentação da Knowledge Base"));
         intelDocs.setOnAction(e -> generateKnowledgeBaseDocs());
         Button intelInsight = new Button("Insight");
         intelInsight.getStyleClass().add("ghost-btn");
+        intelInsight.setTooltip(new Tooltip("Gerar insight sobre código selecionado"));
         intelInsight.setOnAction(e -> runCodeInsight());
         Button intelAsk = new Button("Ask Projeto");
         intelAsk.getStyleClass().add("ghost-btn");
+        intelAsk.setTooltip(new Tooltip("Fazer pergunta ao projeto inteiro"));
         intelAsk.setOnAction(e -> askProjectFromPrompt());
 
         final CheckBox insightToggle = new CheckBox("Auto Insight");
@@ -603,12 +607,15 @@ public class IdeLlmDesktop extends Application {
         HBox.setHgrow(toolbarSpacer, Priority.ALWAYS);
         Button intelKb = new Button("Knowledge Base");
         intelKb.getStyleClass().add("ghost-btn");
+        intelKb.setTooltip(new Tooltip("Abrir Knowledge Base (NCI)"));
         intelKb.setOnAction(e -> openKnowledgeBaseTab());
         Button intelNciScan = new Button("Analisar NCI");
         intelNciScan.getStyleClass().add("ghost-btn");
+        intelNciScan.setTooltip(new Tooltip("Executar análise completa do projeto"));
         intelNciScan.setOnAction(e -> scanAndGenerateNciDocs());
         Button intelNciDocs = new Button("Docs NCI");
         intelNciDocs.getStyleClass().add("ghost-btn");
+        intelNciDocs.setTooltip(new Tooltip("Gerar documentação NCI"));
         intelNciDocs.setOnAction(e -> generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected()));
         HBox toolbar = new HBox(8, intelDeps, intelDocs, intelKb, intelInsight, intelAsk,
                 intelNciScan, intelNciDocs, toolbarSpacer, insightToggle);
@@ -1152,22 +1159,199 @@ public class IdeLlmDesktop extends Application {
         }, err -> showError("Erro ao gerar docs", err.getMessage()));
     }
 
-    // --------------------- Knowledge Base (NCI) ---------------------
+    // Modal da Knowledge Base (janela própria, maximizada)
+    private Stage kbModalStage;
+
+    // Constrói o conteúdo do modal Knowledge Base (reutilizado)
+    private VBox buildKnowledgeBaseModalContent() {
+        VBox modalContent = new VBox(10);
+        modalContent.getStyleClass().add("kb-root");
+        modalContent.getChildren().addAll(
+            buildKnowledgeBar(),
+            buildKnowledgeBaseView()
+        );
+        return modalContent;
+    }
 
     private void openKnowledgeBaseTab() {
-        if (editorTabs == null) return;
-        if (knowledgeTab != null && editorTabs.getTabs().contains(knowledgeTab)) {
-            editorTabs.getSelectionModel().select(knowledgeTab);
+        // Se já houver modal aberto, trazemos ao primeiro plano
+        if (kbModalStage != null && kbModalStage.isShowing()) {
+            kbModalStage.toFront();
+            // Recarregar árvore por si foi gerada docs enquanto estava fechado
             refreshKbTree();
+            loadKbDoc("analysis/INDEX.md");
             return;
         }
-        knowledgeTab = new Tab("Knowledge Base", buildKnowledgeBaseView());
-        knowledgeTab.setClosable(false);
-        knowledgeTab.setTooltip(new Tooltip("Documentação NCI gerada em .nocturne"));
-        editorTabs.getTabs().add(knowledgeTab);
-        editorTabs.getSelectionModel().select(knowledgeTab);
+        kbModalStage = new Stage();
+        kbModalStage.setTitle("Knowledge Base - NCI");
+        kbModalStage.setMaximized(true);
+        kbModalStage.initOwner(editorTabs.getScene().getWindow());
+        kbModalStage.setOnHiding(e -> kbModalStage = null);
+        kbModalStage.setOnShowing(e -> {
+            // garantir que o foco retorne ao stage quando fechado
+        });
+        // Constrói o conteúdo dentro do stage
+        VBox modalContent = buildKnowledgeBaseModalContent();
+        Scene scene = new Scene(modalContent, 1200, 900);
+        try { java.net.URL css = IdeLlmDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
+        kbModalStage.setScene(scene);
+        // Carregar documentos existentes ao abrir
         refreshKbTree();
         loadKbDoc("analysis/INDEX.md");
+        kbModalStage.show();
+    }
+
+    private Node buildKnowledgeBar() {
+        Label kicker = new Label("NCI / NOCTURNE CODE INTELLIGENCE");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Knowledge Base");
+        title.getStyleClass().add("panel-title");
+        VBox titles = new VBox(2, kicker, title);
+
+        Button closeBtn = new Button("×");
+        closeBtn.getStyleClass().add("close-btn");
+        closeBtn.setOnAction(e -> kbModalStage.hide());
+
+        Button scanBtn = new Button("Analisar + gerar");
+        scanBtn.getStyleClass().add("primary-cta");
+        scanBtn.setOnAction(e -> scanAndGenerateNciDocs());
+        Button genBtn = new Button("Gerar docs");
+        genBtn.getStyleClass().add("ghost-btn");
+        genBtn.setOnAction(e -> generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected()));
+        Button cancelBtn = new Button("Cancelar");
+        cancelBtn.getStyleClass().add("ghost-btn");
+        cancelBtn.setOnAction(e -> cancelNciOperation());
+        Button refreshBtn = new Button("Atualizar");
+        refreshBtn.getStyleClass().add("ghost-btn");
+        refreshBtn.setOnAction(e -> { refreshKbTree(); nciDocsStatus(); });
+        HBox actions = new HBox(8, closeBtn, scanBtn, genBtn, cancelBtn, refreshBtn);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        kbAiToggle = new CheckBox("Usar IA (Ollama)");
+        kbAiToggle.setSelected(false);
+        kbAiToggle.setTooltip(new Tooltip("Gera explicações por arquivo. Requer nci.ai.enabled=true no backend."));
+        kbAiToggle.getStyleClass().add("muted");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox topRow = new HBox(10, titles, spacer, actions, kbAiToggle);
+        topRow.setAlignment(Pos.CENTER_LEFT);
+
+        kbStatusLabel = new Label("Knowledge Base pronta");
+        kbStatusLabel.getStyleClass().add("kb-status");
+        kbProgress = new ProgressBar(-1);
+        kbProgress.setMaxWidth(Double.MAX_VALUE);
+        kbProgress.setVisible(false);
+        kbProgress.setManaged(false);
+        HBox statusRow = new HBox(10, kbStatusLabel, kbProgress);
+        statusRow.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(kbProgress, Priority.ALWAYS);
+        statusRow.getStyleClass().add("kb-status-row");
+
+        kbSearchField = new TextField();
+        kbSearchField.setPromptText("Buscar documento, arquivo, método ou variável...");
+        kbSearchField.setMaxWidth(Double.MAX_VALUE);
+        kbSearchField.textProperty().addListener((obs, o, n) -> {
+            final String q = n == null ? "" : n.trim();
+            Timeline old = (Timeline) kbSearchField.getProperties().get("kbDebounce");
+            if (old != null) old.stop();
+            Timeline debounce = new Timeline(new KeyFrame(Duration.millis(300), ev -> searchKnowledge(q)));
+            debounce.setCycleCount(1);
+            kbSearchField.getProperties().put("kbDebounce", debounce);
+            debounce.play();
+        });
+        kbSearchField.setOnAction(e -> searchKnowledge(kbSearchField.getText()));
+
+        // Filtro por categoria
+        ToggleGroup catGroup = new ToggleGroup();
+        RadioButton rbAnalysis = new RadioButton("Analysis");
+        rbAnalysis.setToggleGroup(catGroup);
+        rbAnalysis.setUserData("analysis");
+        rbAnalysis.setSelected(true);
+        rbAnalysis.setOnAction(e -> { kbSearchByCategory = "analysis".equals(rbAnalysis.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        RadioButton rbFiles = new RadioButton("Files");
+        rbFiles.setToggleGroup(catGroup);
+        rbFiles.setUserData("files");
+        rbFiles.setOnAction(e -> { kbSearchByCategory = "files".equals(rbFiles.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        RadioButton rbDiags = new RadioButton("Diagrams");
+        rbDiags.setToggleGroup(catGroup);
+        rbDiags.setUserData("diagrams");
+        rbDiags.setOnAction(e -> { kbSearchByCategory = "diagrams".equals(rbDiags.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        RadioButton rbDatabase = new RadioButton("Database");
+        rbDatabase.setToggleGroup(catGroup);
+        rbDatabase.setUserData("database");
+        rbDatabase.setOnAction(e -> { kbSearchByCategory = "database".equals(rbDatabase.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        HBox catBar = new HBox(6, rbAnalysis, rbFiles, rbDiags, rbDatabase);
+        catBar.setAlignment(Pos.CENTER_LEFT);
+        catBar.setVisible(false);
+
+        kbTree = new TreeView<NciDocEntry>();
+        kbTree.getStyleClass().add("kb-tree");
+        kbTree.setShowRoot(false);
+        kbTree.setCellFactory(tv -> new TreeCell<NciDocEntry>() {
+            @Override protected void updateItem(NciDocEntry item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) { setText(null); setGraphic(null); return; }
+                String display = item.label;
+                if (kbShowMetadata) {
+                    if (!"".equals(item.confidence)) display += " [" + item.confidence + "]";
+                    if (item.stale) display += " (obsoleto)";
+                    if (item.aiEnhanced) display += " ✦";
+                } else {
+                    display += (item.stale ? "  (obsoleto)" : "") + (item.aiEnhanced ? "  ✦" : "");
+                }
+                setText(display);
+                getStyleClass().removeAll("kb-cell-dir", "kb-cell-doc", "kb-cell-symbol", "kb-cell-stale");
+                if ("directory".equals(item.kind) || "root".equals(item.kind)) getStyleClass().add("kb-cell-dir");
+                else if ("symbol".equals(item.kind)) getStyleClass().add("kb-cell-symbol");
+                else getStyleClass().add("kb-cell-doc");
+                if (item.stale) getStyleClass().add("kb-cell-stale");
+            }
+        });
+        kbTree.setOnMouseClicked(e -> {
+            if (e.getClickCount() < 2) return;
+            TreeItem<NciDocEntry> sel = kbTree.getSelectionModel().getSelectedItem();
+            if (sel == null || sel.getValue() == null) return;
+            NciDocEntry d = sel.getValue();
+            if ("symbol".equals(d.kind)) {
+                if (d.source != null && !d.source.isEmpty()) openFileInEditorAtLine(d.source, d.line > 0 ? d.line : 1);
+            } else if (!"directory".equals(d.kind) && !"root".equals(d.kind) && !"empty".equals(d.kind)) {
+                loadKbDoc(d.path);
+            }
+        });
+        VBox left = new VBox(8, kbSearchField, catBar, kbTree);
+        VBox.setVgrow(kbTree, Priority.ALWAYS);
+        left.getStyleClass().add("kb-left");
+
+        kbDocPathLabel = new Label("(nenhum documento)");
+        kbDocPathLabel.getStyleClass().add("kb-doc-path");
+        Button openSource = new Button("Abrir origem");
+        openSource.getStyleClass().add("ghost-btn");
+        openSource.setOnAction(e -> openKbSource());
+        Region docSp = new Region();
+        HBox.setHgrow(docSp, Priority.ALWAYS);
+        HBox docHeader = new HBox(8, kbDocPathLabel, docSp, openSource);
+        docHeader.setAlignment(Pos.CENTER_LEFT);
+        docHeader.getStyleClass().add("kb-doc-header");
+
+        kbContent = new VBox(10);
+        kbContent.getStyleClass().add("md-root");
+        kbScroll = new ScrollPane(kbContent);
+        kbScroll.setFitToWidth(true);
+        kbScroll.getStyleClass().add("kb-scroll");
+        VBox.setVgrow(kbScroll, Priority.ALWAYS);
+        BorderPane right = new BorderPane(kbScroll);
+        right.setTop(docHeader);
+
+        SplitPane split = new SplitPane(left, right);
+        split.setDividerPositions(0.26);
+        VBox.setVgrow(split, Priority.ALWAYS);
+
+        VBox root = new VBox(10, topRow, statusRow, split);
+        root.setPadding(new Insets(14));
+        VBox.setVgrow(split, Priority.ALWAYS);
+        root.getStyleClass().add("kb-root");
+        return root;
     }
 
     private Node buildKnowledgeBaseView() {
