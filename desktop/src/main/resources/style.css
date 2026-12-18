@@ -852,7 +852,6 @@
 
 /* ---- Knowledge Base (NCI) ---- */
 .kb-root { -fx-background-color: -c-bg; }
-.kb-entry-btn { -fx-background-color: -c-surface; }
 .kb-status { -fx-text-fill: -c-fg-faint; -fx-font-size: 11px; }
 .kb-status-row { -fx-padding: 0 0 4 0; }
 .kb-left { -fx-padding: 0 10 0 0; }

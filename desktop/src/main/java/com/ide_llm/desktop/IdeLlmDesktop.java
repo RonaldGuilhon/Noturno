@@ -711,9 +711,7 @@ public class IdeLlmDesktop extends Application {
         Button newFile = iconActionSvg("M9 3h2v4h4v2h-4v4H9V9H5V7h4z", "Novo arquivo", e -> createNewFile());
         Button newFolder = iconActionSvg("M2 4h4l1.2 1.5H14V13H2V4zm1.2 2.8V11.8h9.6V6.8H2.2z", "Nova pasta", e -> createNewFolder());
         Button refresh = iconActionSvg("M12.8 7.2A4.9 4.9 0 1 0 12 11l1.2 1.2A6.5 6.5 0 1 1 14.4 6.6V4h-1.6v3.2z", "Atualizar workspace", e -> refreshWorkspace());
-        Button knowledge = iconActionSvg("M4 5.5A2.5 2.5 0 0 1 6.5 3H19a1 1 0 0 1 1 1v14.5a.5.5 0 0 1-.8.4A6.6 6.6 0 0 0 14 18H6.5A2.5 2.5 0 0 1 4 15.5z", "Base de Conhecimento (NCI)", e -> openKnowledgeBaseTab());
-        knowledge.getStyleClass().add("kb-entry-btn");
-        HBox actions = new HBox(6, newFile, newFolder, refresh, knowledge);
+        HBox actions = new HBox(6, newFile, newFolder, refresh);
         actions.setAlignment(Pos.TOP_RIGHT);
 
         HBox topRow = new HBox(8, titles, actions);
