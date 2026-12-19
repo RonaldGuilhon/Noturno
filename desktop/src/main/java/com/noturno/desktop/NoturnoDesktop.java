@@ -355,10 +355,8 @@ public class NoturnoDesktop extends Application {
 
         HBox top = new HBox(8,
                 brand,
-                new Separator(Orientation.VERTICAL),
                 workspaceLabel,
                 saveBtn, homeBtn,
-                new Separator(Orientation.VERTICAL),
                 modelHint, modelValue,
                 sp,
                 ollamaLabel, connectBtn);
@@ -408,7 +406,7 @@ public class NoturnoDesktop extends Application {
         HBox controls = new HBox(4, minBtn, maxBtn, closeBtn);
         controls.setAlignment(Pos.CENTER_RIGHT);
         controls.getStyleClass().add("win-controls");
-        topBar.getChildren().addAll(new Separator(Orientation.VERTICAL), controls);
+        topBar.getChildren().add(controls);
 
         // Arrastar a janela pela barra superior + duplo clique para maximizar/restaurar.
         topBar.setOnMousePressed(e -> {
@@ -2764,7 +2762,17 @@ public class NoturnoDesktop extends Application {
     private void applyExplorerWidth() {
         if (explorer == null || explorerScroll == null) return;
         double viewport = explorerScroll.getViewportBounds() == null ? 0 : explorerScroll.getViewportBounds().getWidth();
-        explorer.setPrefWidth(Math.max(explorerContentWidth, viewport));
+        if (viewport <= 0) {
+            explorer.setPrefWidth(Math.max(explorerContentWidth, 200));
+            return;
+        }
+        if (explorerContentWidth > viewport + 1) {
+            // só cresce (e mostra a barra horizontal) quando o conteúdo realmente não cabe
+            explorer.setPrefWidth(explorerContentWidth);
+        } else {
+            // 1px a menos evita a barra por arredondamento quando o conteúdo cabe
+            explorer.setPrefWidth(Math.max(0, viewport - 1));
+        }
     }
 
     private String treePath(TreeItem<ExplorerEntry> item) {

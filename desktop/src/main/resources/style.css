@@ -42,11 +42,9 @@
 /* ---- Top shell ---- */
 .top-shell {
     -fx-background-color: -c-bg;
-    -fx-border-color: -c-line;
-    -fx-border-width: 0 0 1 0;
 }
 .top-unified {
-    -fx-background-color: linear-gradient(to bottom, #12151a, -c-bg);
+    -fx-background-color: -c-bg;
     -fx-padding: 6 12 6 12;
     -fx-min-height: 42px;
 }
