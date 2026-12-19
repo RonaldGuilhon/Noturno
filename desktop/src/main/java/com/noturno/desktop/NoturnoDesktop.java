@@ -32,6 +32,7 @@ import javafx.scene.shape.SVGPath;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.paint.Color;
 import javafx.stage.DirectoryChooser;
+import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
 import javafx.stage.WindowEvent;
@@ -1918,8 +1919,29 @@ public class NoturnoDesktop extends Application {
         SVGPath path = new SVGPath();
         path.setContent(svg);
         path.setFill(Color.web("#9aa7bb"));
-        path.setScaleX(0.583);
-        path.setScaleY(0.583);
+        path.setScaleX(0.50);
+        path.setScaleY(0.50);
+        StackPane g = new StackPane(path);
+        g.setMinSize(12, 12);
+        g.setPrefSize(12, 12);
+        g.setMaxSize(12, 12);
+        g.setAlignment(Pos.CENTER);
+        Button b = new Button();
+        b.setGraphic(g);
+        b.setOnAction(handler);
+        b.setTooltip(new Tooltip(tooltip));
+        b.setAccessibleText(tooltip);
+        b.getStyleClass().add("msg-icon-btn");
+        return b;
+    }
+
+    /** Botao de icone compacto para a barra do bloco de codigo. */
+    private Button codeActionIcon(String svg, String tooltip, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
+        SVGPath path = new SVGPath();
+        path.setContent(svg);
+        path.setFill(Color.web("#cfd6e2"));
+        path.setScaleX(0.58);
+        path.setScaleY(0.58);
         StackPane g = new StackPane(path);
         g.setMinSize(14, 14);
         g.setPrefSize(14, 14);
@@ -1930,7 +1952,12 @@ public class NoturnoDesktop extends Application {
         b.setOnAction(handler);
         b.setTooltip(new Tooltip(tooltip));
         b.setAccessibleText(tooltip);
-        b.getStyleClass().add("msg-icon-btn");
+        b.getStyleClass().add("code-btn");
+        b.setMinSize(26, 26);
+        b.setPrefSize(26, 26);
+        b.setMaxSize(26, 26);
+        b.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        b.setFocusTraversable(false);
         return b;
     }
 
@@ -5033,9 +5060,7 @@ public class NoturnoDesktop extends Application {
         bubble.setMaxWidth(Double.MAX_VALUE);
         Label who = new Label("Erro");
         who.getStyleClass().add("msg-author");
-        TextFlow body = new TextFlow();
-        body.getStyleClass().add("md-para");
-        appendInlineLines(body, text == null ? "" : text);
+        Node body = renderMarkdown(text == null ? "" : text);
 
         HBox actions = new HBox(8);
         Button retry = new Button("Tentar novamente");
@@ -5400,26 +5425,47 @@ public class NoturnoDesktop extends Application {
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        final Button wrapBtn = new Button("\u21C4");
-        wrapBtn.getStyleClass().add("code-btn");
-        wrapBtn.setTooltip(new Tooltip("Ativar/desativar quebra de linha"));
-        final Button copy = new Button("\u29C9 Copiar c\u00f3digo");
-        copy.getStyleClass().add("code-btn");
-        copy.setTooltip(new Tooltip("Copiar apenas o conte\u00fado do bloco"));
-        final Button run = new Button("\u25B6");
-        run.getStyleClass().add("code-btn");
-        run.setTooltip(new Tooltip("Enviar para o terminal"));
-        final Button apply = new Button("\u21B8");
-        apply.getStyleClass().add("code-btn");
-        apply.setTooltip(new Tooltip("Abrir no editor"));
+        final Button copy = codeActionIcon(
+                "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z",
+                "Copiar código",
+                null);
+        final Button run = codeActionIcon("M8 5v14l11-7z", "Enviar para o terminal", null);
+        final Button view = codeActionIcon(
+                "M12 5c-7 0-11 7-11 7s4 7 11 7 11-7 11-7-4-7-11-7zm0 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8zm0-6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z",
+                "Visualizar código",
+                null);
 
-        HBox head = new HBox(8, langLabel, spacer, wrapBtn, copy, run, apply);
+        HBox head = new HBox(8, langLabel, spacer, copy, run, view);
         head.setAlignment(Pos.CENTER_LEFT);
         head.getStyleClass().add("code-head");
 
         final String codeText = code == null ? "" : code;
-        String[] codeLines = codeText.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
+        final TextFlow flow = buildCodeFlow(codeText, rawLang);
 
+        final ScrollPane codeScroll = new ScrollPane(flow);
+        codeScroll.getStyleClass().add("code-scroll");
+        codeScroll.setFitToWidth(false);
+        codeScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        codeScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        codeScroll.setMaxHeight(320);
+        codeScroll.setMinWidth(0);
+        int lineCount = codeText.isEmpty() ? 1 : codeText.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1).length;
+        codeScroll.setPrefViewportHeight(Math.max(44, Math.min(lineCount * 17.0 + 12, 320)));
+
+        copy.setOnAction(e -> {
+            copyToClipboard(codeText);
+            status("Código copiado");
+        });
+        run.setOnAction(e -> runInTerminal(codeText));
+        view.setOnAction(e -> showCodeModal(langText, rawLang, codeText));
+
+        block.getChildren().addAll(head, codeScroll);
+        return block;
+    }
+
+    private TextFlow buildCodeFlow(String code, String rawLang) {
+        String codeText = code == null ? "" : code;
+        String[] codeLines = codeText.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
         final TextFlow flow = new TextFlow();
         flow.getStyleClass().add("code-flow");
         int lnWidth = Math.max(2, String.valueOf(codeLines.length).length());
@@ -5431,45 +5477,59 @@ public class NoturnoDesktop extends Application {
             highlightLine(flow, rawLang, line);
             if (i < codeLines.length - 1) flow.getChildren().add(new Text("\n"));
         }
+        return flow;
+    }
 
-        final ScrollPane codeScroll = new ScrollPane(flow);
-        codeScroll.getStyleClass().add("code-scroll");
-        codeScroll.setFitToWidth(false);
-        codeScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
-        codeScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
-        codeScroll.setMaxHeight(440);
-        codeScroll.setMinWidth(0);
-        codeScroll.setPrefViewportHeight(Math.max(40, Math.min(codeLines.length * 17.0 + 12, 440)));
+    private void showCodeModal(String langText, String rawLang, String codeText) {
+        Stage modal = new Stage();
+        Stage owner = primaryStage();
+        if (owner != null) modal.initOwner(owner);
+        modal.initModality(Modality.NONE);
+        modal.setTitle("Visualizar código" + (langText == null || langText.isEmpty() || "CODE".equals(langText) ? "" : " - " + langText));
 
-        final boolean[] wrapped = { false };
-        wrapBtn.setOnAction(e -> {
-            wrapped[0] = !wrapped[0];
-            if (wrapped[0]) {
-                codeScroll.setFitToWidth(true);
-                flow.prefWidthProperty().bind(codeScroll.widthProperty().subtract(24));
-                if (!wrapBtn.getStyleClass().contains("code-btn-active")) wrapBtn.getStyleClass().add("code-btn-active");
-            } else {
-                flow.prefWidthProperty().unbind();
-                flow.setPrefWidth(Region.USE_COMPUTED_SIZE);
-                codeScroll.setFitToWidth(false);
-                wrapBtn.getStyleClass().remove("code-btn-active");
-            }
+        Label title = new Label("Código" + (langText == null || langText.isEmpty() || "CODE".equals(langText) ? "" : " (" + langText + ")"));
+        title.getStyleClass().add("panel-title");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Button copy = iconAction(
+                "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z",
+                "Copiar código",
+                e -> { copyToClipboard(codeText == null ? "" : codeText); status("Código copiado"); });
+        copy.getStyleClass().add("code-btn");
+        Button close = new Button("Fechar");
+        close.getStyleClass().add("ghost-btn");
+        close.setOnAction(e -> modal.close());
+        HBox header = new HBox(10, title, spacer, copy, close);
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.setPadding(new Insets(12, 14, 12, 14));
+        header.getStyleClass().add("side-panel-header");
+
+        TextFlow flow = buildCodeFlow(codeText, rawLang);
+        flow.setPadding(new Insets(4, 2, 8, 2));
+        final ScrollPane scroll = new ScrollPane(flow);
+        scroll.getStyleClass().add("code-scroll");
+        scroll.setFitToWidth(false);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scroll.setPannable(true);
+
+        VBox codeCard = new VBox(scroll);
+        codeCard.getStyleClass().add("code-block");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+
+        BorderPane root = new BorderPane();
+        root.setTop(header);
+        root.setCenter(codeCard);
+        BorderPane.setMargin(codeCard, new Insets(12));
+        root.setStyle("-fx-background-color: #121418;");
+
+        Scene scene = new Scene(root, 980, 700);
+        scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+        scene.setOnKeyPressed(e -> {
+            if (e.getCode() == javafx.scene.input.KeyCode.ESCAPE) modal.close();
         });
-
-        copy.setOnAction(e -> {
-            copyToClipboard(codeText);
-            status("C\u00f3digo copiado");
-            copy.setText("\u2713 Copiado!");
-            new Thread(() -> {
-                try { Thread.sleep(1200); } catch (InterruptedException ignored) {}
-                Platform.runLater(() -> copy.setText("\u29C9 Copiar c\u00f3digo"));
-            }).start();
-        });
-        run.setOnAction(e -> runInTerminal(codeText));
-        apply.setOnAction(e -> applyCodeBlockToEditor(codeText));
-
-        block.getChildren().addAll(head, codeScroll);
-        return block;
+        modal.setScene(scene);
+        modal.show();
     }
 
     /** Anexa um trecho de texto ao TextFlow com uma classe de estilo de token. */
@@ -5692,13 +5752,7 @@ public class NoturnoDesktop extends Application {
         flushTok(flow, plain, "code-tok");
     }
 
-    private void appendInlineLines(TextFlow flow, String text) {
-        String[] lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
-        for (int i = 0; i < lines.length; i++) {
-            if (i > 0) flow.getChildren().add(new Text("\n"));
-            appendInline(flow, lines[i]);
-        }
-    }
+
 
     private void openIntelligenceResult(String item) {
         if (item == null) return;
@@ -5742,8 +5796,31 @@ public class NoturnoDesktop extends Application {
         return hasSep || hasExt;
     }
 
+    private void appendInlineLines(TextFlow flow, String text) {
+        if (text == null || text.isEmpty()) return;
+        String[] lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) flow.getChildren().add(new Text("\n"));
+            appendInline(flow, lines[i], null);
+        }
+    }
+
     private void appendInline(TextFlow flow, String text) {
         appendInline(flow, text, null);
+    }
+
+    private static int findSingleMarkerEnd(String text, char marker, int from) {
+        for (int j = from; j < text.length(); j++) {
+            if (text.charAt(j) != marker) continue;
+            // don't treat ** as single *
+            if (marker == '*' && j + 1 < text.length() && text.charAt(j + 1) == '*') { j++; continue; }
+            if (marker == '*' && j - 1 >= 0 && text.charAt(j - 1) == '*') continue;
+            if (marker == '_' && j + 1 < text.length() && text.charAt(j + 1) == '_') { j++; continue; }
+            if (marker == '_' && j - 1 >= 0 && text.charAt(j - 1) == '_') continue;
+            if (j == from) continue; // empty
+            return j;
+        }
+        return -1;
     }
 
     private void appendInline(TextFlow flow, String text, final String base) {
@@ -5778,23 +5855,40 @@ public class NoturnoDesktop extends Application {
             // bold **...**
             if (c == '*' && i + 1 < n && text.charAt(i + 1) == '*') {
                 int end = text.indexOf("**", i + 2);
-                if (end > i) {
+                if (end > i + 1) {
                     tok(flow, text.substring(i + 2, end), "md-bold");
                     i = end + 2;
                     continue;
                 }
-                // sem fechamento durante stream: nao mostrar "**"
-                tok(flow, text.substring(i + 2), "md-bold");
+                // sem fechamento: nao mostrar "**"
+                String rest = text.substring(i + 2);
+                if (!rest.isEmpty()) tok(flow, rest, "md-bold");
+                break;
+            }
+            // bold __...__
+            if (c == '_' && i + 1 < n && text.charAt(i + 1) == '_') {
+                int end = text.indexOf("__", i + 2);
+                if (end > i + 1) {
+                    tok(flow, text.substring(i + 2, end), "md-bold");
+                    i = end + 2;
+                    continue;
+                }
+                String rest = text.substring(i + 2);
+                if (!rest.isEmpty()) tok(flow, rest, "md-bold");
                 break;
             }
             // italic *...* or _..._
             if ((c == '*' || c == '_') && i + 1 < n && text.charAt(i + 1) != ' ' && text.charAt(i + 1) != c) {
-                int end = text.indexOf(c, i + 1);
-                if (end > i + 1 && (end + 1 >= n || text.charAt(end + 1) != c)) {
+                int end = findSingleMarkerEnd(text, c, i + 1);
+                if (end > i + 1) {
                     tok(flow, text.substring(i + 1, end), "md-italic");
                     i = end + 1;
                     continue;
                 }
+                // sem fechamento: nao vazar marcador cru
+                String rest = text.substring(i + 1);
+                if (!rest.isEmpty()) tok(flow, rest, "md-italic");
+                break;
             }
             // strikethrough ~~...~~
             if (c == '~' && i + 1 < n && text.charAt(i + 1) == '~') {

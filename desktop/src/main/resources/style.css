@@ -452,7 +452,7 @@
 .quick-chip:hover { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent-hi; -fx-border-color: -c-accent-line; }
 
 /* code block wrap toggle active */
-.code-btn-active { -fx-text-fill: -c-accent; -fx-border-color: rgba(245,200,76,0.40); -fx-background-color: -c-accent-soft; }
+.code-btn-active { -fx-text-fill: -c-accent; -fx-background-color: rgba(245,200,76,0.10); }
 
 /* ---- Chat conversation (sem card: mensagens planas para ganhar espaço) ---- */
 .chat-scroll {
@@ -508,15 +508,21 @@
 .msg-body { -fx-text-fill: #e3e7ee; -fx-font-size: 13px; -fx-line-spacing: 2px; }
 .msg-author { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; -fx-font-weight: 800; }
 .msg-error .msg-author { -fx-text-fill: -c-err; }
-.msg-footer { -fx-padding: 4 0 0 0; }
+.msg-footer { -fx-padding: 2 0 0 0; }
 .msg-icon-btn {
     -fx-background-color: transparent;
     -fx-border-color: transparent;
-    -fx-background-radius: 6;
-    -fx-padding: 4;
+    -fx-background-radius: 4;
+    -fx-padding: 2;
     -fx-cursor: hand;
+    -fx-min-width: 22px;
+    -fx-min-height: 22px;
+    -fx-pref-width: 22px;
+    -fx-pref-height: 22px;
+    -fx-focus-color: transparent;
+    -fx-faint-focus-color: transparent;
 }
-.msg-icon-btn:hover { -fx-background-color: -c-surface-hi; }
+.msg-icon-btn:hover { -fx-background-color: transparent; -fx-opacity: 0.85; }
 
 .typing-dots { -fx-text-fill: -c-accent; -fx-font-size: 13px; -fx-font-weight: 800; -fx-min-width: 18px; }
 .typing-text { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
@@ -604,7 +610,7 @@
     -fx-border-width: 1;
 }
 .code-head {
-    -fx-padding: 8 10 8 12;
+    -fx-padding: 6 8 6 10;
     -fx-background-color: #15181e;
     -fx-background-radius: 12 12 0 0;
     -fx-border-color: -c-line;
@@ -612,16 +618,21 @@
 }
 .code-lang { -fx-text-fill: #9aa1ad; -fx-font-size: 10px; -fx-font-weight: 800; }
 .code-btn {
-    -fx-background-color: #1d212a;
+    -fx-background-color: transparent;
     -fx-text-fill: -c-fg;
     -fx-font-size: 10px;
-    -fx-padding: 4 10 4 10;
-    -fx-background-radius: 8;
-    -fx-border-color: #2f3541;
-    -fx-border-radius: 8;
+    -fx-padding: 4;
+    -fx-background-radius: 6;
+    -fx-border-color: transparent;
+    -fx-border-radius: 6;
     -fx-cursor: hand;
+    -fx-min-width: 26px;
+    -fx-min-height: 26px;
+    -fx-pref-width: 26px;
+    -fx-pref-height: 26px;
+    -fx-content-display: GRAPHIC-ONLY;
 }
-.code-btn:hover { -fx-background-color: -c-line; -fx-text-fill: -c-accent; -fx-border-color: #454d5c; }
+.code-btn:hover { -fx-background-color: rgba(255,255,255,0.06); -fx-text-fill: -c-accent; -fx-border-color: transparent; }
 
 .code-flow {
     -fx-font-family: "Consolas", "JetBrains Mono", "Cascadia Mono", monospace;
