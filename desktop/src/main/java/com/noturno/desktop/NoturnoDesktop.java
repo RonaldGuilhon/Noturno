@@ -141,6 +141,9 @@ public class NoturnoDesktop extends Application {
     private Label workspaceLabel;
 
     private TreeView<ExplorerEntry> explorer;
+    private ScrollPane explorerScroll;
+    private double explorerContentWidth;
+    private VBox activityRail;
     private TabPane editorTabs;
     private VBox chatMessages;
     private ScrollPane chatScroll;
@@ -212,7 +215,7 @@ public class NoturnoDesktop extends Application {
     private TabPane bottomDock;
     private Stage terminalModal;
     private double lastExplorerDividerPos = 0.20;
-    private double lastChatDividerPos = 0.74;
+    private double lastChatDividerPos = 0.66;
     private Button[] railButtons;
     private VBox explorerPanel;
     private VBox searchPanel;
@@ -222,7 +225,6 @@ public class NoturnoDesktop extends Application {
     private VBox settingsPanel;
     private Label contextChipLabel;
     private Label workspaceFooterLabel;
-    private Label chatModelLabel;
     private Label chatContextLabel;
     private CheckBox ctxIncludeWorkspace;
     private CheckBox ctxIncludeFile;
@@ -269,7 +271,7 @@ public class NoturnoDesktop extends Application {
         mainSplit.setOrientation(Orientation.HORIZONTAL);
         mainSplit.getStyleClass().add("main-split");
         mainSplit.getItems().addAll(left, center, aiPanel);
-        mainSplit.setDividerPositions(0.20, 0.74);
+        mainSplit.setDividerPositions(0.20, 0.66);
         applyPaneCard(left);
         applyPaneCard(center);
         applyPaneCard(aiPanel);
@@ -340,7 +342,6 @@ public class NoturnoDesktop extends Application {
         modelValue.getStyleClass().addAll("workspace-pill", "model-pill");
         modelBox.valueProperty().addListener((obs, o, n) -> {
             if (n != null) modelValue.setText(n);
-            if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
         });
 
         Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
@@ -352,7 +353,7 @@ public class NoturnoDesktop extends Application {
         connectBtn.getStyleClass().add("ghost-btn");
         connectBtn.setOnAction(e -> connectBackendAndOllama());
 
-        HBox top = new HBox(10,
+        HBox top = new HBox(8,
                 brand,
                 new Separator(Orientation.VERTICAL),
                 workspaceLabel,
@@ -440,8 +441,8 @@ public class NoturnoDesktop extends Application {
         SVGPath path = new SVGPath();
         path.setContent(svg);
         path.setFill(Color.web("#F1F3F6"));
-        path.setScaleX(0.9);
-        path.setScaleY(0.9);
+        path.setScaleX(0.667);
+        path.setScaleY(0.667);
         StackPane g = new StackPane(path);
         g.setMinSize(16, 16);
         g.setPrefSize(16, 16);
@@ -559,7 +560,8 @@ public class NoturnoDesktop extends Application {
     }
 
     private HBox buildLeftRailAndPanel() {
-        VBox rail = new VBox(10);
+        VBox rail = new VBox(6);
+        activityRail = rail;
         rail.getStyleClass().add("activity-rail");
         rail.setAlignment(Pos.TOP_CENTER);
 
@@ -613,12 +615,12 @@ public class NoturnoDesktop extends Application {
         SVGPath path = new SVGPath();
         path.setContent(svg);
         path.setFill(Color.web("#8e95a2"));
-        path.setScaleX(0.75);
-        path.setScaleY(0.75);
+        path.setScaleX(0.667);
+        path.setScaleY(0.667);
         StackPane g = new StackPane(path);
-        g.setMinSize(18, 18);
-        g.setPrefSize(18, 18);
-        g.setMaxSize(18, 18);
+        g.setMinSize(16, 16);
+        g.setPrefSize(16, 16);
+        g.setMaxSize(16, 16);
         g.setAlignment(Pos.CENTER);
         return g;
     }
@@ -675,6 +677,7 @@ public class NoturnoDesktop extends Application {
         }
         sidePanelStack.setVisible(visible);
         sidePanelStack.setManaged(visible);
+        sidePanelStack.setMinWidth(visible ? Region.USE_COMPUTED_SIZE : 0);
         sidePanelStack.setMaxWidth(visible ? Region.USE_COMPUTED_SIZE : 0);
         sidePanelStack.setPrefWidth(visible ? Region.USE_COMPUTED_SIZE : 0);
         if (mainSplit != null) {
@@ -684,8 +687,12 @@ public class NoturnoDesktop extends Application {
                 double chatPos = cur.length > 1 ? cur[1] : lastChatDividerPos;
                 mainSplit.setDividerPositions(lastExplorerDividerPos, chatPos);
             } else if (!visible && wasVisible) {
-                // mantém a largura do chat; só recolhe o explorador até a rail
-                mainSplit.setDividerPositions(0.04, lastChatDividerPos);
+                // recolhe o explorador ate a rail, sem sobra de largura
+                double total = mainSplit.getWidth();
+                double railW = activityRail != null ? activityRail.getWidth() : 0;
+                if (railW <= 0) railW = activityRail != null ? activityRail.prefWidth(-1) : 44;
+                double pos = total > 0 ? (railW + 2) / total : 0.03;
+                mainSplit.setDividerPositions(Math.min(pos, 0.2), lastChatDividerPos);
             }
         }
         if (sidePanelStack.getParent() != null) sidePanelStack.getParent().requestLayout();
@@ -871,7 +878,13 @@ public class NoturnoDesktop extends Application {
         header.getStyleClass().add("panel-header");
 
         explorer = buildExplorer();
-        VBox.setVgrow(explorer, Priority.ALWAYS);
+        explorerScroll = new ScrollPane(explorer);
+        explorerScroll.setFitToHeight(true);
+        explorerScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        explorerScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        explorerScroll.getStyleClass().add("explorer-scroll");
+        explorerScroll.viewportBoundsProperty().addListener((obs, o, n) -> applyExplorerWidth());
+        VBox.setVgrow(explorerScroll, Priority.ALWAYS);
 
         explorerFilterField = new TextField();
         explorerFilterField.setPromptText("Filtrar arquivos...");
@@ -887,7 +900,7 @@ public class NoturnoDesktop extends Application {
         workspaceFooterLabel.setPadding(new Insets(10, 14, 12, 14));
         workspaceFooterLabel.setWrapText(true);
 
-        VBox box = new VBox(header, explorer, workspaceFooterLabel);
+        VBox box = new VBox(header, explorerScroll, workspaceFooterLabel);
         box.getStyleClass().add("side-panel");
         box.setPrefWidth(320);
         box.setMinWidth(260);
@@ -1877,8 +1890,8 @@ public class NoturnoDesktop extends Application {
         b.setOnAction(handler);
         b.setTooltip(new Tooltip(tooltip));
         b.getStyleClass().addAll("ghost-btn", "icon-action-btn");
-        b.setMinSize(30, 30);
-        b.setPrefSize(30, 30);
+        b.setMinSize(28, 28);
+        b.setPrefSize(28, 28);
         return b;
     }
 
@@ -1886,8 +1899,8 @@ public class NoturnoDesktop extends Application {
         SVGPath path = new SVGPath();
         path.setContent(svg);
         path.setFill(Color.web("#F1F3F6"));
-        path.setScaleX(0.9);
-        path.setScaleY(0.9);
+        path.setScaleX(0.667);
+        path.setScaleY(0.667);
         StackPane g = new StackPane(path);
         g.setMinSize(16, 16);
         g.setPrefSize(16, 16);
@@ -1898,10 +1911,31 @@ public class NoturnoDesktop extends Application {
         b.setOnAction(handler);
         b.setTooltip(new Tooltip(tooltip));
         b.getStyleClass().addAll("ghost-btn", "icon-action-btn");
-        b.setMinSize(30, 30);
-        b.setPrefSize(30, 30);
+        b.setMinSize(28, 28);
+        b.setPrefSize(28, 28);
         b.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         b.setAccessibleText(tooltip);
+        return b;
+    }
+
+    /** Botao compacto com icone SVG (usado no rodape das respostas do chat). */
+    private Button chatActionIcon(String svg, String tooltip, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
+        SVGPath path = new SVGPath();
+        path.setContent(svg);
+        path.setFill(Color.web("#9aa7bb"));
+        path.setScaleX(0.583);
+        path.setScaleY(0.583);
+        StackPane g = new StackPane(path);
+        g.setMinSize(14, 14);
+        g.setPrefSize(14, 14);
+        g.setMaxSize(14, 14);
+        g.setAlignment(Pos.CENTER);
+        Button b = new Button();
+        b.setGraphic(g);
+        b.setOnAction(handler);
+        b.setTooltip(new Tooltip(tooltip));
+        b.setAccessibleText(tooltip);
+        b.getStyleClass().add("msg-icon-btn");
         return b;
     }
 
@@ -2046,11 +2080,7 @@ public class NoturnoDesktop extends Application {
     private VBox buildAiPanel() {
         Label kicker = new Label("ASSISTENTE DE CÓDIGO");
         kicker.getStyleClass().add("panel-kicker");
-        Label title = new Label("Inteligencia de codigo");
-        title.getStyleClass().add("ai-title");
-        chatModelLabel = new Label("Ollama local \u00b7 " + safeModelName());
-        chatModelLabel.getStyleClass().add("ai-sub");
-        VBox titleBox = new VBox(2, kicker, title, chatModelLabel);
+        VBox titleBox = new VBox(2, kicker);
 
         // cartao de contexto (arquivo em contexto + linguagem) - compacto, na mesma linha do titulo
         Label ctxIcon = new Label("</>");
@@ -2168,7 +2198,7 @@ public class NoturnoDesktop extends Application {
         VBox panel = new VBox(header, body);
         VBox.setVgrow(body, Priority.ALWAYS);
         panel.getStyleClass().add("ai-panel");
-        panel.setPrefWidth(430);
+        panel.setPrefWidth(560);
         panel.setMinWidth(340);
         return panel;
     }
@@ -2626,15 +2656,9 @@ public class NoturnoDesktop extends Application {
                     return;
                 }
                 setText(item.name);
-                Label icon = new Label(iconForEntry(item));
+                Node icon = entryIcon(item);
                 icon.getStyleClass().add("tree-icon");
-                icon.getStyleClass().removeAll("tree-icon-dir", "tree-icon-file");
-                if (isDirectoryEntry(item)) {
-                    icon.getStyleClass().add("tree-icon-dir");
-                    if (!getStyleClass().contains("tree-dir")) getStyleClass().add("tree-dir");
-                } else {
-                    icon.getStyleClass().add("tree-icon-file");
-                }
+                if (isDirectoryEntry(item) && !getStyleClass().contains("tree-dir")) getStyleClass().add("tree-dir");
                 setGraphic(icon);
             }
         });
@@ -2663,36 +2687,84 @@ public class NoturnoDesktop extends Application {
         return tree;
     }
 
-    private String iconForEntry(ExplorerEntry item) {
-        if (item == null) return "?";
-        if (isDirectoryEntry(item)) return "DIR";
-        String n = item.name == null ? "" : item.name.toLowerCase(Locale.ROOT);
-        if (n.endsWith(".java")) return "J";
-        if (n.endsWith(".py")) return "PY";
-        if (n.endsWith(".js")) return "JS";
-        if (n.endsWith(".ts")) return "TS";
-        if (n.endsWith(".tsx")) return "TX";
-        if (n.endsWith(".jsx")) return "JX";
-        if (n.endsWith(".html") || n.endsWith(".htm")) return "<>";
-        if (n.endsWith(".css") || n.endsWith(".scss")) return "#";
-        if (n.endsWith(".json")) return "{}";
-        if (n.endsWith(".xml") || n.equals("pom.xml")) return "XML";
-        if (n.endsWith(".yml") || n.endsWith(".yaml")) return "YML";
-        if (n.endsWith(".md")) return "MD";
-        if (n.endsWith(".sql")) return "SQL";
-        if (n.endsWith(".sh") || n.endsWith(".bat") || n.endsWith(".ps1") || n.endsWith(".cmd")) return ">_";
-        if (n.endsWith(".properties") || n.endsWith(".conf") || n.endsWith(".ini") || n.endsWith(".env")) return "CFG";
-        if (n.endsWith(".txt") || n.endsWith(".log")) return "TXT";
-        if (n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".gif") || n.endsWith(".svg") || n.endsWith(".webp")) return "IMG";
-        if (n.endsWith(".jar")) return "JAR";
-        if (n.endsWith(".csv")) return "CSV";
-        return "FILE";
+    /** Icone (SVG) por tipo de entrada do explorador. */
+    private Node entryIcon(ExplorerEntry item) {
+        String folder = "M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z";
+        String code = "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z";
+        String image = "M21 19V5c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z";
+        String terminal = "M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM9.5 16.5L4 11l5.5-5.5L11 7l-4 4 4 4-1.5 1.5zM13 15h7v2h-7v-2z";
+        String database = "M12 3C7.58 3 4 4.79 4 7s3.58 4 8 4 8-1.79 8-4-3.58-4-8-4zM4 9v3c0 2.21 3.58 4 8 4s8-1.79 8-4V9c0 2.21-3.58 4-8 4s-8-1.79-8-4zm0 5v3c0 2.21 3.58 4 8 4s8-1.79 8-4v-3c0 2.21-3.58 4-8 4s-8-1.79-8-4z";
+        String tune = "M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z";
+        String file = "M6 2c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z";
+
+        String svg = file;
+        String color = "#9aa7bb";
+        if (item != null && isDirectoryEntry(item)) {
+            svg = folder; color = "#f5c84c";
+        } else if (item != null) {
+            String n = item.name == null ? "" : item.name.toLowerCase(Locale.ROOT);
+            if (n.endsWith(".java") || n.endsWith(".py") || n.endsWith(".js") || n.endsWith(".ts")
+                    || n.endsWith(".tsx") || n.endsWith(".jsx") || n.endsWith(".go") || n.endsWith(".rs")
+                    || n.endsWith(".rb") || n.endsWith(".php") || n.endsWith(".c") || n.endsWith(".cpp")
+                    || n.endsWith(".h") || n.endsWith(".cs") || n.endsWith(".kt") || n.endsWith(".html")
+                    || n.endsWith(".htm") || n.endsWith(".css") || n.endsWith(".scss") || n.endsWith(".vue")) {
+                svg = code; color = "#7aa2f7";
+            } else if (n.endsWith(".png") || n.endsWith(".jpg") || n.endsWith(".jpeg") || n.endsWith(".gif")
+                    || n.endsWith(".svg") || n.endsWith(".webp") || n.endsWith(".ico")) {
+                svg = image; color = "#bb9af7";
+            } else if (n.endsWith(".sh") || n.endsWith(".bat") || n.endsWith(".ps1") || n.endsWith(".cmd")) {
+                svg = terminal; color = "#9ece6a";
+            } else if (n.endsWith(".sql") || n.endsWith(".csv")) {
+                svg = database; color = "#7dcfff";
+            } else if (n.endsWith(".json") || n.endsWith(".xml") || n.endsWith(".yml") || n.endsWith(".yaml")
+                    || n.endsWith(".properties") || n.endsWith(".conf") || n.endsWith(".ini") || n.endsWith(".env")) {
+                svg = tune; color = "#e0af68";
+            }
+        }
+
+        SVGPath path = new SVGPath();
+        path.setContent(svg);
+        path.setFill(Color.web(color));
+        path.setScaleX(0.54);
+        path.setScaleY(0.54);
+        StackPane box = new StackPane(path);
+        box.setMinSize(13, 13);
+        box.setPrefSize(13, 13);
+        box.setMaxSize(13, 13);
+        box.setAlignment(Pos.CENTER);
+        return box;
     }
 
     private boolean isDirectoryEntry(ExplorerEntry item) {
         if (item == null || item.type == null) return false;
         String t = item.type.trim().toLowerCase(Locale.ROOT);
         return "directory".equals(t) || "folder".equals(t) || "dir".equals(t);
+    }
+
+    /** Calcula a largura necessaria para o maior item do explorador (habilita a rolagem horizontal). */
+    private void updateExplorerContentWidth(List<WorkspaceItemDto> items) {
+        double max = 0;
+        javafx.scene.text.Font f = javafx.scene.text.Font.font("Segoe UI", 12);
+        if (items != null) {
+            for (WorkspaceItemDto it : items) {
+                if (it == null || it.path == null) continue;
+                String p = it.path.replace('\\', '/');
+                int depth = 1;
+                for (int i = 0; i < p.length(); i++) if (p.charAt(i) == '/') depth++;
+                String name = p.substring(p.lastIndexOf('/') + 1);
+                Text t = new Text(name);
+                t.setFont(f);
+                max = Math.max(max, depth * 16 + t.getLayoutBounds().getWidth() + 60);
+            }
+        }
+        explorerContentWidth = max;
+        applyExplorerWidth();
+    }
+
+    private void applyExplorerWidth() {
+        if (explorer == null || explorerScroll == null) return;
+        double viewport = explorerScroll.getViewportBounds() == null ? 0 : explorerScroll.getViewportBounds().getWidth();
+        explorer.setPrefWidth(Math.max(explorerContentWidth, viewport));
     }
 
     private String treePath(TreeItem<ExplorerEntry> item) {
@@ -3135,6 +3207,7 @@ public class NoturnoDesktop extends Application {
             explorer.setRoot(root);
             restoreExpandedExplorerPaths(root, expanded);
             applyExplorerFilter();
+            updateExplorerContentWidth(items);
             restoreExplorerScroll(scrollBefore);
             log("[workspace] " + items.size() + " itens carregados.");
             if (!workspaceRefreshSilent) status(items.isEmpty() ? "Workspace aberto (vazio)" : "Workspace carregado (" + items.size() + " itens)");
@@ -4272,7 +4345,6 @@ public class NoturnoDesktop extends Application {
                 ollamaLabel.getStyleClass().add("conn-err");
                 status("Sem conex\u00e3o");
             }
-            if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + safeModelName());
             updateChatContextChip();
             log("[status] " + (msg != null ? msg : raw));
         }, err -> {
@@ -4313,10 +4385,8 @@ public class NoturnoDesktop extends Application {
                 if (current != null && models.contains(current)) modelBox.setValue(current);
                 else modelBox.setValue(models.get(0));
                 log("[modelos] " + models);
-                if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + safeModelName());
             } else {
                 log("[modelos] nenhum modelo retornado (Ollama pode estar off).");
-                if (chatModelLabel != null) chatModelLabel.setText("Ollama local \u00b7 " + safeModelName());
             }
         }, err -> log("[erro modelos] " + err.getMessage()));
     }
@@ -4926,13 +4996,14 @@ public class NoturnoDesktop extends Application {
             HBox footer = new HBox(6);
             footer.setAlignment(Pos.CENTER_LEFT);
             footer.getStyleClass().add("msg-footer");
-            Button copyResp = new Button("\u29C9 Copiar resposta");
-            copyResp.getStyleClass().addAll("ghost-btn", "small-btn");
-            copyResp.setOnAction(e -> { copyToClipboard(copyText); status("Resposta copiada"); });
-            Button regen = new Button("\u21BB Regenerar");
-            regen.getStyleClass().addAll("ghost-btn", "small-btn");
-            regen.setTooltip(new Tooltip("Reenviar a \u00faltima pergunta"));
-            regen.setOnAction(e -> resendLastUserPrompt());
+            Button copyResp = chatActionIcon(
+                    "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z",
+                    "Copiar resposta",
+                    e -> { copyToClipboard(copyText); status("Resposta copiada"); });
+            Button regen = chatActionIcon(
+                    "M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
+                    "Reenviar a \u00faltima pergunta",
+                    e -> resendLastUserPrompt());
             footer.getChildren().addAll(copyResp, regen);
             bubble.getChildren().add(footer);
         }
