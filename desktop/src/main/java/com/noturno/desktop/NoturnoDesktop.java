@@ -220,7 +220,6 @@ public class NoturnoDesktop extends Application {
     private VBox extensionsPanel;
     private VBox projectsPanel;
     private VBox settingsPanel;
-    private Label breadcrumbLabel;
     private Label contextChipLabel;
     private Label workspaceFooterLabel;
     private Label chatModelLabel;
@@ -614,10 +613,12 @@ public class NoturnoDesktop extends Application {
         SVGPath path = new SVGPath();
         path.setContent(svg);
         path.setFill(Color.web("#8e95a2"));
+        path.setScaleX(0.75);
+        path.setScaleY(0.75);
         StackPane g = new StackPane(path);
-        g.setMinSize(24, 24);
-        g.setPrefSize(24, 24);
-        g.setMaxSize(24, 24);
+        g.setMinSize(18, 18);
+        g.setPrefSize(18, 18);
+        g.setMaxSize(18, 18);
         g.setAlignment(Pos.CENTER);
         return g;
     }
@@ -852,13 +853,9 @@ public class NoturnoDesktop extends Application {
     }
 
     private VBox buildExplorerPanel() {
-        Label kicker = new Label("ESPAÇO DE TRABALHO");
-        kicker.getStyleClass().add("panel-kicker");
         Label title = new Label("Explorador");
         title.getStyleClass().add("panel-title");
-        Label sub = new Label("Arquivos e pastas do projeto aberto");
-        sub.getStyleClass().add("panel-sub");
-        VBox titles = new VBox(2, kicker, title, sub);
+        VBox titles = new VBox(2, title);
         HBox.setHgrow(titles, Priority.ALWAYS);
 
         Button newFile = iconActionSvg("M9 3h2v4h4v2h-4v4H9V9H5V7h4z", "Novo arquivo", e -> createNewFile());
@@ -870,7 +867,7 @@ public class NoturnoDesktop extends Application {
         HBox topRow = new HBox(8, titles, actions);
         topRow.setAlignment(Pos.TOP_LEFT);
 
-        VBox header = new VBox(4, topRow, sub);
+        VBox header = new VBox(4, topRow);
         header.getStyleClass().add("panel-header");
 
         explorer = buildExplorer();
@@ -2016,18 +2013,9 @@ public class NoturnoDesktop extends Application {
         editorTabs.getStyleClass().add("editor-tabs");
         editorTabs.setTabClosingPolicy(TabPane.TabClosingPolicy.ALL_TABS);
 
-        breadcrumbLabel = new Label("Pronto para come\u00e7ar");
-        breadcrumbLabel.getStyleClass().add("breadcrumb-text");
-        Label crumbIcon = new Label("◦");
-        crumbIcon.getStyleClass().add("breadcrumb-active");
-        HBox breadcrumb = new HBox(8, crumbIcon, breadcrumbLabel);
-        
-        breadcrumb.setAlignment(Pos.CENTER_LEFT);
-        breadcrumb.getStyleClass().add("breadcrumb-bar");
-
         openHomeTab();
 
-        VBox editorArea = new VBox(breadcrumb, editorTabs);
+        VBox editorArea = new VBox(editorTabs);
         VBox.setVgrow(editorTabs, Priority.ALWAYS);
         editorArea.getStyleClass().add("editor-shell");
 
@@ -2037,14 +2025,12 @@ public class NoturnoDesktop extends Application {
 
     private void openHomeTab() {
         for (Tab t : editorTabs.getTabs()) {
-            if ("Início".equals(t.getText())) { editorTabs.getSelectionModel().select(t); updateBreadcrumb(null); return; }
+            if ("Início".equals(t.getText())) { editorTabs.getSelectionModel().select(t); return; }
         }
         Tab tab = new Tab("Início", buildHomeView());
         tab.setClosable(true);
-        tab.setOnSelectionChanged(e -> { if (tab.isSelected()) updateBreadcrumb(null); });
         editorTabs.getTabs().add(tab);
         editorTabs.getSelectionModel().select(tab);
-        updateBreadcrumb(null);
     }
 
     private void showAiPanel() {
@@ -2164,8 +2150,7 @@ public class NoturnoDesktop extends Application {
         HBox promptBottom2 = new HBox(8, ctxToggles);
         promptBottom2.setAlignment(Pos.CENTER_LEFT);
 
-        VBox promptShell = new VBox(8, promptArea, promptBottom, promptBottom2);
-        promptShell.getStyleClass().add("prompt-shell");
+        VBox promptBox = new VBox(8, promptArea, promptBottom, promptBottom2);
 
         FlowPane quick = new FlowPane(8, 8);
         quick.getChildren().addAll(
@@ -2176,7 +2161,7 @@ public class NoturnoDesktop extends Application {
                 quickChip("Documentar", "Crie documenta\u00e7\u00e3o t\u00e9cnica para o c\u00f3digo em contexto, explicando responsabilidades, par\u00e2metros e retornos.")
         );
 
-        VBox body = new VBox(12, chatStack, quick, promptShell);
+        VBox body = new VBox(12, chatStack, quick, promptBox);
         body.setPadding(new Insets(8, 10, 10, 10));
         VBox.setVgrow(chatStack, Priority.ALWAYS);
 
@@ -2761,9 +2746,6 @@ public class NoturnoDesktop extends Application {
                 currentWorkspaceRoot = root;
                 if (workspaceLabel != null) workspaceLabel.setText(root);
                 if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
-                if (breadcrumbLabel != null && ("Pronto para come\u00e7ar".equals(breadcrumbLabel.getText()) || breadcrumbLabel.getText() == null || breadcrumbLabel.getText().trim().isEmpty())) {
-                    breadcrumbLabel.setText(root);
-                }
             }
         }, err -> log("[workspace-root] " + err.getMessage()));
     }
@@ -2788,7 +2770,6 @@ public class NoturnoDesktop extends Application {
         status("Abrindo pasta: " + requested);
         if (workspaceLabel != null) workspaceLabel.setText(requested);
         if (workspaceFooterLabel != null) workspaceFooterLabel.setText(requested);
-        if (breadcrumbLabel != null) breadcrumbLabel.setText(requested);
         showSidePanel("explorer");
         if (explorer != null) {
             TreeItem<ExplorerEntry> loadingRoot = new TreeItem<ExplorerEntry>(new ExplorerEntry(shortName(requested.replace('\\', '/')), "directory"));
@@ -2808,7 +2789,6 @@ public class NoturnoDesktop extends Application {
             currentWorkspaceRoot = root;
             if (workspaceLabel != null) workspaceLabel.setText(root);
             if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
-            if (breadcrumbLabel != null) breadcrumbLabel.setText(root);
             saveRecent(root);
             // reset terminal cwd to new workspace (best effort)
             terminalCwd = root;
@@ -3057,7 +3037,6 @@ public class NoturnoDesktop extends Application {
                 terminalCwd = currentWorkspaceRoot;
                 if (workspaceLabel != null) workspaceLabel.setText(currentWorkspaceRoot);
                 if (workspaceFooterLabel != null) workspaceFooterLabel.setText(currentWorkspaceRoot);
-                if (breadcrumbLabel != null) breadcrumbLabel.setText(currentWorkspaceRoot);
             }
             startTerminalShell();
             refreshWorkspace();
@@ -3162,7 +3141,6 @@ public class NoturnoDesktop extends Application {
             String wr = getCurrentWorkspaceRootCached();
             if (wr != null && !wr.isEmpty() && workspaceLabel != null) workspaceLabel.setText(wr);
             if (wr != null && !wr.isEmpty() && workspaceFooterLabel != null) workspaceFooterLabel.setText(wr);
-            if (wr != null && !wr.isEmpty() && breadcrumbLabel != null) breadcrumbLabel.setText(wr);
             workspaceRefreshInFlight = false;
         }, err -> {
             workspaceRefreshInFlight = false;
@@ -3249,7 +3227,6 @@ public class NoturnoDesktop extends Application {
                 editorTabs.getSelectionModel().select(tab);
                 EditorWidget w = findEditorWidget(tab);
                 if (w != null) setEditorText(w, content == null ? "" : content);
-                updateBreadcrumb(path);
                 updateChatContextChip();
                 updateCursorForWidget(w);
                 return;
@@ -3276,26 +3253,14 @@ public class NoturnoDesktop extends Application {
         tab.setTooltip(new Tooltip(path));
         tab.setOnSelectionChanged(e -> {
             if (tab.isSelected()) {
-                updateBreadcrumb(path);
                 updateChatContextChip();
                 updateCursorForWidget(findEditorWidget(tab));
             }
         });
         editorTabs.getTabs().add(tab);
         editorTabs.getSelectionModel().select(tab);
-        updateBreadcrumb(path);
         updateChatContextChip();
         updateCursorForWidget(widget);
-    }
-
-    private void updateBreadcrumb(String path) {
-        if (breadcrumbLabel == null) return;
-        if (path == null || path.trim().isEmpty()) {
-            breadcrumbLabel.setText("Pronto para come\u00e7ar");
-        } else {
-            breadcrumbLabel.setText(path.replace('\\', '/'));
-        }
-        updateChatContextChip();
     }
 
     private EditorWidget findEditorWidget(Tab tab) {

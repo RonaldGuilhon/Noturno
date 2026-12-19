@@ -204,24 +204,24 @@
 /* ---- Activity rail ---- */
 .activity-rail {
     -fx-background-color: -c-bg-deep;
-    -fx-padding: 16 10 16 10;
-    -fx-pref-width: 68;
-    -fx-min-width: 68;
+    -fx-padding: 14 8 14 8;
+    -fx-pref-width: 52;
+    -fx-min-width: 52;
     -fx-border-color: #1f232b;
     -fx-border-width: 0 1 0 0;
 }
 .rail-btn {
     -fx-background-color: transparent;
-    -fx-min-width: 44px;
-    -fx-min-height: 44px;
-    -fx-max-width: 44px;
-    -fx-max-height: 44px;
-    -fx-background-radius: 12;
+    -fx-min-width: 36px;
+    -fx-min-height: 36px;
+    -fx-max-width: 36px;
+    -fx-max-height: 36px;
+    -fx-background-radius: 10;
     -fx-cursor: hand;
     -fx-padding: 0;
     -fx-alignment: CENTER;
     -fx-border-color: transparent;
-    -fx-border-radius: 12;
+    -fx-border-radius: 10;
 }
 .rail-btn SVGPath { -fx-fill: #7f8794; }
 .rail-btn:hover { -fx-background-color: -c-surface; }
@@ -230,8 +230,8 @@
 .rail-btn-active {
     -fx-background-color: rgba(245,200,76,0.12);
     -fx-border-color: -c-accent-line;
-    -fx-border-radius: 12;
-    -fx-background-radius: 12;
+    -fx-border-radius: 10;
+    -fx-background-radius: 10;
 }
 .rail-btn-active SVGPath { -fx-fill: -c-accent; }
 
@@ -276,14 +276,6 @@
 
 /* ---- Editor shell ---- */
 .editor-shell { -fx-background-color: -c-bg; }
-.breadcrumb-bar {
-    -fx-background-color: #111318;
-    -fx-padding: 9 16 9 16;
-    -fx-border-color: #1f232b;
-    -fx-border-width: 0 0 1 0;
-}
-.breadcrumb-text { -fx-text-fill: #9aa1ad; -fx-font-size: 11px; }
-.breadcrumb-active { -fx-text-fill: -c-accent; -fx-font-size: 11px; }
 
 .tab-pane { -fx-background-color: -c-bg; -fx-padding: 0; }
 .tab-pane .tab-header-area { -fx-padding: 8 10 0 12; }
@@ -422,14 +414,6 @@
 .ctx-sub { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; }
 .ctx-lang { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
 
-/* prompt shell */
-.prompt-shell {
-    -fx-background-color: -c-surface;
-    -fx-background-radius: 12;
-    -fx-border-color: -c-line;
-    -fx-border-radius: 12;
-    -fx-padding: 10;
-}
 .prompt-input {
     -fx-background-color: transparent;
     -fx-control-inner-background: transparent;
@@ -437,8 +421,10 @@
     -fx-prompt-text-fill: -c-fg-faint;
     -fx-font-size: 12px;
     -fx-background-insets: 0;
-    -fx-border-color: transparent;
-    -fx-padding: 2;
+    -fx-border-color: -c-line-hi;
+    -fx-border-width: 1;
+    -fx-border-radius: 8;
+    -fx-padding: 6;
     -fx-highlight-fill: rgba(245,200,76,0.25);
 }
 .prompt-input .content { -fx-background-color: transparent; -fx-background-radius: 0; }
