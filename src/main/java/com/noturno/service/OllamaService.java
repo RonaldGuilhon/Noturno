@@ -14,10 +14,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -36,18 +34,8 @@ public class OllamaService {
     /** Limite de arquivos-chave lidos no fallback automatico de workspace. */
     private static final int MAX_FALLBACK_FILES = 6;
 
-    private static final Set<String> COMMON_CODE_WORDS = new HashSet<String>(Arrays.asList(
-            "public", "private", "protected", "class", "void", "return", "import", "package",
-            "this", "new", "true", "false", "null", "string", "integer", "boolean", "double",
-            "long", "object", "list", "map", "set", "hashmap", "arraylist", "exception",
-            "system", "value", "action", "rendered", "style", "width", "height", "name",
-            "type", "method", "result", "index", "form", "button", "input", "output",
-            "click", "event", "function", "window", "document", "return"));
-
     private static final Pattern EL_REF =
             Pattern.compile("#\\{\\s*([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)");
-    private static final Pattern JAVA_METHOD_DECL =
-            Pattern.compile("\\b(?:public|private|protected)\\s+[\\w<>,\\[\\]\\s]+\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(");
 
     private final OllamaConfig config;
     private final WorkspaceInvestigationService investigation;
@@ -228,8 +216,12 @@ public class OllamaService {
                     continue;
                 }
 
-                // Resposta final: aplica as guardas e entrega uma unica vez (evita texto duplicado).
-                String answer = finalizeAnswer(content, request, model, messages);
+                // Resposta final: limpa JSON de ferramenta vazado e entrega uma unica vez
+                // (evita texto duplicado). O ancoramento no contexto real do projeto e feito
+                // ANTES da resposta, injetando o inventario/arquivos no prompt (buildOllamaMessages),
+                // em vez de reescrever a resposta depois - reescrever via segunda chamada e fragil
+                // com modelos pequenos e fazia o modelo ecoar a instrucao.
+                String answer = stripToolJson(content);
                 emit(answer, onToken);
                 return answer;
             }
@@ -237,7 +229,6 @@ public class OllamaService {
             if (forcedFinal) {
                 // Ultima rodada: ignora chamadas pendentes e entrega so o texto limpo.
                 String clean = stripToolJson(content);
-                clean = finalizeAnswer(clean, request, model, messages);
                 if (clean.trim().isEmpty()) {
                     clean = "Conclui a investigacao, mas nao consegui gerar a resposta final. Tente novamente.";
                 }
@@ -415,14 +406,6 @@ public class OllamaService {
         }
     }
 
-    /** Aplica as guardas finais (idioma + ancoragem) a uma resposta antes de entrega-la. */
-    private String finalizeAnswer(String content, ChatRequest request, String model,
-                                  List<Map<String, Object>> messages) throws Exception {
-        String answer = enforcePortuguese(content, model, messages);
-        answer = enforceGroundedAnswer(answer, request, model, messages);
-        return answer == null ? "" : answer;
-    }
-
     /** Assinatura estavel (nome + argumentos) das ferramentas pedidas em uma rodada. */
     private String toolSignature(List<Map<String, Object>> toolCalls) {
         List<String> parts = new ArrayList<String>();
@@ -436,36 +419,6 @@ public class OllamaService {
         }
         Collections.sort(parts);
         return parts.isEmpty() ? null : parts.toString();
-    }
-
-    /**
-     * Rede de seguranca: se o modelo ainda responder em ingles, faz uma segunda chamada
-     * pedindo a reescrita integral em pt-BR. Identificadores e codigo permanecem intactos.
-     */
-    private String enforcePortuguese(String content, String model,
-                                     List<Map<String, Object>> messages) throws Exception {
-        if (content == null || content.trim().isEmpty() || !looksEnglish(content)) return content;
-
-        List<Map<String, Object>> retry = new ArrayList<Map<String, Object>>(messages);
-        retry.add(message("user",
-                "Sua resposta anterior foi escrita em ingles. REESCREVA-A INTEIRAMENTE em Portugues do Brasil (pt-BR). "
-                + "Mantenha o mesmo conteudo, a mesma formatacao markdown e os blocos de codigo. "
-                + "Nao responda em ingles."));
-
-        Map<String, Object> response;
-        try {
-            response = ollamaClient.chatOnce(model, retry, 0.1);
-        } catch (Exception e) {
-            // A reescrita e uma rede de seguranca: se a segunda chamada falhar,
-            // devolve a resposta original em vez de derrubar o chat inteiro.
-            return content;
-        }
-        if (response == null || !response.containsKey("message")) return content;
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> msg = (Map<String, Object>) response.get("message");
-        String translated = stripToolJson(asText(msg.get("content")));
-        return translated == null || translated.trim().isEmpty() ? content : translated;
     }
 
     static class MethodInventory {
@@ -547,207 +500,6 @@ public class OllamaService {
         if (token == null || token.isEmpty()) return false;
         if (Character.isUpperCase(token.charAt(0))) return true;
         return token.length() > 4 && token.matches(".*[A-Z].*");
-    }
-
-    /** Verdadeiro quando a resposta cita um metodo que nao esta no inventario do arquivo aberto. */
-    boolean citesUnknownMethod(String answer, MethodInventory inventory,
-                               List<Map<String, Object>> messages) {
-        if (answer == null || inventory == null) return false;
-
-        StringBuilder context = new StringBuilder();
-        for (Map<String, Object> msg : messages) {
-            if ("system".equals(msg.get("role"))) context.append(asText(msg.get("content"))).append('\n');
-        }
-        Set<String> declared = new HashSet<String>();
-        Matcher decl = JAVA_METHOD_DECL.matcher(context.toString());
-        while (decl.find()) declared.add(decl.group(1).toLowerCase(Locale.ROOT));
-
-        Matcher qualified = Pattern.compile("\\b([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)\\b")
-                .matcher(answer);
-        while (qualified.find()) {
-            String bean = qualified.group(1);
-            String member = qualified.group(2).toLowerCase(Locale.ROOT);
-            if (looksLikeBean(bean) && !inventory.allowed.contains(member)) return true;
-        }
-
-        Matcher backticks = Pattern.compile("`([^`]+)`").matcher(answer);
-        while (backticks.find()) {
-            String token = backticks.group(1).trim();
-            if (token.contains("/") || token.contains("\\") || token.contains(".")) continue;
-            Matcher word = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$").matcher(token);
-            if (!word.find()) continue;
-            String member = token.toLowerCase(Locale.ROOT);
-            if (declared.contains(member) && !inventory.allowed.contains(member)) return true;
-        }
-        return false;
-    }
-
-    /**
-     * Segunda rede de seguranca: se ha contexto de arquivo mas a resposta generica nao cita
-     * nenhum caminho/identificador real do workspace, pede uma reescrita ancorada nos arquivos.
-     */
-    private String enforceGroundedAnswer(String content, ChatRequest request, String model,
-                                         List<Map<String, Object>> messages) throws Exception {
-        if (content == null || content.trim().isEmpty() || !hasFileContext(request)) return content;
-
-        // Guarda especifica: a resposta nao pode inventar metodos que nao estao no arquivo aberto.
-        MethodInventory methodInventory = buildMethodInventory(request);
-        if (methodInventory != null && citesUnknownMethod(content, methodInventory, messages)) {
-            String rewritten = rewriteWithInstruction(model, messages,
-                    "Sua resposta anterior citou metodos que NAO estao no arquivo aberto. "
-                    + methodInventory.promptBlock + "\n"
-                    + "REESCREVA a resposta listando EXCLUSIVAMENTE os metodos acima, com o numero da linha. "
-                    + "Nao mencione metodos do bean que nao aparecem no arquivo aberto, mesmo que existam. "
-                    + "Se um botao nao tiver action/actionListener, diga explicitamente que ele nao chama metodo "
-                    + "(pode ser apenas navegacao por outcome). Responda em Portugues do Brasil.");
-            if (rewritten != null) return enforcePortuguese(rewritten, model, messages);
-        }
-
-        Set<String> files = new HashSet<String>();
-        Set<String> identifiers = new HashSet<String>();
-        collectContextTokens(messages, files, identifiers);
-
-        String prose = proseOnly(content);
-        if (!citesContext(prose, files, identifiers) && looksGenericAnswer(prose)) {
-            String rewritten = rewriteWithInstruction(model, messages,
-                    "Sua resposta anterior foi generica e nao citou nenhum arquivo real do workspace. "
-                    + "REESCREVA-A usando OBRIGATORIAMENTE os arquivos lidos no contexto: cite caminhos reais "
-                    + "e, quando souber a linha, use links markdown [nome](caminho/arquivo.ext#Llinha). "
-                    + "Se a informacao nao estiver nos arquivos, diga explicitamente isso em relacao ao arquivo aberto. "
-                    + "Nao use explicacoes genericas de manual. Responda em Portugues do Brasil.");
-            if (rewritten != null) return enforcePortuguese(rewritten, model, messages);
-        }
-        return content;
-    }
-
-    /** Faz uma chamada extra pedindo a reescrita da resposta conforme uma instrucao especifica. */
-    private String rewriteWithInstruction(String model, List<Map<String, Object>> messages,
-                                          String instruction) throws Exception {
-        List<Map<String, Object>> retry = new ArrayList<Map<String, Object>>(messages);
-        retry.add(message("user", instruction));
-
-        Map<String, Object> response;
-        try {
-            response = ollamaClient.chatOnce(model, retry, 0.1);
-        } catch (Exception e) {
-            // Reescrita opcional: falha aqui nao deve derrubar a resposta principal.
-            return null;
-        }
-        if (response == null || !response.containsKey("message")) return null;
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> msg = (Map<String, Object>) response.get("message");
-        String rewritten = stripToolJson(asText(msg.get("content")));
-        return rewritten == null || rewritten.trim().isEmpty() ? null : rewritten;
-    }
-
-    private boolean hasFileContext(ChatRequest request) {
-        if (request == null) return false;
-        if (request.getCurrentPath() != null && !request.getCurrentPath().trim().isEmpty()) return true;
-        String system = request.getSystem() == null ? "" : request.getSystem();
-        String prompt = request.getPrompt() == null ? "" : request.getPrompt();
-        return system.contains("ARQUIVO ABERTO NO EDITOR") || system.contains("ARQUIVOS RELACIONADOS")
-                || prompt.contains("ARQUIVO ABERTO NO EDITOR");
-    }
-
-    /** Texto da resposta sem blocos de codigo, codigo inline e links (so a prosa). */
-    private String proseOnly(String content) {
-        if (content == null) return "";
-        String prose = content.replaceAll("(?s)```.*?```", " ");
-        prose = prose.replaceAll("`[^`]*`", " ");
-        prose = prose.replaceAll("(?s)\\[[^\\]]*\\]\\([^\\)]*\\)", " ");
-        return " " + prose.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ") + " ";
-    }
-
-    /** Coleta caminhos e identificadores realmente presentes no contexto enviado ao modelo. */
-    void collectContextTokens(List<Map<String, Object>> messages, Set<String> files,
-                              Set<String> identifiers) {
-        StringBuilder all = new StringBuilder();
-        for (Map<String, Object> msg : messages) {
-            String role = asText(msg.get("role"));
-            if ("system".equals(role) || "user".equals(role)) {
-                all.append(asText(msg.get("content"))).append('\n');
-            }
-        }
-        String text = all.toString();
-
-        Matcher fileLine = Pattern.compile("--- arquivo:\\s*([^\\n]+?)\\s*---").matcher(text);
-        while (fileLine.find()) addFile(files, fileLine.group(1));
-
-        Matcher openFile = Pattern.compile("=== ARQUIVO ABERTO NO EDITOR ===\\s*\\n\\s*([^\\n]+)").matcher(text);
-        while (openFile.find()) addFile(files, openFile.group(1));
-
-        Matcher paths = Pattern.compile("([A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+\\.[A-Za-z0-9]+").matcher(text);
-        while (paths.find()) addFile(files, paths.group());
-
-        Matcher codeBlocks = Pattern.compile("(?s)```[^\\n]*\\n(.*?)```").matcher(text);
-        while (codeBlocks.find() && identifiers.size() < 500) {
-            String block = codeBlocks.group(1);
-            Matcher ids = Pattern.compile("\\b([A-Z][A-Za-z0-9_]{3,}|[a-z][A-Za-z0-9_]*[A-Z][A-Za-z0-9_]*)\\b").matcher(block);
-            while (ids.find()) {
-                String id = ids.group(1).toLowerCase(Locale.ROOT);
-                if (!COMMON_CODE_WORDS.contains(id)) identifiers.add(id);
-            }
-        }
-    }
-
-    private void addFile(Set<String> files, String raw) {
-        if (raw == null) return;
-        String p = raw.trim().replace('\\', '/');
-        if (p.isEmpty()) return;
-        files.add(p.toLowerCase(Locale.ROOT));
-        int i = p.lastIndexOf('/');
-        if (i >= 0) files.add(p.substring(i + 1).toLowerCase(Locale.ROOT));
-    }
-
-    /** Verdadeiro quando a prosa cita algum caminho ou identificador que existe no contexto. */
-    boolean citesContext(String prose, Set<String> files, Set<String> identifiers) {
-        if (prose == null) return false;
-        String lower = prose.toLowerCase(Locale.ROOT);
-        for (String file : files) {
-            if (file.length() >= 4 && lower.contains(file)) return true;
-        }
-        for (String id : identifiers) {
-            if (id.length() >= 4 && (" " + lower + " ").contains(" " + id + " ")) return true;
-        }
-        return false;
-    }
-
-    /** Detecta respostas de "manual" que nao surgiram da leitura dos arquivos. */
-    boolean looksGenericAnswer(String prose) {
-        if (prose == null) return false;
-        String lower = prose.toLowerCase(Locale.ROOT);
-        String[] markers = { "it appears", "this structure is typical", "typical for a",
-                "likely a", "here's a breakdown", "key components", "provided a list",
-                "without more information", "parece que", "estrutura tipica", "provavelmente",
-                "sem mais informacoes", "nao e possivel determinar" };
-        int count = 0;
-        for (String m : markers) if (lower.contains(m)) count++;
-        return count >= 1 || lower.trim().length() > 1200;
-    }
-
-    /** Heuristica conservadora: so considera ingles quando ha muitos marcadores tipicos na prosa. */
-    boolean looksEnglish(String text) {
-        if (text == null) return false;
-        // Remove blocos de codigo, codigo inline e links antes de analisar a prosa.
-        String prose = text.replaceAll("(?s)```.*?```", " ");
-        prose = prose.replaceAll("`[^`]*`", " ");
-        prose = prose.replaceAll("(?s)\\[[^\\]]*\\]\\([^\\)]*\\)", " ");
-        String lower = " " + prose.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ") + " ";
-
-        String[] english = { " the ", " and ", " this ", " that ", " with ", " you ", " your ",
-                " is ", " are ", " was ", " were ", " contains ", " includes ", " likely ",
-                " directory ", " root ", " here ", " breakdown ", " components ", " typical ",
-                " source ", " code ", " project ", " paths ", " files ", " response ", " provides " };
-        String[] portuguese = { " o ", " a ", " os ", " as ", " e ", " este ", " esta ", " que ",
-                " com ", " voc", " nao ", " para ", " do ", " da ", " em ", " arquivo ", " pasta ",
-                " codigo ", " codigo", " projeto ", " resposta ", " diretorio ", " inclui ", " aqui " };
-
-        int en = 0;
-        for (String w : english) if (lower.contains(w)) en++;
-        int pt = 0;
-        for (String w : portuguese) if (lower.contains(w)) pt++;
-        return en >= 4 && en > pt;
     }
 
     private String executeTool(String name, Object rawArgs, Consumer<String> onToolPath) {

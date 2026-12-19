@@ -3,11 +3,6 @@ package com.noturno.service;
 import com.noturno.model.ChatRequest;
 import org.junit.jupiter.api.Test;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
-
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,23 +32,6 @@ class OllamaMethodInventoryTest {
         return request;
     }
 
-    private List<Map<String, Object>> messagesWithBean() {
-        List<Map<String, Object>> messages = new ArrayList<Map<String, Object>>();
-        Map<String, Object> system = new HashMap<String, Object>();
-        system.put("role", "system");
-        system.put("content", "--- arquivo: src/br/com/vendas/bean/FuncionarioBean.java ---\n```java\n"
-                + "public class FuncionarioBean {\n"
-                + "  public void prepararPesquisa() {}\n"
-                + "  public void carregarCadastro() {}\n"
-                + "  public void novo() {}\n"
-                + "  public void salvar() {}\n"
-                + "  public void excluir() {}\n"
-                + "  public void editar() {}\n"
-                + "}\n```");
-        messages.add(system);
-        return messages;
-    }
-
     @Test
     void shouldOnlyActivateInventoryForMethodQuestions() {
         assertTrue(service.asksMethodsUsed("Liste todos os métodos utilizados"));
@@ -73,30 +51,5 @@ class OllamaMethodInventoryTest {
         assertFalse(inventory.allowed.contains("codigo"), "variavel do var nao e metodo");
         assertFalse(inventory.allowed.contains("novo"));
         assertTrue(inventory.promptBlock.contains("linha 3"));
-    }
-
-    @Test
-    void shouldRejectAnswerWithInventedOrUnusedMethods() {
-        OllamaService.MethodInventory inventory = service.buildMethodInventory(request());
-        String badAnswer = "Os metodos utilizados sao:\n"
-                + "1. `MBFuncionarios.prepararPesquisa`\n"
-                + "2. `MBFuncionarios.carregarFuncionarios`\n"
-                + "3. `novo`\n"
-                + "4. `editar`\n"
-                + "5. `excluir`";
-
-        assertTrue(service.citesUnknownMethod(badAnswer, inventory, messagesWithBean()));
-    }
-
-    @Test
-    void shouldAcceptAnswerLimitedToReferencedMethods() {
-        OllamaService.MethodInventory inventory = service.buildMethodInventory(request());
-        String goodAnswer = "No arquivo aberto sao utilizados:\n"
-                + "- `MBFuncionarios.prepararPesquisa` (linha 3)\n"
-                + "- `MBFuncionarios.itens` (linha 6)\n"
-                + "- `MBFuncionarios.itensFiltrados` (linha 7)\n"
-                + "Os botoes Buscar e Novo usam apenas navegacao por outcome, sem chamar metodo.";
-
-        assertFalse(service.citesUnknownMethod(goodAnswer, inventory, messagesWithBean()));
     }
 }
