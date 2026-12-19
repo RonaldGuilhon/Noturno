@@ -9,7 +9,7 @@ Write-Host "Compilando desktop..."
 javac -encoding UTF-8 -d $out $src
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Copy-Item (Join-Path $resources "style.css") (Join-Path $out "style.css") -Force
+Copy-Item (Join-Path $resources "*") $out -Force -Recurse
 
 Write-Host "Iniciando noturno Desktop..."
 java -cp $out com.noturno.desktop.NoturnoDesktop

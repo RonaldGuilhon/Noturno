@@ -436,16 +436,6 @@
 .scroll-bottom-btn:hover { -fx-background-color: -c-line; -fx-text-fill: -c-accent; }
 
 /* assistant message header */
-.msg-avatar {
-    -fx-text-fill: #141414;
-    -fx-font-size: 11px;
-    -fx-font-weight: 800;
-    -fx-background-color: -c-accent;
-    -fx-background-radius: 999;
-    -fx-padding: 4 6 4 6;
-    -fx-min-width: 22px;
-    -fx-alignment: center;
-}
 .msg-author-assistant { -fx-text-fill: #f0f2f5; -fx-font-size: 12px; -fx-font-weight: 800; }
 
 /* quick action chips */

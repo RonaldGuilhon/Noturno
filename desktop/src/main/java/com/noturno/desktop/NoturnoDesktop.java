@@ -12,6 +12,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
+import javafx.scene.image.ImageView;
 import javafx.scene.text.Text;
 import javafx.scene.text.TextAlignment;
 import javafx.scene.text.TextFlow;
@@ -4849,18 +4850,33 @@ public class NoturnoDesktop extends Application {
         chatMessages.getChildren().add(row);
     }
 
+    /** Cabecalho das mensagens do assistente: icone do Ollama + nome. */
+    private HBox buildAssistantHead() {
+        Node icon;
+        java.net.URL iconUrl = getClass().getResource("/ollama.png");
+        if (iconUrl != null) {
+            ImageView iv = new ImageView(iconUrl.toExternalForm());
+            iv.setFitWidth(16);
+            iv.setFitHeight(16);
+            iv.setPreserveRatio(true);
+            icon = iv;
+        } else {
+            icon = new Label("\u2726");
+        }
+        Label who = new Label("Ollama");
+        who.getStyleClass().add("msg-author-assistant");
+        HBox head = new HBox(6, icon, who);
+        head.setAlignment(Pos.CENTER_LEFT);
+        return head;
+    }
+
     private void showStreamingAssistant() {
         if (chatMessages == null) return;
         removeEmptyState();
         VBox bubble = new VBox(8);
         bubble.getStyleClass().addAll("msg", "msg-assistant");
         bubble.setMaxWidth(Double.MAX_VALUE);
-        Label avatar = new Label("\u2726");
-        avatar.getStyleClass().add("msg-avatar");
-        Label who = new Label("Assistente");
-        who.getStyleClass().add("msg-author-assistant");
-        HBox head = new HBox(8, avatar, who);
-        head.setAlignment(Pos.CENTER_LEFT);
+        HBox head = buildAssistantHead();
 
         chatStreamingBox = new VBox(8);
         chatStreamingBox.getStyleClass().add("md-root");
@@ -4970,12 +4986,7 @@ public class NoturnoDesktop extends Application {
         bubble.getStyleClass().addAll("msg", "msg-assistant");
         bubble.setMaxWidth(Double.MAX_VALUE);
 
-        Label avatar = new Label("\u2726");
-        avatar.getStyleClass().add("msg-avatar");
-        Label who = new Label("Assistente");
-        who.getStyleClass().add("msg-author-assistant");
-        HBox head = new HBox(8, avatar, who);
-        head.setAlignment(Pos.CENTER_LEFT);
+        HBox head = buildAssistantHead();
 
         final String copyText = markdown == null ? "" : markdown;
 
