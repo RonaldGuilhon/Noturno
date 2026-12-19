@@ -237,6 +237,8 @@ public class NoturnoDesktop extends Application {
     private VBox recentProjectsBoxHome;
     private String activeNav = "explorer";
     private String terminalCwd; // null = workspace root
+    private volatile boolean terminalBootstrapSuppress = false;
+    private final StringBuilder terminalBootstrapBuffer = new StringBuilder();
     private String currentWorkspaceRoot;
 
     // Real terminal (local shell)
@@ -2137,15 +2139,20 @@ public class NoturnoDesktop extends Application {
         promptArea.setWrapText(true);
         promptArea.getStyleClass().add("prompt-input");
         promptArea.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.ENTER && !e.isShiftDown()) {
-                sendChat();
+            if (e.getCode() == KeyCode.ENTER) {
+                if (e.isShiftDown()) {
+                    int caret = promptArea.getCaretPosition();
+                    promptArea.insertText(caret, "\n");
+                } else {
+                    sendChat();
+                }
                 e.consume();
             }
         });
 
         sendButton = new Button("Enviar");
         sendButton.getStyleClass().addAll("primary-cta", "send-btn");
-        sendButton.setTooltip(new Tooltip("Enviar prompt (Enter)"));
+        sendButton.setTooltip(new Tooltip("Enviar (Enter). Nova linha: Shift+Enter"));
         sendButton.setDefaultButton(false);
         sendButton.setOnAction(e -> sendChat());
         sendButton.setDisable(true);
@@ -2385,9 +2392,9 @@ public class NoturnoDesktop extends Application {
         if ("en".equals(chatLanguage())) {
             return "LANGUAGE INSTRUCTION: Reply in English by default.\n";
         }
-        return "INSTRU??O DE IDIOMA (OBRIGAT?RIA): Responda SEMPRE em Portugu?s do Brasil (pt-BR), mesmo que a pergunta, o c?digo, logs, erros ou trechos colados estejam em ingl?s. "
-                + "Mantenha em ingl\u00eas apenas identificadores de c\u00f3digo, nomes de arquivos, comandos, chaves/valores literais quando necess\u00e1rio. "
-                + "As explica\u00e7\u00f5es, t\u00edtulos, listas e coment\u00e1rios da resposta devem ser em pt-BR.\n";
+        return "INSTRUCAO DE IDIOMA (OBRIGATORIA): Responda SEMPRE em Portugues do Brasil (pt-BR), mesmo que a pergunta, o codigo, logs, erros ou trechos colados estejam em ingles, e mesmo que o usuario apenas cole codigo sem fazer uma pergunta explicita. "
+                + "Mantenha em ingles apenas identificadores de codigo, nomes de arquivos, comandos e chaves/valores literais quando necessario. "
+                + "As explicacoes, titulos, listas e comentarios da resposta devem ser em pt-BR.\n";
     }
 
     private void loadRecents() {
@@ -4051,6 +4058,22 @@ public class NoturnoDesktop extends Application {
                 terminalAlive = true;
                 terminalCwd = dir.getAbsolutePath();
 
+                // Oculta bootstrap do PowerShell (comando de encoding) e mostra prompt limpo.
+                if (isWindows() && !cmd.isEmpty() && cmd.get(0).toLowerCase(Locale.ROOT).contains("powershell")) {
+                    terminalBootstrapSuppress = true;
+                    synchronized (terminalBootstrapBuffer) { terminalBootstrapBuffer.setLength(0); }
+                    final String cwdShown = dir.getAbsolutePath();
+                    javafx.application.Platform.runLater(new Runnable() {
+                        @Override public void run() {
+                            if (terminalArea != null && (terminalArea.getText() == null || terminalArea.getText().trim().isEmpty())) {
+                                appendTerminal("PS " + cwdShown + "> ");
+                            }
+                        }
+                    });
+                } else {
+                    terminalBootstrapSuppress = false;
+                }
+
                 final Process proc = terminalProcess;
                 terminalReaderThread = new Thread(new Runnable() {
                     @Override public void run() {
@@ -4059,8 +4082,10 @@ public class NoturnoDesktop extends Application {
                             int n;
                             while ((n = reader.read(buf)) != -1) {
                                 final String chunk = new String(buf, 0, n);
+                                final String toShow = filterTerminalBootstrapChunk(chunk);
+                                if (toShow == null || toShow.isEmpty()) continue;
                                 javafx.application.Platform.runLater(new Runnable() {
-                                    @Override public void run() { appendTerminal(chunk); }
+                                    @Override public void run() { appendTerminal(toShow); }
                                 });
                             }
                         } catch (Exception ignored) {
@@ -4083,14 +4108,7 @@ public class NoturnoDesktop extends Application {
                 terminalReaderThread.setDaemon(true);
                 terminalReaderThread.start();
 
-                appendTerminal("[terminal real iniciado: " + String.join(" ", cmd) + "]\n");
-                appendTerminal("[cwd] " + dir.getAbsolutePath() + "\n");
                 status("Terminal pronto");
-
-                // For PowerShell, set UTF-8 output to avoid garbled chars
-                if (isWindows() && cmd.get(0).toLowerCase().contains("powershell")) {
-                    sendToTerminalRaw("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8");
-                }
             } catch (Exception e) {
                 terminalAlive = false;
                 appendTerminal("[erro ao iniciar shell] " + e.getMessage() + "\n");
@@ -4110,6 +4128,8 @@ public class NoturnoDesktop extends Application {
                 cmd.add("-NoExit");
                 cmd.add("-ExecutionPolicy");
                 cmd.add("Bypass");
+                cmd.add("-Command");
+                cmd.add("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8");
             } else {
                 cmd.add("cmd.exe");
             }
@@ -4848,7 +4868,17 @@ public class NoturnoDesktop extends Application {
     private void scrollChatToBottom() {
         if (chatScroll == null) return;
         Platform.runLater(new Runnable() {
-            @Override public void run() { chatScroll.setVvalue(1.0); }
+            @Override public void run() {
+                chatScroll.applyCss();
+                chatScroll.layout();
+                chatScroll.setVvalue(1.0);
+                Platform.runLater(new Runnable() {
+                    @Override public void run() {
+                        chatScroll.layout();
+                        chatScroll.setVvalue(1.0);
+                    }
+                });
+            }
         });
     }
 
@@ -4863,13 +4893,53 @@ public class NoturnoDesktop extends Application {
         VBox bubble = new VBox(6);
         bubble.getStyleClass().addAll("msg", "msg-user");
         bubble.setMaxWidth(760);
-        Node body = renderMarkdown(text == null ? "" : text);
+        Node body = renderMarkdown(formatUserMessageForDisplay(text));
         bubble.getChildren().add(body);
 
         HBox row = new HBox(bubble);
         row.setAlignment(Pos.CENTER_RIGHT);
         row.setMaxWidth(Double.MAX_VALUE);
         chatMessages.getChildren().add(row);
+    }
+
+    private static String formatUserMessageForDisplay(String text) {
+        if (text == null) return "";
+        String t = text.replace("\r\n", "\n").replace("\r", "\n");
+        String trimmed = t.trim();
+        if (trimmed.isEmpty()) return "";
+        if (trimmed.contains("```")) return t; // ja tem blocos markdown
+
+        int lines = trimmed.split("\n", -1).length;
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        boolean looksXml = trimmed.startsWith("<?xml")
+                || trimmed.startsWith("<!doctype")
+                || (trimmed.startsWith("<") && trimmed.contains(">") && (trimmed.contains("</") || trimmed.contains("/>")));
+        boolean looksCode = looksXml
+                || (lines >= 2 && (trimmed.contains("{") && trimmed.contains("}")
+                    || trimmed.contains(";")
+                    || lower.startsWith("package ")
+                    || lower.startsWith("import ")
+                    || lower.startsWith("select ")
+                    || lower.startsWith("public ")
+                    || lower.startsWith("private ")
+                    || lower.startsWith("class ")));
+        if (!looksCode) return t;
+        if (lines < 2 && trimmed.length() < 80) return t;
+
+        String lang = detectFenceLang(trimmed);
+        return "```" + lang + "\n" + t + "\n```";
+    }
+
+    private static String detectFenceLang(String trimmed) {
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.contains("xmlns:h") || lower.contains("xmlns:f") || lower.contains("xmlns:ui")
+                || lower.contains("xmlns:p") || lower.contains("<ui:composition") || lower.contains("<h:")) return "xhtml";
+        if (trimmed.startsWith("<?xml") || trimmed.startsWith("<!doctype") || (trimmed.startsWith("<") && trimmed.contains("</"))) return "xml";
+        if (lower.startsWith("select ") || lower.startsWith("insert ") || lower.startsWith("update ") || lower.startsWith("create table")) return "sql";
+        if (lower.startsWith("package ") || lower.startsWith("import java") || lower.contains("public class ")) return "java";
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) return "json";
+        if (lower.startsWith("def ") || lower.startsWith("import ") && lower.contains(":")) return "";
+        return "";
     }
 
     /** Cabecalho das mensagens do assistente: icone do Ollama + nome. */
@@ -5491,11 +5561,10 @@ public class NoturnoDesktop extends Application {
         title.getStyleClass().add("panel-title");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        Button copy = iconAction(
+        Button copy = codeActionIcon(
                 "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z",
                 "Copiar código",
                 e -> { copyToClipboard(codeText == null ? "" : codeText); status("Código copiado"); });
-        copy.getStyleClass().add("code-btn");
         Button close = new Button("Fechar");
         close.getStyleClass().add("ghost-btn");
         close.setOnAction(e -> modal.close());
@@ -5781,6 +5850,89 @@ public class NoturnoDesktop extends Application {
         }
     }
 
+    private static final class FileRefMatch {
+        final String display;
+        final String path;
+        final int line;
+        final int end;
+        FileRefMatch(String display, String path, int line, int end) {
+            this.display = display; this.path = path; this.line = line; this.end = end;
+        }
+    }
+
+    private boolean isFileRefStart(String text, int i) {
+        if (text == null || i < 0 || i >= text.length()) return false;
+        char c = text.charAt(i);
+        if (!(Character.isLetterOrDigit(c) || c == '_' || c == '.' || c == '/' || c == '\\')) return false;
+        if (i > 0) {
+            char p = text.charAt(i - 1);
+            if (Character.isLetterOrDigit(p) || p == '_' || p == '/' || p == '\\') return false;
+        }
+        // quick probe: next chars must be able to form a filename with extension
+        int limit = Math.min(text.length(), i + 260);
+        boolean sawDot = false;
+        for (int j = i; j < limit; j++) {
+            char ch = text.charAt(j);
+            if (ch == '.') { sawDot = true; break; }
+            if (!(Character.isLetterOrDigit(ch) || ch == '_' || ch == '-' || ch == '/' || ch == '\\')) break;
+        }
+        return sawDot;
+    }
+
+    private FileRefMatch matchFileRef(String text, int i) {
+        if (!isFileRefStart(text, i)) return null;
+        int n = text.length();
+        int j = i;
+        while (j < n) {
+            char ch = text.charAt(j);
+            if (Character.isLetterOrDigit(ch) || ch == '_' || ch == '-' || ch == '.' || ch == '/' || ch == '\\' || ch == ':' || ch == '#') {
+                j++;
+            } else {
+                break;
+            }
+        }
+        // trim trailing punctuation that is unlikely part of ref
+        while (j > i) {
+            char tail = text.charAt(j - 1);
+            if (tail == '.' || tail == ',' || tail == ';' || tail == ')' || tail == ']' || tail == '}') { j--; continue; }
+            break;
+        }
+        if (j <= i) return null;
+        String token = text.substring(i, j);
+        String lower = token.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("http://") || lower.startsWith("https://")) return null;
+
+        String path = token;
+        int line = 0;
+        int hash = token.indexOf('#');
+        if (hash >= 0) {
+            String frag = token.substring(hash + 1);
+            path = token.substring(0, hash);
+            if (frag.toUpperCase(Locale.ROOT).startsWith("L")) {
+                try { line = Integer.parseInt(frag.substring(1).trim()); } catch (Exception ignored) { line = 0; }
+            } else {
+                return null; // unknown fragment
+            }
+        } else {
+            int colon = token.lastIndexOf(':');
+            if (colon > 0 && colon < token.length() - 1) {
+                String tail = token.substring(colon + 1);
+                boolean digits = true;
+                for (int k = 0; k < tail.length(); k++) { if (!Character.isDigit(tail.charAt(k))) { digits = false; break; } }
+                // avoid Windows drive letter like C:\...
+                boolean windowsDrive = colon == 1 && Character.isLetter(token.charAt(0));
+                if (digits && !windowsDrive) {
+                    try { line = Integer.parseInt(tail); } catch (Exception ignored) { line = 0; }
+                    path = token.substring(0, colon);
+                }
+            }
+        }
+
+        if (!looksLikeFilePath(path)) return null;
+        String display = token;
+        return new FileRefMatch(display, path.replace('\\', '/'), line, j);
+    }
+
     private boolean looksLikeFilePath(String s) {
         if (s == null) return false;
         String t = s.trim();
@@ -5789,7 +5941,7 @@ public class NoturnoDesktop extends Application {
         // common path patterns
         boolean hasSep = t.indexOf('/') >= 0 || t.indexOf('\\') >= 0;
         String lower = t.toLowerCase(Locale.ROOT);
-        boolean hasExt = lower.matches(".*\\.(java|xml|md|txt|json|yaml|yml|properties|gradle|kt|js|ts|tsx|jsx|css|html|sql|py|sh|bat|ps1|rb|go|rs|c|cpp|h|hpp|cs)$");
+        boolean hasExt = lower.matches(".*\\.(java|xml|xhtml|md|txt|json|yaml|yml|properties|gradle|kt|js|ts|tsx|jsx|css|html|sql|py|sh|bat|ps1|rb|go|rs|c|cpp|h|hpp|cs|jsp|jspx|vue|scss|less)$");
         if (!hasExt) return false;
         // avoid URLs
         if (lower.startsWith("http://") || lower.startsWith("https://")) return false;
@@ -5941,10 +6093,29 @@ public class NoturnoDesktop extends Application {
                     continue;
                 }
             }
+            // referencia de arquivo (ex.: src/Foo.java:42 ou Foo.xhtml#L10)
+            FileRefMatch ref = matchFileRef(text, i);
+            if (ref != null) {
+                final String p = ref.path;
+                final int lineNo = ref.line;
+                Text link = new Text(ref.display);
+                link.getStyleClass().addAll("md-code-inline", "md-link");
+                link.setOnMouseClicked(ev -> {
+                    if (lineNo > 0) openFileInEditorAtLine(p, lineNo);
+                    else openFileInEditor(p);
+                });
+                Tooltip.install(link, new Tooltip(lineNo > 0 ? "Abrir " + p + " na linha " + lineNo : "Abrir " + p));
+                flow.getChildren().add(link);
+                i = ref.end;
+                continue;
+            }
+
             int next = i + 1;
             while (next < n) {
                 char ch = text.charAt(next);
                 if (ch == '`' || ch == '[' || ch == '*' || ch == '_' || ch == '~') break;
+                // nao consumir inicio de possivel referencia de arquivo
+                if (isFileRefStart(text, next)) break;
                 next++;
             }
             tok(flow, text.substring(i, next), "md-text");
@@ -5969,6 +6140,56 @@ public class NoturnoDesktop extends Application {
     private void appendTerminal(String text) {
         if (text == null) return;
         terminalArea.appendText(stripAnsi(text));
+    }
+
+    private String filterTerminalBootstrapChunk(String chunk) {
+        if (!terminalBootstrapSuppress) return chunk;
+        if (chunk == null || chunk.isEmpty()) return chunk;
+        synchronized (terminalBootstrapBuffer) {
+            terminalBootstrapBuffer.append(chunk);
+            String buf = terminalBootstrapBuffer.toString();
+            String normalized = buf.replace("\r\n", "\n").replace('\r', '\n');
+
+            boolean hasBootstrapCmd = normalized.contains("OutputEncoding") && normalized.contains("UTF8");
+            if (hasBootstrapCmd) {
+                // Drop bootstrap echo and the prompt that follows it; keep anything after that prompt.
+                int promptPos = normalized.lastIndexOf("\nPS ");
+                if (promptPos < 0 && normalized.startsWith("PS ")) promptPos = 0;
+                if (promptPos >= 0) {
+                    int gt = normalized.indexOf('>', promptPos);
+                    if (gt >= 0) {
+                        String after = normalized.substring(gt + 1);
+                        if (after.startsWith(" ")) after = after.substring(1);
+                        after = after.replaceFirst("^[\\n]+", "");
+                        terminalBootstrapSuppress = false;
+                        terminalBootstrapBuffer.setLength(0);
+                        return after.isEmpty() ? "" : after;
+                    }
+                }
+                if (normalized.length() > 8192) {
+                    terminalBootstrapSuppress = false;
+                    terminalBootstrapBuffer.setLength(0);
+                    return buf;
+                }
+                return "";
+            }
+
+            // No bootstrap command echoed (common with -Command). Swallow the first clean prompt only.
+            String trimmed = normalized.trim();
+            if (trimmed.matches("(?s)PS\\s+[^\\n]*>\\s*")) {
+                terminalBootstrapSuppress = false;
+                terminalBootstrapBuffer.setLength(0);
+                return "";
+            }
+
+            // If we got real output quickly, stop suppressing and flush.
+            if (normalized.contains("\n") || normalized.length() > 160) {
+                terminalBootstrapSuppress = false;
+                terminalBootstrapBuffer.setLength(0);
+                return buf;
+            }
+            return "";
+        }
     }
 
     private String stripAnsi(String s) {
