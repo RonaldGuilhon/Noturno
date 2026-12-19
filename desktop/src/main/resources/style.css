@@ -57,7 +57,6 @@
 .win-btn { -fx-padding: 0; -fx-background-radius: 8; }
 .win-btn:hover { -fx-background-color: -c-surface; }
 .win-close:hover { -fx-background-color: #e5484d; }
-.model-pill { -fx-cursor: default; -fx-text-fill: #d7dbe3; }
 .brand-bar {
     -fx-background-color: linear-gradient(to bottom, #12151a, -c-bg);
     -fx-padding: 12 18 10 18;
@@ -376,10 +375,20 @@
     -fx-border-width: 0 0 0 1;
 }
 .ai-header {
-    -fx-padding: 12 14 10 14;
+    -fx-padding: 8 14 8 14;
     -fx-background-color: linear-gradient(to bottom, #151821, -c-panel);
     -fx-border-color: #1f232b;
     -fx-border-width: 0 0 1 0;
+}
+.ai-model {
+    -fx-text-fill: -c-fg;
+    -fx-font-size: 12px;
+    -fx-font-weight: 700;
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 12;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 12;
+    -fx-padding: 5 10 5 10;
 }
 
 /* context card */
@@ -439,7 +448,7 @@
 .msg-author-assistant { -fx-text-fill: #f0f2f5; -fx-font-size: 12px; -fx-font-weight: 800; }
 
 /* quick action chips */
-.quick-chip { -fx-background-radius: 999; -fx-border-radius: 999; -fx-padding: 3 8 3 8; -fx-font-size: 10px; -fx-min-height: 24px; }
+.quick-chip { -fx-background-radius: 999; -fx-border-radius: 999; -fx-padding: 2 6 2 6; -fx-font-size: 9px; -fx-min-height: 18px; }
 .quick-chip:hover { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent-hi; -fx-border-color: -c-accent-line; }
 
 /* code block wrap toggle active */

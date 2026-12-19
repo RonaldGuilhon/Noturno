@@ -227,6 +227,7 @@ public class NoturnoDesktop extends Application {
     private Label contextChipLabel;
     private Label workspaceFooterLabel;
     private Label chatContextLabel;
+    private Label chatModelLabel;
     private CheckBox ctxIncludeWorkspace;
     private CheckBox ctxIncludeFile;
     private CheckBox ctxIncludeSelection;
@@ -337,12 +338,8 @@ public class NoturnoDesktop extends Application {
 
         Button homeBtn = iconActionSvg("M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z", "Início", e -> openHomeTab());
 
-        Label modelHint = new Label("Modelo:");
-        modelHint.getStyleClass().add("muted");
-        Label modelValue = new Label(DEFAULT_MODEL);
-        modelValue.getStyleClass().addAll("workspace-pill", "model-pill");
         modelBox.valueProperty().addListener((obs, o, n) -> {
-            if (n != null) modelValue.setText(n);
+            if (chatModelLabel != null) chatModelLabel.setText("Modelo: " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
         });
 
         Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
@@ -358,7 +355,6 @@ public class NoturnoDesktop extends Application {
                 brand,
                 workspaceLabel,
                 saveBtn, homeBtn,
-                modelHint, modelValue,
                 sp,
                 ollamaLabel, connectBtn);
         top.setAlignment(Pos.CENTER_LEFT);
@@ -2077,31 +2073,9 @@ public class NoturnoDesktop extends Application {
     }
 
     private VBox buildAiPanel() {
-        Label kicker = new Label("ASSISTENTE DE CÓDIGO");
-        kicker.getStyleClass().add("panel-kicker");
-        VBox titleBox = new VBox(2, kicker);
-
-        // cartao de contexto (arquivo em contexto + linguagem) - compacto, na mesma linha do titulo
-        Label ctxIcon = new Label("</>");
-        ctxIcon.getStyleClass().add("ctx-icon");
-        contextChipLabel = new Label("\u2014");
-        contextChipLabel.getStyleClass().add("ctx-file");
-        chatContextLabel = new Label("Nenhum arquivo aberto");
-        chatContextLabel.getStyleClass().add("ctx-sub");
-        VBox ctxText = new VBox(0, contextChipLabel, chatContextLabel);
-        ctxLangLabel = new Label("");
-        ctxLangLabel.getStyleClass().add("ctx-lang");
-        HBox ctxCard = new HBox(8, ctxIcon, ctxText, ctxLangLabel);
-        ctxCard.setAlignment(Pos.CENTER_LEFT);
-        ctxCard.getStyleClass().add("ctx-card");
-        ctxCard.setMaxWidth(360);
-
-        Region headSpacer = new Region();
-        HBox.setHgrow(headSpacer, Priority.ALWAYS);
-        HBox headerRow = new HBox(12, titleBox, headSpacer, ctxCard);
-        headerRow.setAlignment(Pos.CENTER_LEFT);
-
-        VBox header = new VBox(0, headerRow);
+        chatModelLabel = new Label("Modelo: " + safeModelName());
+        chatModelLabel.getStyleClass().add("ai-model");
+        VBox header = new VBox(0, chatModelLabel);
         header.getStyleClass().add("ai-header");
 
         chatMessages = new VBox(12);
@@ -2179,18 +2153,39 @@ public class NoturnoDesktop extends Application {
         HBox promptBottom2 = new HBox(8, ctxToggles);
         promptBottom2.setAlignment(Pos.CENTER_LEFT);
 
-        VBox promptBox = new VBox(8, promptArea, promptBottom, promptBottom2);
+        // cartao de contexto (arquivo em contexto + linguagem) + acoes rapidas, acima do input
+        Label ctxIcon = new Label("</>");
+        ctxIcon.getStyleClass().add("ctx-icon");
+        contextChipLabel = new Label("\u2014");
+        contextChipLabel.getStyleClass().add("ctx-file");
+        chatContextLabel = new Label("Nenhum arquivo aberto");
+        chatContextLabel.getStyleClass().add("ctx-sub");
+        VBox ctxText = new VBox(0, contextChipLabel, chatContextLabel);
+        ctxLangLabel = new Label("");
+        ctxLangLabel.getStyleClass().add("ctx-lang");
+        HBox ctxCard = new HBox(8, ctxIcon, ctxText, ctxLangLabel);
+        ctxCard.setAlignment(Pos.CENTER_LEFT);
+        ctxCard.getStyleClass().add("ctx-card");
+        ctxCard.setMaxWidth(300);
 
-        FlowPane quick = new FlowPane(8, 8);
-        quick.getChildren().addAll(
+        HBox quick = new HBox(6,
                 quickChip("Explicar", "Explique detalhadamente o c\u00f3digo em contexto, descrevendo finalidade, funcionamento e depend\u00eancias."),
                 quickChip("Corrigir", "Analise o c\u00f3digo em contexto, identifique poss\u00edveis erros e apresente uma corre\u00e7\u00e3o justificada."),
                 quickChip("Refatorar", "Analise o c\u00f3digo em contexto e proponha uma refatora\u00e7\u00e3o que melhore legibilidade, organiza\u00e7\u00e3o e manuten\u00e7\u00e3o, preservando o comportamento."),
                 quickChip("Testes", "Analise o c\u00f3digo em contexto e sugira testes unit\u00e1rios para validar seus principais comportamentos."),
                 quickChip("Documentar", "Crie documenta\u00e7\u00e3o t\u00e9cnica para o c\u00f3digo em contexto, explicando responsabilidades, par\u00e2metros e retornos.")
         );
+        quick.setAlignment(Pos.CENTER_LEFT);
+        quick.setMinWidth(0);
 
-        VBox body = new VBox(12, chatStack, quick, promptBox);
+        Region ctxSpacer = new Region();
+        HBox.setHgrow(ctxSpacer, Priority.ALWAYS);
+        HBox ctxRow = new HBox(8, quick, ctxSpacer, ctxCard);
+        ctxRow.setAlignment(Pos.CENTER_LEFT);
+
+        VBox promptBox = new VBox(8, ctxRow, promptArea, promptBottom, promptBottom2);
+
+        VBox body = new VBox(12, chatStack, promptBox);
         body.setPadding(new Insets(8, 10, 10, 10));
         VBox.setVgrow(chatStack, Priority.ALWAYS);
 
