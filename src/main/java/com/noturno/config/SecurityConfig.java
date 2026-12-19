@@ -1,6 +1,7 @@
 package com.noturno.config;
 
 import com.noturno.security.ApiKeyFilter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -12,6 +13,7 @@ import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -20,9 +22,17 @@ import java.util.List;
 public class SecurityConfig {
 
     private final String apiKey;
+    private final List<String> allowedOrigins;
 
-    public SecurityConfig(OllamaConfig ollamaConfig) {
+    public SecurityConfig(OllamaConfig ollamaConfig,
+                          @Value("${ide.llm.allowed.origins:http://localhost:5173,http://127.0.0.1:5173}")
+                          String allowedOrigins) {
         this.apiKey = ollamaConfig.getApiKey();
+        this.allowedOrigins = new ArrayList<String>();
+        for (String origin : allowedOrigins.split(",")) {
+            String trimmed = origin.trim();
+            if (!trimmed.isEmpty()) this.allowedOrigins.add(trimmed);
+        }
     }
 
     @Bean
@@ -43,7 +53,10 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(Arrays.asList("http://localhost:5173", "http://127.0.0.1:5173"));
+        List<String> origins = allowedOrigins.isEmpty()
+                ? Arrays.asList("http://localhost:5173", "http://127.0.0.1:5173")
+                : allowedOrigins;
+        config.setAllowedOrigins(origins);
         config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(Arrays.asList("Authorization", "Content-Type", "X-API-KEY"));
         config.setAllowCredentials(false);

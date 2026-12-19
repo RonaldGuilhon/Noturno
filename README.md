@@ -1,37 +1,81 @@
-# Noturno (IDE local com IA via Ollama)
+# Noturno
 
-IDE desktop estilo VS Code, especializada em desenvolvimento, com chat de IA integrado ao **Ollama** rodando localmente.
+IDE desktop local com IA integrada, feita em **JavaFX** com backend **Spring Boot** e inferência via **Ollama** rodando na própria máquina.
 
-A arquitetura e: **Desktop JavaFX** -> **Backend Spring Boot** -> **Ollama** (local). O Ollama roda por tras; a IDE conversa com o backend, e o backend encaminha para o Ollama.
+O objetivo é ser um ambiente de desenvolvimento completo (explorador, editor, terminal, documentação do projeto) com um assistente que enxerga o projeto real, investiga arquivos relacionados, executa tarefas com ferramentas e propõe alterações revisáveis.
+
+```
+Desktop JavaFX  ──HTTP/SSE──▶  Backend Spring Boot  ──HTTP──▶  Ollama (local)
+   IDE + chat                    API, agente, workspace            qwen2.5-coder:7b
+                                 H2 (histórico, memória, tarefas)
+```
 
 ## Arquitetura
 
 | Camada | Tecnologia | Responsabilidade |
 |--------|-----------|------------------|
-| **Desktop (IDE)** | JavaFX (Java 8+) | Interface estilo VS Code: explorador, editor com abas, terminal, chat IA |
-| **Backend** | Java 8 + Spring Boot 2.7.18 | API REST, integracao com Ollama, workspace, execucao segura de comandos, historico |
-| **IA** | Ollama (local) | Inferencia local (ex.: `qwen2.5-coder:7b`) |
-| **Banco** | H2 (arquivo) | Historico de conversas |
+| **Desktop (IDE)** | JavaFX (JDK 8) | Explorador, editor com abas, terminal, chat, Agent, Diff, histórico |
+| **Backend** | Java 8 + Spring Boot 2.7.18 | API REST/SSE, agente de IA, workspace, ferramentas, histórico, memória |
+| **IA** | Ollama (local) | Inferência local (ex.: `qwen2.5-coder:7b`) |
+| **Banco** | H2 (arquivo `./data/noturno`) | Histórico de conversas, propostas de alteração, tarefas do Agent, memória |
+| **Análise Java** | JavaParser 3.25.9 | Índice estrutural do projeto (Project Intelligence / NCI) |
 
 ## Recursos
 
-- IDE desktop estilo VS Code (explorador, editor com abas, terminal/saida, barra de status).
-- Chat IA integrado ao Ollama para desenvolvimento (explicar, corrigir, refatorar, gerar testes, documentar codigo).
-- Acoes rapidas no chat usando o codigo selecionado no editor.
-- Abrir pasta de projeto existente (seletor de pasta / caminho) e trocar o workspace ativo.
-- Workspace via API: listar/abrir/criar/renomear/mover para lixeira/salvar arquivos.
-- Terminal integrado (executa comandos permitidos pelo backend/whitelist).
-- Seguranca: API Key (`X-API-KEY`), CORS restrito, whitelist de comandos, protecao contra path traversal.
-- Persistencia de historico em H2.
-- Empacotamento com Docker e build gerando `.jar` executavel.
+### IDE desktop
+- Explorador de workspace (favoritos, recentes, filtro, criar/renomear/remover para lixeira).
+- Editor com abas, numeração de linhas, destaque leve, preview de Markdown e indicador de alteração.
+- Terminal integrado (PowerShell no Windows) com comandos validados pelo backend.
+- Barra de status, busca de símbolos, painéis de inteligência e base de conhecimento.
+
+### Chat de IA
+- Conversa com o modelo configurado, com **contexto do arquivo aberto, da seleção e do workspace**.
+- **Investigação automática**: antes de responder, o backend localiza e lê arquivos relacionados (Managed Beans, DAOs, entidades) a partir do arquivo aberto e do índice do projeto.
+- **Ferramentas (function calling)**: a IA pode listar/ler/buscar arquivos, abrir no editor, criar/editar arquivos e pastas, renomear e mover para a lixeira.
+- **Streaming real** do Ollama (NDJSON) repassado por SSE, com cancelamento propagado até a geração.
+- **Guardas de qualidade**: idioma sempre pt-BR, resposta ancorada em arquivos reais do projeto, inventário determinístico de métodos para perguntas do tipo "liste os métodos utilizados" e remoção de JSON de ferramenta vazado na resposta.
+- Links clicáveis para arquivos e linhas, cards de código com copiar/visualizar/executar.
+
+### Modo Agent
+- Checkbox **Agent** no chat: o objetivo é enviado para `/api/agent/stream`.
+- O agente gera um **plano curto**, executa o plano com ferramentas e relata o resultado.
+- Tarefas persistidas em H2 (`/api/agent/tasks`), acompanhamento por SSE (`status`, `token`, `tool`, `done`, `error`) e cancelamento.
+
+### Alterações com Diff e aprovação
+- Escritas da IA podem ser convertidas em **propostas** em vez de gravar direto (`ide.llm.tools.require-approval=true`).
+- Cada proposta tem **Diff unificado**, aprovação com verificação de hash SHA-256 do arquivo original, rejeição e **rollback**.
+- Modal de revisão no desktop com botões Aprovar/Rejeitar e fila de propostas pendentes.
+
+### Memória, modelos e métricas
+- **Memória por projeto** (isolada por workspace): convenções, decisões, tecnologias e notas injetadas no contexto da IA.
+- **Capacidades de modelos**: suporte estimado a ferramentas, janela de contexto e modelo recomendado por tarefa.
+- **Métricas**: contadores de requisições do chat/Agent e rejeições.
+
+### Project Intelligence
+- Varre o workspace, analisa arquivos (Java com JavaParser; outras linguagens por heurística) e persiste o índice em `<workspace>/.noturno/index/project-index.json`.
+- Índice incremental por hash SHA-256, busca de símbolos, dependências e chamadas.
+- **Busca contextual**: dado o texto da pergunta + arquivo aberto, ranqueia os arquivos mais relevantes do índice e os inclui na investigação do chat.
+
+### NCI (base de conhecimento)
+- Geração de documentação navegável do projeto (arquivos, símbolos, referências, grafo de chamadas, tecnologias, cobertura) com explicações opcionais por IA.
 
 ## Estrutura
 
 ```text
 noturno/
-├── src/main/java/com/noturno/   # Backend Spring Boot
+├── src/main/java/com/noturno/
+│   ├── ai/                  # Motor de IA: cliente Ollama, contexto, ferramentas
+│   ├── config/              # OllamaConfig, SecurityConfig, AppConfig
+│   ├── controller/          # Chat, Agent, Changes, Memory, Models, Metrics, History, Workspace, Exec, Intelligence
+│   ├── intelligence/        # Índice do projeto, busca contextual, insights
+│   ├── model/               # Entidades e DTOs
+│   ├── nci/                 # Base de conhecimento gerada do projeto
+│   ├── repository/          # Spring Data JPA
+│   ├── security/            # ApiKeyFilter
+│   ├── service/             # Regras de negócio
+│   └── util/                # PathValidator, HashUtils, FileSystemUtils
 ├── src/test/java/com/noturno/   # Testes (JUnit 5 + Mockito)
-├── desktop/                     # Cliente desktop JavaFX (IDE)
+├── desktop/                     # Cliente desktop JavaFX
 │   ├── src/main/java/com/noturno/desktop/NoturnoDesktop.java
 │   ├── src/main/resources/style.css
 │   └── run.ps1                  # Script para compilar/rodar o desktop
@@ -40,134 +84,128 @@ noturno/
 └── pom.xml
 ```
 
-## Project Intelligence (an?lise do projeto)
+## Ferramentas disponíveis para a IA
 
-A IDE inclui um m?dulo de **Project Intelligence**: varre o workspace, analisa
-os arquivos (Java com JavaParser; outros linguagens por heur?stica) e gera um
-?ndice estrutural em `<workspace>/.noturno/index/project-index.json`.
+| Ferramenta | Categoria | Aprovação* | O que faz |
+|---|---|---|---|
+| `listar_arquivos` | leitura | não | Lista arquivos/pastas do workspace |
+| `ler_arquivo` | leitura | não | Lê um arquivo do workspace |
+| `buscar_no_workspace` | leitura | não | Busca termo e retorna `arquivo:linha:trecho` |
+| `abrir_no_editor` | leitura/UI | não | Abre o arquivo no editor da IDE |
+| `criar_arquivo` | escrita | sim | Cria arquivo (e pastas-pai) |
+| `editar_arquivo` / `escrever_arquivo` | escrita | sim | Substitui o conteúdo de um arquivo |
+| `substituir_trecho` | escrita | sim | Substitui um trecho exato |
+| `criar_pasta` | escrita | sim | Cria diretório |
+| `renomear_item` | escrita | sim | Renomeia/move arquivo ou pasta |
+| `mover_para_lixeira` | escrita | sim | Remove de forma recuperável |
 
-A pasta `.noturno` ? gerenciada pela IDE e fica fora do Explorer.
+\* Com `ide.llm.tools.require-approval=true`, ferramentas de escrita viram propostas pendentes de aprovação. Sem isso, executam direto (comportamento padrão atual).
 
-### Endpoints (protegidos pela API key)
+## API (principais rotas)
 
-| M?todo | Rota | Descri??o |
-|---|---|---|
-| `POST` | `/api/intelligence/scan` (corpo opcional `{"full":true}`) | Analisa o workspace (ou reaproveita por hash) |
-| `GET` | `/api/intelligence/status` | Vis?o geral (arquivos, s?mbolos, linguagens) |
-| `GET` | `/api/intelligence/search?q=...&limit=...` | Busca de s?mbolos (`file -> name`) |
-| `GET` | `/api/intelligence/symbols?file=...` | S?mbolos de um arquivo |
-| `GET` | `/api/intelligence/dependencies` | Imports, heran?a, implementa??es e chamadas |
+Todas as rotas têm prefixo `/api` e exigem `X-API-KEY`, exceto as públicas indicadas.
 
-### O que ? coletado
-- **Java**: classes, interfaces, enums, m?todos, construtores, campos, imports, heran?a/implementa??o e chamadas de m?todo (com linha).
-- **Outras linguagens** (Python, JS/TS, Go, Rust, Ruby, PHP, SQL, Markdown, C/C++/C#): detec??o heur?stica de s?mbolos (fun??es, classes, headings, tabelas, etc.).
-- ?ndice persistido por arquivo com hash (SHA-256) para atualiza??o incremental.
+| Método | Rota | Auth | Descrição |
+|--------|------|------|-----------|
+| GET | `/chat/status` | pública | Status do Ollama |
+| GET | `/chat/models` | pública | Lista modelos |
+| POST | `/chat` | chave | Resposta completa do chat |
+| POST | `/chat/stream` | chave | Chat em SSE (`token`, `tool`, `done`, `error`) |
+| POST | `/chat/apply` | chave | Aplica alterações de arquivos em lote |
+| POST | `/agent/stream` | chave | Modo Agent em SSE (`status`, `token`, `tool`, `done`, `error`) |
+| GET | `/agent/tasks` | chave | Lista tarefas do Agent |
+| GET | `/agent/tasks/{taskId}` | chave | Detalhe de uma tarefa |
+| POST | `/agent/tasks/{taskId}/cancel` | chave | Cancela uma tarefa |
+| GET | `/changes/pending` | chave | Propostas de alteração pendentes |
+| GET | `/changes/{id}/diff` | chave | Diff unificado da proposta |
+| POST | `/changes/{id}/approve` | chave | Aprova e aplica (valida hash) |
+| POST | `/changes/{id}/reject` | chave | Rejeita |
+| POST | `/changes/{id}/rollback` | chave | Reverte proposta aplicada |
+| GET/POST | `/memory` | chave | Lista/adiciona memória do projeto |
+| DELETE | `/memory/{id}` | chave | Remove memória |
+| GET | `/models` | chave | Modelos com capacidades estimadas |
+| GET | `/models/recommended?task=` | chave | Modelo recomendado por tarefa |
+| GET | `/metrics` | chave | Contadores de execução |
+| GET | `/workspace` | chave | Lista workspace |
+| GET/POST | `/workspace/root` | chave | Obtém/troca a pasta raiz |
+| GET/POST/DELETE | `/workspace/file` | chave | Lê/grava/remove arquivo |
+| POST | `/workspace/remove` | chave | Move para lixeira |
+| POST | `/workspace/rename` | chave | Renomeia |
+| POST | `/workspace/apply` | chave | Aplica lote de alterações |
+| POST | `/exec` | chave | Executa comando (whitelist) |
+| GET | `/exec/allowed-commands` | chave | Comandos permitidos |
+| POST | `/intelligence/scan` | chave | Analisa o workspace |
+| GET | `/intelligence/status` | chave | Visão geral do índice |
+| GET | `/intelligence/search` | chave | Busca símbolos |
+| GET | `/intelligence/symbols?file=` | chave | Símbolos de um arquivo |
+| GET | `/intelligence/dependencies` | chave | Imports, herança e chamadas |
+| POST | `/intelligence/insight` | chave | Análise de um trecho |
+| POST | `/intelligence/ask` | chave | Pergunta sobre o projeto |
+| GET | `/history` | chave | Lista conversas |
+| GET | `/history/search?q=` | chave | Pesquisa conversas |
+| GET/POST/DELETE | `/history/{id}` | chave | Ler/salvar/excluir conversa |
+| POST | `/history/{id}/rename` | chave | Renomeia conversa |
+| GET | `/history/{id}/export?format=md\|json` | chave | Exporta conversa |
+| POST | `/nci/scan` | chave | Varre o projeto para a base NCI |
+| GET | `/nci/status` | chave | Status da base NCI |
+| GET | `/nci/docs/tree` | chave | Árvore de documentação |
+| GET | `/nci/docs/content?path=` | chave | Conteúdo de um documento |
+| POST | `/nci/docs/generate` | chave | Gera a documentação |
 
-## Como executar (recomendado)
+## Como executar
 
-### Pre-requisitos
+### Pré-requisitos
 - **Ollama** instalado e rodando: https://ollama.com/download
-- **Java 8+** (para rodar o `.jar`/backend) e **JDK 8+ com JavaFX** (para a IDE desktop)
+- **JDK 8** (com JavaFX embutido) e **Maven 3.8+**
 - (Opcional) **Docker Desktop** para subir o backend em container
 
-### 1) Iniciar o Ollama (por tras)
-
-Abra o app do Ollama (ou rode `ollama serve`) e baixe o modelo:
+### 1) Iniciar o Ollama
 
 ```powershell
 ollama pull qwen2.5-coder:7b
-```
-
-Verifique:
-
-```powershell
 curl.exe http://localhost:11434/api/tags
 ```
 
-### 2) Subir o backend (opcao A: arquivo .jar gerado)
-
-Gere o artefato:
+### 2) Gerar o executável
 
 ```powershell
-cd c:\Users\rsimplicio\Documents\GitHub\noturno
 mvn -DskipTests clean package
 ```
 
-Isso gera `target/noturno-2.0.0.jar`. Rode:
+Isso gera `target/noturno-2.0.0.jar` (no JDK 8, o jar inclui o desktop).
+
+### 3) Rodar
 
 ```powershell
-java -jar target/noturno-2.0.0.jar
+java -jar target\noturno-2.0.0.jar            # IDE + backend
+java -jar target\noturno-2.0.0.jar --server   # só backend
+java -jar target\noturno-2.0.0.jar --desktop  # força abrir a IDE
 ```
 
-Teste rapido:
+Se o JavaFX não estiver disponível (JDK 11+), o jar sobe apenas o backend. Nesse caso rode o desktop separado:
 
 ```powershell
-curl.exe http://localhost:8080/api/chat/status
-curl.exe -H "X-API-KEY: change-me-in-production" http://localhost:8080/api/workspace
+powershell -ExecutionPolicy Bypass -File .\desktop\run.ps1
 ```
 
-### 2b) Subir o backend (opcao B: Docker)
+### 3b) Alternativa com Docker
 
 ```powershell
 docker compose up -d --build
 docker logs -f noturno-backend
 ```
 
-### 3) Abrir a IDE (cliente desktop JavaFX)
-
-O `.jar` inclui a IDE desktop. Em um JDK com JavaFX (ex.: JDK 8), rodar o jar abre a janela e sobe o backend por tras:
-
-```powershell
-java -jar target\noturno-2.0.0.jar
-```
-
-Modos uteis:
-
-```powershell
-java -jar target\noturno-2.0.0.jar --server   # so backend (sem janela)
-java -jar target\noturno-2.0.0.jar --desktop   # forca abrir a IDE
-```
-
-Se o JavaFX nao estiver disponivel (JDK 11+), o jar sobe apenas o backend. Nesse caso, compile/rode o modulo desktop separado:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\desktop\run.ps1
-```
-
-> A IDE desktop so e incluida no jar quando o build roda no **JDK 8** (perfil `bundle-desktop` do `pom.xml`). No **JDK 17** (Docker/CI) o build gera apenas o backend, pois o JavaFX nao vem embutido.
+> Com Docker, o backend só enxerga pastas dentro do container/volumes montados. Para usar uma pasta do host como workspace, rode o backend localmente ou ajuste o volume no `docker-compose.yml`.
 
 ### 4) Usar a IDE
-
 - Confira **API**: `http://localhost:8080/api`
-- Confira **API Key**: `change-me-in-production` (ou o valor de `NOTURNO_API_KEY`)
-- Clique em **Conectar/Testar** (valida backend + Ollama e carrega modelos)
-- Use:
-  - **Abrir pasta**: selecione uma pasta de projeto existente (menu `Arquivo > Abrir pasta...`, atalho `Ctrl+Shift+O`, ou botao "Abrir pasta")
-  - **Explorador**: abrir/criar/renomear/remover arquivos do workspace
-  - **Editor**: editar e salvar (`Ctrl+S`)
-  - **Chat IA (Ollama)**: perguntar, explicar codigo selecionado, corrigir, refatorar, gerar testes (`Ctrl+Enter` envia)
-  - **Terminal**: executar comandos permitidos (whitelist)
+- Confira **API Key**: `change-me-in-production` (ou `NOTURNO_API_KEY`)
+- Clique em **Conectar/Testar**
+- Abra uma pasta de projeto (`Ctrl+Shift+O`), edite, converse com a IA, use o terminal e o modo Agent.
 
-> **Importante (workspace):** para abrir qualquer pasta existente do seu Windows, rode o backend localmente (`mvn spring-boot:run` ou `java -jar ...`). Quando o backend roda em Docker, ele so enxerga pastas dentro do container/volumes montados (padrao: `./data/workspace`). Se quiser usar Docker com uma pasta do host, monte-a como volume no `docker-compose.yml`.
+## Configuração
 
-## Execucao local do backend (sem Docker)
-
-Requer **Java 8+** e **Maven 3.8+**, com o Ollama rodando.
-
-```powershell
-mvn clean package
-java -jar target/noturno-2.0.0.jar
-```
-
-Ou em desenvolvimento:
-
-```powershell
-mvn spring-boot:run
-```
-
-## Configuracao
-
-Padroes em [application.properties](src/main/resources/application.properties):
+Padrões em [application.properties](src/main/resources/application.properties):
 
 ```properties
 server.port=8080
@@ -186,43 +224,28 @@ ide.llm.allowed.origins=http://localhost:5173,http://127.0.0.1:5173
 spring.datasource.url=jdbc:h2:file:./data/noturno
 ```
 
-No Docker, sobrescreva via `docker-compose.yml`/variaveis de ambiente:
+Configurações opcionais (via propriedade ou variável de ambiente):
 
-| Variavel | Padrao no compose | Descricao |
-|----------|-------------------|-----------|
-| `OLLAMA_URL` | `http://host.docker.internal:11434` | Endereco do Ollama visto pelo container |
-| `OLLAMA_MODEL` | `qwen2.5-coder:7b` | Modelo padrao |
-| `NOTURNO_API_KEY` | `change-me-in-production` | Valor do header `X-API-KEY` |
-| `WORKSPACE_ROOT` | `/data/workspace` | Pasta do workspace |
-| `WORKSPACE_TRASH` | `/data/trash` | Lixeira |
-| `SPRING_DATASOURCE_URL` | `jdbc:h2:file:/data/noturno` | Banco H2 |
+| Propriedade | Padrão | Descrição |
+|---|---|---|
+| `ide.llm.tools.require-approval` | `false` | Escritas da IA viram propostas com Diff para aprovação |
+| `ide.llm.model.chat` | modelo padrão | Modelo para conversa |
+| `ide.llm.model.code` | modelo padrão | Modelo para tarefas de código |
+| `ide.llm.model.plan` | modelo padrão | Modelo para planejamento/Agent |
 
-## API (principais rotas)
+No Docker, sobrescreva via `docker-compose.yml`/variáveis: `OLLAMA_URL`, `OLLAMA_MODEL`, `NOTURNO_API_KEY`, `WORKSPACE_ROOT`, `WORKSPACE_TRASH`, `SPRING_DATASOURCE_URL`.
 
-Todas as rotas tem prefixo `/api`.
+## Segurança
 
-| Metodo | Rota | Auth | Descricao |
-|--------|------|------|-----------|
-| GET | `/api/chat/status` | publica | Status do Ollama |
-| GET | `/api/chat/models` | publica | Lista modelos |
-| POST | `/api/chat` | `X-API-KEY` | Chat com o modelo (Ollama) |
-| POST | `/api/chat/apply` | `X-API-KEY` | Aplica alteracoes de arquivos |
-| GET | `/api/workspace` | `X-API-KEY` | Lista workspace |
-| GET/POST | `/api/workspace/root` | `X-API-KEY` | Obter/trocar pasta raiz do workspace |
-| GET/POST/DELETE | `/api/workspace/file` | `X-API-KEY` | Ler/gravar/remover arquivo |
-| POST | `/api/workspace/remove` | `X-API-KEY` | Move para lixeira |
-| POST | `/api/workspace/rename` | `X-API-KEY` | Renomeia |
-| POST | `/api/workspace/apply` | `X-API-KEY` | Aplica lote de alteracoes |
-| POST | `/api/exec` | `X-API-KEY` | Executa comando (whitelist) |
-| GET/POST/DELETE | `/api/history/{id}` | `X-API-KEY` | Historico de conversas |
-
-## Seguranca
-
-- Autenticacao por header `X-API-KEY` (rotas publicas: `/api/chat/status`, `/api/chat/models`).
-- CORS restrito a origens locais configuradas.
-- Whitelist de comandos para `/api/exec` (comandos perigosos bloqueados).
-- Validacao de path para evitar path traversal no workspace.
-- Troque `ide.llm.api.key` antes de expor a aplicacao.
+- Autenticação por `X-API-KEY`; rotas públicas apenas `/api/chat/status` e `/api/chat/models` (comparação exata).
+- Comparação da API key em tempo constante.
+- CORS restrito às origens configuradas.
+- `PathValidator`: bloqueia path traversal e escape por symlink (inclusive em diretórios-pai).
+- Whitelist de comandos no terminal (bloqueia encadeamento, redirecionamento, expansão e caracteres de controle).
+- Mensagens internas de erro não são expostas ao cliente.
+- A IA só pode escrever dentro do workspace; remoções vão para a lixeira.
+- Contexto do cliente limitado em quantidade/tamanho; papéis `system`/`tool` não são aceitos do cliente.
+- Troque `ide.llm.api.key` antes de expor a aplicação.
 
 ## Testes
 
@@ -230,11 +253,21 @@ Todas as rotas tem prefixo `/api`.
 mvn test
 ```
 
-## Observacoes
+Build do desktop (no JDK 8):
 
-- O Ollama deve estar rodando localmente; o backend faz a ponte entre a IDE e o Ollama.
-- O desktop e um cliente JavaFX leve (sem dependencias externas no modulo). Em JDKs sem JavaFX embutido, e necessario disponibilizar o JavaFX no runtime.
-- O editor atual e funcional (texto/abas), sem LSP/syntax highlighting avancado.
+```powershell
+mvn -DskipTests -Pbundle-desktop compile
+```
+
+## Observações e limitações
+
+- O Ollama deve estar rodando localmente; o backend faz a ponte entre a IDE e ele.
+- No streaming, as guardas de qualidade rodam sobre o texto final consolidado (os tokens provisórios já foram exibidos).
+- O uso de ferramentas depende de o modelo instalado suportar function calling; há fallback determinístico de investigação.
+- A investigação automática lê no máximo 8 arquivos e ~60 mil caracteres por requisição.
+- A aprovação por Diff cobre escrita de conteúdo de arquivos; renomear/excluir ainda executam direto (reversíveis pela lixeira).
+- O editor é funcional (texto/abas), sem LSP completo.
 
 ---
-Licenca: MIT
+
+Licença: MIT

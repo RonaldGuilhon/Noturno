@@ -32,6 +32,7 @@ import javafx.scene.shape.SVGPath;
 import javafx.scene.shape.Rectangle;
 import javafx.scene.paint.Color;
 import javafx.stage.DirectoryChooser;
+import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
@@ -128,11 +129,23 @@ public class NoturnoDesktop extends Application {
             "Seja objetivo, t\u00e9cnico e pr\u00e1tico. " +
             "Voc\u00ea TEM acesso ao contexto do projeto aberto na IDE: a lista de arquivos do workspace e o arquivo atualmente aberto no editor (incluindo sele\u00e7\u00e3o) podem ser enviados junto com a mensagem. " +
             "Use esse contexto para responder sobre o projeto real do usu\u00e1rio. Quando o usu\u00e1rio perguntar sobre o projeto/workspace, baseie-se no contexto fornecido. " +
-            "Se o contexto de arquivos n\u00e3o for suficiente, pe\u00e7a ao usu\u00e1rio para abrir o arquivo no editor ou diga exatamente qual arquivo precisa ver. " +
+            "O sistema faz uma INVESTIGA\u00c7\u00c3O AUTOM\u00c1TICA do workspace: arquivos relacionados ao arquivo aberto (Managed Beans, DAOs, entidades, p\u00e1ginas, configura\u00e7\u00f5es) s\u00e3o localizados e lidos antes de voc\u00ea responder e aparecem em 'ARQUIVOS RELACIONADOS'. " +
+            "Voc\u00ea tem ferramentas de LEITURA (listar_arquivos, ler_arquivo, buscar_no_workspace, abrir_no_editor) e de ESCRITA (criar_arquivo, editar_arquivo, substituir_trecho, criar_pasta, renomear_item, mover_para_lixeira). " +
+            "USE-IAS para investigar e para executar altera\u00e7\u00f5es no projeto: criar/editar arquivos e pastas, renomear, mudar c\u00f3digo e escrever c\u00f3digo s\u00e3o permitidos dentro do workspace. " +
+            "NUNCA pe\u00e7a ao usu\u00e1rio o caminho de um arquivo que esteja no workspace: descubra e leia voc\u00ea mesmo. " +
+            "NUNCA mostre chamadas de ferramentas ou JSON bruto na resposta: apenas texto/markdown em portugu\u00eas. " +
             "Ajude com: explica\u00e7\u00e3o de c\u00f3digo, bugs, refatora\u00e7\u00e3o, testes, arquitetura, performance, seguran\u00e7a, Git e comandos. " +
             "Quando gerar c\u00f3digo, prefira c\u00f3digo completo e pronto para uso. " +
             "Quando sugerir comandos de terminal, use blocos markdown ```bash```. " +
-            "Quando sugerir altera\u00e7\u00f5es em arquivos, indique claramente o caminho do arquivo.";
+            "Quando sugerir altera\u00e7\u00f5es em arquivos, indique claramente o caminho do arquivo. " +
+            "REGRA CRITICA: SEMPRE use o 'Arquivo aberto no editor' e o 'Trecho selecionado' enviados no CONTEXTO DO PROJETO como fonte principal da resposta. " +
+            "Se o usu\u00e1rio fizer uma pergunta gen\u00e9rica ou amb\u00edgua (ex.: 'liste todos os m\u00e9todos utilizados', 'explique isso', 'o que faz'), interprete-a como referente ao arquivo aberto no editor e responda EXCLUSIVAMENTE com base no conte\u00fado dele. " +
+            "NUNCA responda de forma gen\u00e9rica, te\u00f3rica ou com exemplos fict\u00edcios quando houver contexto de arquivo dispon\u00edvel. " +
+            "REGRA ESPEC\u00cdFICA PARA 'METODOS UTILIZADOS': liste APENAS as express\u00f5es #{bean.metodo} efetivamente presentes no arquivo aberto, com o n\u00famero da linha. " +
+            "N\u00c3O inclua m\u00e9todos que apenas existem no Managed Bean mas n\u00e3o s\u00e3o chamados no arquivo aberto. " +
+            "N\u00c3O invente nomes de m\u00e9todos. Bot\u00f5es que usam apenas outcome/f:param fazem navega\u00e7\u00e3o e N\u00c3O chamam m\u00e9todo: diga isso explicitamente. " +
+            "Quando citar arquivos, classes, m\u00e9todos ou trechos do projeto, use links markdown clic\u00e1veis no formato [nome](caminho/arquivo.ext#Llinha) quando souber a linha, ou [nome](caminho/arquivo.ext) quando n\u00e3o souber. " +
+            "Se o arquivo estiver vazio ou o contexto n\u00e3o contiver a informa\u00e7\u00e3o, diga isso explicitamente.";
 
     private TextField apiBaseField;
     private PasswordField apiKeyField;
@@ -152,6 +165,7 @@ public class NoturnoDesktop extends Application {
     private Node chatTypingNode;
     private Node chatEmptyState;
     private TextArea promptArea;
+    private TextArea transcriptArea;
     private TextArea terminalArea;
     private TextField terminalInput;
     private TextArea outputArea;
@@ -208,6 +222,9 @@ public class NoturnoDesktop extends Application {
     private boolean streamingStarted = false;
     private final StringBuilder chatStreamingBuffer = new StringBuilder();
     private volatile java.net.HttpURLConnection activeChatConnection;
+    private volatile List<String> chatChangedPaths = new ArrayList<String>();
+    private final java.util.Deque<String> pendingProposalQueue = new java.util.ArrayDeque<String>();
+    private boolean proposalDialogOpen = false;
 
     // UI state
     private BorderPane rootShell;
@@ -232,6 +249,7 @@ public class NoturnoDesktop extends Application {
     private CheckBox ctxIncludeWorkspace;
     private CheckBox ctxIncludeFile;
     private CheckBox ctxIncludeSelection;
+    private CheckBox agentModeToggle;
     private Label ctxLangLabel;
     private VBox recentProjectsBox;
     private VBox recentProjectsBoxHome;
@@ -2020,18 +2038,18 @@ public class NoturnoDesktop extends Application {
         sub.setWrapText(true);
 
         languageBox = new ComboBox<String>();
-        languageBox.getItems().addAll("Portugu\u00eas (pt-BR)", "English (en)");
-        languageBox.setValue("en".equals(chatLanguage()) ? "English (en)" : "Portugu\u00eas (pt-BR)");
+        languageBox.getItems().add("Portugu\u00eas (pt-BR)");
+        languageBox.setValue("Portugu\u00eas (pt-BR)");
+        languageBox.setDisable(true);
         languageBox.setMaxWidth(Double.MAX_VALUE);
-        languageBox.valueProperty().addListener((obs, o, n) -> {
-            String lang = (n != null && n.toLowerCase().contains("english")) ? "en" : "pt-BR";
-            uiPrefs.setProperty("chat.language", lang);
+        // Normaliza preferencias antigas que haviam selecionado ingles.
+        if ("en".equalsIgnoreCase(uiPrefs.getProperty("chat.language", "pt-BR"))) {
+            uiPrefs.setProperty("chat.language", "pt-BR");
             saveUiPrefs();
-            log("[config] idioma da IA: " + ("en".equals(lang) ? "English" : "Portugu\u00eas (pt-BR)"));
-            status("Idioma da IA: " + ("en".equals(lang) ? "English" : "Portugu\u00eas (pt-BR)"));
-        });
+            log("[config] idioma da IA normalizado para Portugues (pt-BR)");
+        }
 
-        Label langHint = new Label("For\u00e7a o idioma das respostas da IA (recomendado: Portugu\u00eas pt-BR).");
+        Label langHint = new Label("Idioma das respostas da IA: Portugu\u00eas (pt-BR), obrigat\u00f3rio.");
         langHint.getStyleClass().add("muted");
         langHint.setWrapText(true);
 
@@ -2104,7 +2122,28 @@ public class NoturnoDesktop extends Application {
     private VBox buildAiPanel() {
         chatModelLabel = new Label("Modelo: " + safeModelName());
         chatModelLabel.getStyleClass().add("ai-model");
-        VBox header = new VBox(0, chatModelLabel);
+        Region chatHeaderSpacer = new Region();
+        HBox.setHgrow(chatHeaderSpacer, Priority.ALWAYS);
+        Button copyConversation = chatActionIcon(
+                "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z",
+                "Copiar toda a conversa",
+                e -> copyFullConversation());
+        Button selectConversation = chatActionIcon(
+                "M4 3h9v2H6v7H4V3zm7 5h9v2h-9V8zm0 4h9v2h-9v-2zm-7 5h16v2H4v-2z",
+                "Selecionar e copiar trechos da conversa",
+                e -> showChatTranscriptModal());
+        Button reviewChanges = chatActionIcon(
+                "M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z",
+                "Revisar alteracoes pendentes da IA",
+                e -> loadPendingProposals());
+        Button historyBtn = chatActionIcon(
+                "M13 3a9 9 0 0 0-9 9H1l3.9 3.9L9 12H6a7 7 0 1 1 7 7c-1.9 0-3.6-.8-4.9-2l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2V8h-1.5z",
+                "Historico de conversas",
+                e -> openHistoryModal());
+        HBox headerRow = new HBox(6, chatModelLabel, chatHeaderSpacer, historyBtn,
+                reviewChanges, copyConversation, selectConversation);
+        headerRow.setAlignment(Pos.CENTER_LEFT);
+        VBox header = new VBox(0, headerRow);
         header.getStyleClass().add("ai-header");
 
         chatMessages = new VBox(12);
@@ -2177,7 +2216,11 @@ public class NoturnoDesktop extends Application {
         ctxIncludeSelection = new CheckBox("Sele\u00e7\u00e3o");
         ctxIncludeSelection.setSelected(true);
         ctxIncludeSelection.getStyleClass().add("muted");
-        HBox ctxToggles = new HBox(10, new Label("Contexto:"), ctxIncludeWorkspace, ctxIncludeFile, ctxIncludeSelection);
+        agentModeToggle = new CheckBox("Agent");
+        agentModeToggle.getStyleClass().add("muted");
+        agentModeToggle.setTooltip(new Tooltip("Modo Agent: planeja e executa a tarefa com ferramentas"));
+        HBox ctxToggles = new HBox(10, new Label("Contexto:"), ctxIncludeWorkspace, ctxIncludeFile,
+                ctxIncludeSelection, agentModeToggle);
         ctxToggles.setAlignment(Pos.CENTER_LEFT);
         ctxToggles.getStyleClass().add("muted");
 
@@ -2389,9 +2432,8 @@ public class NoturnoDesktop extends Application {
     }
 
     private String chatLanguageInstruction() {
-        if ("en".equals(chatLanguage())) {
-            return "LANGUAGE INSTRUCTION: Reply in English by default.\n";
-        }
+        // Idioma fixo do produto: a resposta SEMPRE deve ser pt-BR, independentemente
+        // da preferencia antiga 'chat.language' ou do idioma da pergunta/codigo colado.
         return "INSTRUCAO DE IDIOMA (OBRIGATORIA): Responda SEMPRE em Portugues do Brasil (pt-BR), mesmo que a pergunta, o codigo, logs, erros ou trechos colados estejam em ingles, e mesmo que o usuario apenas cole codigo sem fazer uma pergunta explicita. "
                 + "Mantenha em ingles apenas identificadores de codigo, nomes de arquivos, comandos e chaves/valores literais quando necessario. "
                 + "As explicacoes, titulos, listas e comentarios da resposta devem ser em pt-BR.\n";
@@ -3265,6 +3307,24 @@ public class NoturnoDesktop extends Application {
         });
     }
 
+    /** Recarrega do disco apenas as abas ja abertas que a IA modificou. */
+    private void reloadOpenTabsForPaths(List<String> paths) {
+        if (paths == null || editorTabs == null) return;
+        for (String p : paths) {
+            if (p == null) continue;
+            final String norm = p.replace('\\', '/');
+            boolean isOpen = false;
+            for (Tab tab : editorTabs.getTabs()) {
+                Object ud = tab.getUserData();
+                if (ud instanceof String && ((String) ud).replace('\\', '/').equals(norm)) {
+                    isOpen = true;
+                    break;
+                }
+            }
+            if (isOpen) openFileInEditor(norm);
+        }
+    }
+
     private void openFileInEditor(final String path) {
         openFileInEditorAtLine(path, 0);
     }
@@ -3641,6 +3701,23 @@ public class NoturnoDesktop extends Application {
         }, result -> log("[history] salvo"), err -> log("[history] erro: " + err.getMessage()));
     }
 
+    /** Historico recente como array JSON de mensagens {role, content}, sem misturar no prompt. */
+    private String buildConversationMessagesJson() {
+        StringBuilder json = new StringBuilder("[");
+        int start = Math.max(0, conversation.size() - 12);
+        for (int i = start; i < conversation.size(); i++) {
+            if (i > start) json.append(",");
+            Map<String, String> msg = conversation.get(i);
+            String role = "assistant".equals(msg.get("role")) ? "assistant" : "user";
+            json.append("{\"role\":").append(jsonQuote(role))
+                .append(",\"content\":").append(jsonQuote(msg.get("content"))).append("}");
+        }
+        return json.append("]").toString();
+    }
+
+    /** True quando as ferramentas de escrita da IA ja alteraram arquivos nesta requisicao. */
+    private volatile boolean streamAppliedChanges = false;
+
     private void sendChat() {
         // Se ja ha uma requisicao em andamento, o botao funciona como "Cancelar".
         if (chatTask != null && chatTask.isRunning()) {
@@ -3670,6 +3747,8 @@ public class NoturnoDesktop extends Application {
         final String currentContent = includeFile ? getCurrentEditorText() : null;
         final String selected = includeSelection ? getSelectedEditorText() : null;
         final String rootCached = currentWorkspaceRoot;
+        chatChangedPaths = new ArrayList<String>();
+        streamAppliedChanges = false;
         // mantem o tamanho do campo estavel (nao encolhe apos envio)
         addUserMessage(prompt);
         promptArea.clear();
@@ -3691,25 +3770,30 @@ public class NoturnoDesktop extends Application {
                 if (workspaceContext != null && !workspaceContext.trim().isEmpty()) {
                     sys.append("\n\n=== CONTEXTO DO PROJETO (IDE) ===\n").append(workspaceContext);
                 }
-                StringBuilder fullPrompt = new StringBuilder();
-                fullPrompt.append("Contexto da sessao (mensagens anteriores):\n");
-                int startIdx = Math.max(0, conversation.size() - 10);
-                for (int i = startIdx; i < conversation.size(); i++) {
-                    Map<String, String> msg = conversation.get(i);
-                    fullPrompt.append(msg.get("role")).append(": ").append(msg.get("content")).append("\n");
-                }
-                fullPrompt.append("user: ").append(prompt);
-
+                // Contrato limpo: 'prompt' contem APENAS a pergunta atual e o historico vai
+                // em 'messages' com papéis separados. Antes, o historico era concatenado no
+                // prompt e o modelo repetia a resposta anterior para qualquer pergunta.
                 String payload = "{"
                         + "\"model\":" + jsonQuote(model) + ","
-                        + "\"prompt\":" + jsonQuote(fullPrompt.toString()) + ","
-                        + "\"system\":" + jsonQuote(sys.toString())
+                        + "\"prompt\":" + jsonQuote(prompt) + ","
+                        + "\"messages\":" + buildConversationMessagesJson() + ","
+                        + "\"system\":" + jsonQuote(sys.toString()) + ","
+                        + "\"currentPath\":" + jsonQuote(currentPath) + ","
+                        + "\"currentContent\":" + jsonQuote(currentContent) + ","
+                        + "\"selection\":" + jsonQuote(selected)
                         + "}";
 
-                // Try streaming endpoint first; fallback to /chat.
+                // Try streaming endpoint first; fallback to /chat (somente no modo conversa).
+                final boolean agentMode = agentModeToggle != null && agentModeToggle.isSelected();
                 try {
-                    return streamChatRequest(payload);
+                    return streamChatRequest(payload, agentMode ? "/agent/stream" : "/chat/stream");
                 } catch (Exception streamErr) {
+                    if (agentMode) throw streamErr;
+                    if (streamAppliedChanges) {
+                        // Ferramentas de escrita ja alteraram arquivos: reenviar para /chat
+                        // reexecutaria as acoes e causaria efeitos duplicados. Propaga o erro.
+                        throw streamErr;
+                    }
                     log("[chat] stream falhou, fallback /chat: " + streamErr.getMessage());
                     String json = httpSend(apiBase() + "/chat", "POST", payload, true);
                     return extractJsonString(json, "response");
@@ -3732,7 +3816,15 @@ public class NoturnoDesktop extends Application {
             conversation.add(assistantMsg);
             finishStreaming(response, extractCommandsFromText(response));
             persistChatHistory();
-            status("Resposta recebida");
+            List<String> changed = chatChangedPaths;
+            if (changed != null && !changed.isEmpty()) {
+                refreshWorkspace(true);
+                reloadOpenTabsForPaths(changed);
+                status("Workspace atualizado pela IA (" + changed.size() + " item(ns))");
+                log("[chat] IA alterou: " + changed);
+            } else {
+                status("Resposta recebida");
+            }
             log("[chat] resposta recebida (" + response.length() + " chars)");
         });
         task.setOnCancelled(e -> {
@@ -3776,8 +3868,8 @@ public class NoturnoDesktop extends Application {
         streamingStarted = false;
     }
 
-    private String streamChatRequest(String payload) throws Exception {
-        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new URL(apiBase() + "/chat/stream").openConnection();
+    private String streamChatRequest(String payload, String endpoint) throws Exception {
+        java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new URL(apiBase() + endpoint).openConnection();
         activeChatConnection = conn;
         conn.setRequestMethod("POST");
         conn.setDoOutput(true);
@@ -3794,6 +3886,7 @@ public class NoturnoDesktop extends Application {
         if (is == null) throw new IOException("HTTP " + code);
         BufferedReader br = new BufferedReader(new InputStreamReader(is, "UTF-8"));
         final StringBuilder full = new StringBuilder();
+        String finalFromDone = null;
         try {
             String line;
             String eventName = null;
@@ -3826,8 +3919,34 @@ public class NoturnoDesktop extends Application {
                         Platform.runLater(() -> appendStreamingToken(tkn));
                     } else if ("error".equals(eventName)) {
                         throw new IOException(unescapeSseData(data));
+                    } else if ("tool".equals(eventName)) {
+                        String changed = unescapeSseData(data);
+                        if (changed != null && !changed.trim().isEmpty()) {
+                            final String value = changed.trim();
+                            if (value.startsWith("open:")) {
+                                final String openPath = value.substring(5);
+                                Platform.runLater(() -> openFileInEditor(openPath));
+                            } else if (value.startsWith("proposal:")) {
+                                final String proposalId = value.substring("proposal:".length());
+                                // Houve efeito colateral (proposta criada): nao reenviar ao /chat.
+                                streamAppliedChanges = true;
+                                Platform.runLater(() -> showProposalReview(proposalId));
+                            } else {
+                                chatChangedPaths.add(value);
+                                streamAppliedChanges = true;
+                            }
+                        }
+                    } else if ("status".equals(eventName)) {
+                        String s = unescapeSseData(data);
+                        if (s != null && !s.isEmpty()) {
+                            final String block = "\n\n> " + s.replace("\n", "\n> ") + "\n\n";
+                            Platform.runLater(() -> appendStreamingToken(block));
+                        }
                     } else if ("done".equals(eventName)) {
-                        // done data may be full text; prefer accumulated
+                        // O backend envia o texto final autoritativo: usa-o (corrige eventuais
+                        // tokens parciais/JSON vazados ao longo do stream).
+                        String d = unescapeSseData(data);
+                        if (d != null && !d.isEmpty()) finalFromDone = d;
                         break;
                     }
                     eventName = null;
@@ -3839,7 +3958,7 @@ public class NoturnoDesktop extends Application {
             try { br.close(); } catch (Exception ignored) {}
             try { conn.disconnect(); } catch (Exception ignored) {}
         }
-        return full.toString();
+        return (finalFromDone != null && !finalFromDone.isEmpty()) ? finalFromDone : full.toString();
     }
 
     private String unescapeSseData(String s) {
@@ -3936,7 +4055,7 @@ public class NoturnoDesktop extends Application {
             ctx.append("\nTrecho selecionado pelo usu\u00e1rio no editor:\n```\n").append(sel).append("\n```\n");
         }
 
-        ctx.append("\nUse este contexto para responder sobre o projeto real. Se precisar de outro arquivo, peça o nome exato do caminho.");
+        ctx.append("\nUse este contexto para responder sobre o projeto real. Se precisar de outro arquivo, descubra e leia você mesmo com as ferramentas; NUNCA peça o caminho ao usuário.");
         return ctx.toString();
     }
 
@@ -3946,6 +4065,404 @@ public class NoturnoDesktop extends Application {
             if ("assistant".equals(m.get("role"))) { copyToClipboard(m.get("content")); status("Resposta copiada"); return; }
         }
         showInfo("N\u00e3o h\u00e1 resposta da IA para copiar.");
+    }
+
+    /** Texto simples da conversa, preservando o markdown original das respostas. */
+    private String buildConversationTranscript() {
+        if (conversation == null || conversation.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        for (Map<String, String> m : conversation) {
+            String role = "assistant".equals(m.get("role")) ? "IA" : "Você";
+            sb.append("### ").append(role).append('\n');
+            String content = m.get("content");
+            sb.append(content == null ? "" : content).append("\n\n");
+        }
+        return sb.toString().trim();
+    }
+
+    private void copyFullConversation() {
+        String transcript = buildConversationTranscript();
+        if (transcript.isEmpty()) { showInfo("A conversa está vazia."); return; }
+        copyToClipboard(transcript);
+        status("Conversa copiada");
+    }
+
+    /** Abre a conversa em um campo selecionável: arraste para selecionar trechos e copie. */
+    private void showChatTranscriptModal() {
+        final String transcript = buildConversationTranscript();
+        if (transcript.isEmpty()) { showInfo("A conversa está vazia."); return; }
+
+        Stage modal = new Stage();
+        Stage owner = primaryStage();
+        if (owner != null) modal.initOwner(owner);
+        modal.initModality(Modality.NONE);
+        modal.setTitle("Selecionar e copiar conversa");
+
+        Label title = new Label("Conversa (selecione o trecho desejado)");
+        title.getStyleClass().add("panel-title");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        Button copySelection = chatActionIcon(
+                "M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z",
+                "Copiar seleção (ou tudo, se nada estiver selecionado)",
+                e -> {
+                    String selectedText = transcriptArea.getSelectedText();
+                    boolean partial = selectedText != null && !selectedText.trim().isEmpty();
+                    copyToClipboard(partial ? selectedText : transcript);
+                    status(partial ? "Trecho copiado" : "Conversa copiada");
+                });
+        Button close = new Button("Fechar");
+        close.getStyleClass().add("ghost-btn");
+        close.setOnAction(e -> modal.close());
+
+        HBox header = new HBox(10, title, spacer, copySelection, close);
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.setPadding(new Insets(12, 14, 12, 14));
+        header.getStyleClass().add("side-panel-header");
+
+        transcriptArea = new TextArea(transcript);
+        transcriptArea.setEditable(false);
+        transcriptArea.setWrapText(true);
+        transcriptArea.getStyleClass().add("chat-transcript");
+        VBox.setVgrow(transcriptArea, Priority.ALWAYS);
+
+        BorderPane root = new BorderPane();
+        root.setTop(header);
+        root.setCenter(transcriptArea);
+        BorderPane.setMargin(transcriptArea, new Insets(12));
+        root.setStyle("-fx-background-color: #121418;");
+
+        Scene scene = new Scene(root, 900, 650);
+        scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+        scene.setOnKeyPressed(e -> { if (e.getCode() == KeyCode.ESCAPE) modal.close(); });
+        modal.setScene(scene);
+        modal.show();
+        transcriptArea.requestFocus();
+    }
+
+    // --------------------- Revisao de alteracoes propostas pela IA ---------------------
+
+    private void showProposalReview(final String proposalId) {
+        if (proposalId == null || proposalId.trim().isEmpty()) return;
+        pendingProposalQueue.addLast(proposalId.trim());
+        showNextProposalReview();
+    }
+
+    private void showNextProposalReview() {
+        if (proposalDialogOpen) return;
+        final String proposalId = pendingProposalQueue.pollFirst();
+        if (proposalId == null) return;
+        proposalDialogOpen = true;
+        runAsync("Carregando alteracao proposta...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/changes/" + urlEnc(proposalId) + "/diff", true);
+            }
+        }, result -> {
+            String diff = extractJsonString(result, "diff");
+            String path = extractJsonString(result, "path");
+            String operation = extractJsonString(result, "operation");
+            String newPath = extractJsonString(result, "newPath");
+            openProposalDialog(proposalId, path, diff, operation, newPath);
+        }, err -> {
+            proposalDialogOpen = false;
+            showError("Erro ao carregar alteracao", err == null ? "erro" : err.getMessage());
+            showNextProposalReview();
+        });
+    }
+
+    private void loadPendingProposals() {
+        runAsync("Buscando alteracoes pendentes...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/changes/pending", true);
+            }
+        }, result -> {
+            Matcher m = Pattern.compile("\"proposalId\"\\s*:\\s*\"([^\"]+)\"").matcher(result == null ? "" : result);
+            int count = 0;
+            while (m.find()) { pendingProposalQueue.addLast(m.group(1)); count++; }
+            if (count == 0) { showInfo("Nao ha alteracoes pendentes."); return; }
+            status(count + " alteracao(oes) pendente(s)");
+            showNextProposalReview();
+        }, err -> showError("Erro ao buscar alteracoes", err == null ? "erro" : err.getMessage()));
+    }
+
+    private void openProposalDialog(final String proposalId, final String path, final String diff,
+                                    final String operation, final String newPath) {
+        Stage modal = new Stage();
+        Stage owner = primaryStage();
+        if (owner != null) modal.initOwner(owner);
+        modal.initModality(Modality.NONE);
+        modal.setTitle("Alteracao proposta pela IA" + (path == null ? "" : " - " + path));
+
+        Label title = new Label(path == null ? "Alteracao proposta" : path);
+        title.getStyleClass().add("panel-title");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        Button approve = new Button("Aprovar");
+        approve.getStyleClass().add("primary-cta");
+        Button reject = new Button("Rejeitar");
+        reject.getStyleClass().add("ghost-btn");
+        HBox header = new HBox(10, title, spacer, reject, approve);
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.setPadding(new Insets(12, 14, 12, 14));
+        header.getStyleClass().add("side-panel-header");
+
+        final String display;
+        if (operation != null && !operation.trim().isEmpty() && !"WRITE".equalsIgnoreCase(operation.trim())) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Operacao proposta: ").append(operation.trim()).append("\n");
+            sb.append("Origem: ").append(path == null ? "" : path).append("\n");
+            if (newPath != null && !newPath.trim().isEmpty()) {
+                sb.append("Destino: ").append(newPath.trim()).append("\n");
+            }
+            sb.append("\nNada foi gravado ainda: aprove para aplicar ou rejeite.");
+            display = sb.toString();
+        } else {
+            display = diff == null ? "" : diff;
+        }
+
+        TextArea diffArea = new TextArea(display);
+        diffArea.setEditable(false);
+        diffArea.setWrapText(false);
+        diffArea.getStyleClass().add("chat-transcript");
+
+        Label hint = new Label("A IA propoe esta alteracao. Nada foi gravado ainda: aprove para aplicar ou rejeite.");
+        hint.getStyleClass().add("muted");
+        hint.setPadding(new Insets(8, 12, 0, 12));
+
+        BorderPane root = new BorderPane();
+        root.setTop(new VBox(header, hint));
+        root.setCenter(diffArea);
+        BorderPane.setMargin(diffArea, new Insets(12));
+        root.setStyle("-fx-background-color: #121418;");
+
+        Scene scene = new Scene(root, 980, 700);
+        scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+        modal.setScene(scene);
+
+        // O encadeamento para a proxima proposta acontece no onHidden do modal.
+        final Runnable finish = () -> modal.close();
+
+        approve.setOnAction(e -> {
+            approve.setDisable(true);
+            reject.setDisable(true);
+            final Task<String> task = new Task<String>() {
+                @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/changes/" + urlEnc(proposalId) + "/approve", "POST", "{}", true);
+                }
+            };
+            task.setOnSucceeded(ev -> {
+                status("Alteracao aprovada e aplicada");
+                refreshWorkspace(true);
+                if (path != null && !path.trim().isEmpty()) {
+                    reloadOpenTabsForPaths(java.util.Collections.singletonList(path));
+                }
+                finish.run();
+            });
+            task.setOnFailed(ev -> {
+                approve.setDisable(false);
+                reject.setDisable(false);
+                Throwable ex = task.getException();
+                showError("Erro ao aprovar", ex == null ? "erro" : ex.getMessage());
+            });
+            Thread t = new Thread(task, "proposal-approve");
+            t.setDaemon(true);
+            t.start();
+        });
+
+        reject.setOnAction(e -> {
+            approve.setDisable(true);
+            reject.setDisable(true);
+            final Task<String> task = new Task<String>() {
+                @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/changes/" + urlEnc(proposalId) + "/reject", "POST", "{}", true);
+                }
+            };
+            task.setOnSucceeded(ev -> { status("Alteracao rejeitada"); finish.run(); });
+            task.setOnFailed(ev -> {
+                approve.setDisable(false);
+                reject.setDisable(false);
+                Throwable ex = task.getException();
+                showError("Erro ao rejeitar", ex == null ? "erro" : ex.getMessage());
+            });
+            Thread t = new Thread(task, "proposal-reject");
+            t.setDaemon(true);
+            t.start();
+        });
+
+        modal.setOnHidden(e -> { proposalDialogOpen = false; showNextProposalReview(); });
+        modal.show();
+    }
+
+    // --------------------- Historico de conversas ---------------------
+
+    private static final class HistoryEntry {
+        final String id;
+        final String title;
+        final int count;
+
+        HistoryEntry(String id, String title, int count) {
+            this.id = id;
+            this.title = title;
+            this.count = count;
+        }
+
+        @Override public String toString() {
+            return title + (count > 0 ? "  ·  " + count + " msg" : "");
+        }
+    }
+
+    private void openHistoryModal() {
+        Stage modal = new Stage();
+        Stage owner = primaryStage();
+        if (owner != null) modal.initOwner(owner);
+        modal.initModality(Modality.NONE);
+        modal.setTitle("Historico de conversas");
+
+        Label title = new Label("Historico de conversas");
+        title.getStyleClass().add("panel-title");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Button close = new Button("Fechar");
+        close.getStyleClass().add("ghost-btn");
+        close.setOnAction(e -> modal.close());
+        HBox header = new HBox(10, title, spacer, close);
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.setPadding(new Insets(12, 14, 12, 14));
+        header.getStyleClass().add("side-panel-header");
+
+        TextField search = new TextField();
+        search.setPromptText("Pesquisar conversa...");
+        Button refresh = new Button("Atualizar");
+        refresh.getStyleClass().add("ghost-btn");
+        HBox searchRow = new HBox(8, search, refresh);
+        HBox.setHgrow(search, Priority.ALWAYS);
+        searchRow.setPadding(new Insets(12, 14, 0, 14));
+
+        ListView<HistoryEntry> list = new ListView<HistoryEntry>();
+        VBox.setVgrow(list, Priority.ALWAYS);
+        list.setPlaceholder(new Label("Nenhuma conversa encontrada."));
+
+        Button open = new Button("Abrir");
+        Button rename = new Button("Renomear");
+        Button delete = new Button("Excluir");
+        Button exportMd = new Button("Exportar MD");
+        Button exportJson = new Button("Exportar JSON");
+        HBox actions = new HBox(8, open, rename, delete, exportMd, exportJson);
+        actions.setPadding(new Insets(10, 14, 12, 14));
+
+        List<HistoryEntry> all = new ArrayList<HistoryEntry>();
+        Runnable applyFilter = () -> {
+            String q = search.getText() == null ? "" : search.getText().trim().toLowerCase(Locale.ROOT);
+            List<HistoryEntry> filtered = new ArrayList<HistoryEntry>();
+            for (HistoryEntry entry : all) {
+                if (q.isEmpty() || entry.title.toLowerCase(Locale.ROOT).contains(q)) filtered.add(entry);
+            }
+            list.getItems().setAll(filtered);
+        };
+        search.textProperty().addListener((obs, o, n) -> applyFilter.run());
+
+        Runnable load = () -> runAsync("Carregando historico...", new Task<String>() {
+            @Override protected String call() throws Exception { return httpGet(apiBase() + "/history", true); }
+        }, result -> {
+            all.clear();
+            all.addAll(parseHistoryEntries(result));
+            applyFilter.run();
+        }, err -> showError("Erro ao carregar historico", err == null ? "erro" : err.getMessage()));
+        refresh.setOnAction(e -> load.run());
+
+        open.setOnAction(e -> {
+            HistoryEntry selected = list.getSelectionModel().getSelectedItem();
+            if (selected == null) return;
+            clearChat();
+            conversation.clear();
+            chatHistoryId = selected.id;
+            loadConversationMessages(selected.id);
+            modal.close();
+        });
+
+        rename.setOnAction(e -> {
+            HistoryEntry selected = list.getSelectionModel().getSelectedItem();
+            if (selected == null) return;
+            TextInputDialog dialog = new TextInputDialog(selected.title);
+            dialog.setHeaderText("Novo titulo da conversa");
+            dialog.initOwner(modal);
+            Optional<String> value = dialog.showAndWait();
+            if (!value.isPresent() || value.get().trim().isEmpty()) return;
+            final String newTitle = value.get().trim();
+            runAsync("Renomeando...", new Task<String>() {
+                @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/history/" + urlEnc(selected.id) + "/rename",
+                            "POST", "{\"title\":" + jsonQuote(newTitle) + "}", true);
+                }
+            }, r -> load.run(), err -> showError("Erro ao renomear", err == null ? "erro" : err.getMessage()));
+        });
+
+        delete.setOnAction(e -> {
+            HistoryEntry selected = list.getSelectionModel().getSelectedItem();
+            if (selected == null) return;
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "Excluir a conversa \"" + selected.title + "\"?", ButtonType.OK, ButtonType.CANCEL);
+            confirm.initOwner(modal);
+            Optional<ButtonType> r = confirm.showAndWait();
+            if (!r.isPresent() || r.get() != ButtonType.OK) return;
+            runAsync("Excluindo...", new Task<String>() {
+                @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/history/" + urlEnc(selected.id), "DELETE", "", true);
+                }
+            }, res -> load.run(), err -> showError("Erro ao excluir", err == null ? "erro" : err.getMessage()));
+        });
+
+        exportMd.setOnAction(e -> exportConversation(list.getSelectionModel().getSelectedItem(), "md", modal));
+        exportJson.setOnAction(e -> exportConversation(list.getSelectionModel().getSelectedItem(), "json", modal));
+
+        VBox root = new VBox(header, searchRow, list, actions);
+        root.setStyle("-fx-background-color: #121418;");
+        Scene scene = new Scene(root, 820, 620);
+        scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+        modal.setScene(scene);
+        modal.show();
+        load.run();
+    }
+
+    private void exportConversation(HistoryEntry entry, final String format, Stage owner) {
+        if (entry == null) { showInfo("Selecione uma conversa."); return; }
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle("Exportar conversa");
+        String safeTitle = entry.title.replaceAll("[\\\\/:*?\"<>|]", "_");
+        chooser.setInitialFileName(safeTitle + ("json".equals(format) ? ".json" : ".md"));
+        final java.io.File file = chooser.showSaveDialog(owner);
+        if (file == null) return;
+        runAsync("Exportando...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/history/" + urlEnc(entry.id) + "/export?format=" + format, true);
+            }
+        }, result -> {
+            try {
+                java.nio.file.Files.write(file.toPath(),
+                        (result == null ? "" : result).getBytes(StandardCharsets.UTF_8));
+                status("Conversa exportada: " + file.getName());
+            } catch (Exception ex) {
+                showError("Erro ao salvar arquivo", ex.getMessage());
+            }
+        }, err -> showError("Erro ao exportar", err == null ? "erro" : err.getMessage()));
+    }
+
+    private List<HistoryEntry> parseHistoryEntries(String json) {
+        List<HistoryEntry> out = new ArrayList<HistoryEntry>();
+        if (json == null) return out;
+        Matcher obj = Pattern.compile("\\{[^{}]*\\}").matcher(json);
+        while (obj.find()) {
+            String o = obj.group();
+            String id = extractJsonString(o, "id");
+            if (id == null) continue;
+            String title = extractJsonString(o, "title");
+            Matcher c = Pattern.compile("\"messageCount\"\\s*:\\s*(\\d+)").matcher(o);
+            int count = c.find() ? Integer.parseInt(c.group(1)) : 0;
+            out.add(new HistoryEntry(id, title == null ? "(sem titulo)" : title, count));
+        }
+        return out;
     }
 
     private void resendLastUserPrompt() {
@@ -4895,11 +5412,23 @@ public class NoturnoDesktop extends Application {
         bubble.setMaxWidth(760);
         Node body = renderMarkdown(formatUserMessageForDisplay(text));
         bubble.getChildren().add(body);
+        attachCopyContextMenu(bubble, text);
 
         HBox row = new HBox(bubble);
         row.setAlignment(Pos.CENTER_RIGHT);
         row.setMaxWidth(Double.MAX_VALUE);
         chatMessages.getChildren().add(row);
+    }
+
+    /** Menu de contexto "Copiar" para qualquer bolha do chat (o texto das bolhas nao e selecionavel). */
+    private void attachCopyContextMenu(Node node, String text) {
+        if (node == null) return;
+        final String content = text == null ? "" : text;
+        ContextMenu menu = new ContextMenu();
+        MenuItem copy = new MenuItem("Copiar mensagem");
+        copy.setOnAction(e -> { copyToClipboard(content); status("Mensagem copiada"); });
+        menu.getItems().add(copy);
+        node.setOnContextMenuRequested(e -> menu.show(node, e.getScreenX(), e.getScreenY()));
     }
 
     private static String formatUserMessageForDisplay(String text) {
@@ -5084,6 +5613,7 @@ public class NoturnoDesktop extends Application {
 
         bubble.getChildren().add(head);
         bubble.getChildren().add(renderMarkdown(markdown));
+        attachCopyContextMenu(bubble, copyText);
 
         if (commands != null && !commands.isEmpty()) {
             FlowPane chips = new FlowPane(6, 6);

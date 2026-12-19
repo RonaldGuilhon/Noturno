@@ -1,71 +1,131 @@
 package com.noturno.controller;
 
+import com.noturno.config.OllamaConfig;
 import com.noturno.model.ChatRequest;
 import com.noturno.model.ChatResponse;
+import com.noturno.service.MetricsService;
 import com.noturno.service.OllamaService;
 import com.noturno.service.WorkspaceService;
 import com.noturno.service.WorkspaceService.FileChangeRequest;
+import javax.annotation.PreDestroy;
 import javax.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @RestController
 @RequestMapping("/chat")
 public class ChatController {
 
+    /** Requisicoes SSE que podem aguardar na fila antes de o servidor recusar. */
+    private static final int STREAM_QUEUE_CAPACITY = 8;
+
     private final OllamaService ollamaService;
     private final WorkspaceService workspaceService;
+    private final OllamaConfig ollamaConfig;
+    private final MetricsService metrics;
+    private final ExecutorService chatExecutor;
 
-    public ChatController(OllamaService ollamaService, WorkspaceService workspaceService) {
+    public ChatController(OllamaService ollamaService, WorkspaceService workspaceService,
+                          OllamaConfig ollamaConfig, MetricsService metrics) {
         this.ollamaService = ollamaService;
         this.workspaceService = workspaceService;
+        this.ollamaConfig = ollamaConfig;
+        this.metrics = metrics;
+        // Pool limitado: evita criar uma thread por conexao SSE (protege contra esgotamento).
+        int threads = Math.max(4, Runtime.getRuntime().availableProcessors() * 2);
+        final AtomicInteger counter = new AtomicInteger();
+        ThreadFactory factory = r -> {
+            Thread t = new Thread(r, "chat-stream-" + counter.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        };
+        // Fila LIMITADA: newFixedThreadPool usa fila ilimitada e poderia acumular
+        // requisicoes sem limite enquanto o Ollama estiver ocupado.
+        this.chatExecutor = new ThreadPoolExecutor(
+                threads, threads, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<Runnable>(STREAM_QUEUE_CAPACITY),
+                factory,
+                new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        chatExecutor.shutdownNow();
     }
 
     @PostMapping
     public ResponseEntity<ChatResponse> chat(@Valid @RequestBody ChatRequest request) {
+        if (metrics != null) metrics.inc("chat.request");
         ChatResponse response = ollamaService.chat(request);
         return ResponseEntity.ok(response);
     }
 
     @PostMapping(value = "/stream", produces = org.springframework.http.MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter stream(@Valid @RequestBody ChatRequest request) {
+        if (metrics != null) metrics.inc("chat.stream");
         final SseEmitter emitter = new SseEmitter(0L);
-        Thread t = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final StringBuilder full = new StringBuilder();
-                ollamaService.streamChat(request,
-                        token -> {
-                            full.append(token);
-                            try {
-                                // Envia como string JSON para preservar \n, espacos e caracteres especiais sem ambiguidade no SSE.
-                                emitter.send(SseEmitter.event().name("token").data(jsonString(token)));
-                            } catch (Exception ignored) {}
-                        },
-                        err -> {
-                            try {
-                                emitter.send(SseEmitter.event().name("error").data(jsonString(err == null ? "erro" : err)));
-                                emitter.complete();
-                            } catch (Exception ignored) { try { emitter.completeWithError(new RuntimeException(err)); } catch (Exception ignored2) {} }
-                        },
-                        () -> {
-                            try {
-                                emitter.send(SseEmitter.event().name("done").data(jsonString(full.toString())));
-                                emitter.complete();
-                            } catch (Exception ignored) { try { emitter.complete(); } catch (Exception ignored2) {} }
-                        });
-            }
-        }, "chat-stream");
-        t.setDaemon(true);
-        t.start();
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+
+        emitter.onCompletion(() -> cancelled.set(true));
+        emitter.onTimeout(() -> {
+            cancelled.set(true);
+            try { emitter.complete(); } catch (Exception ignored) {}
+        });
+        emitter.onError(e -> cancelled.set(true));
+
+        try {
+            chatExecutor.execute(() -> {
+                try {
+                    ollamaService.streamChat(request,
+                            token -> {
+                                // Se o envio falhar (cliente desconectou), cancela a geracao no servidor.
+                                if (!send(emitter, "token", token)) cancelled.set(true);
+                            },
+                            err -> {
+                                send(emitter, "error", err == null ? "erro" : err);
+                                try { emitter.complete(); } catch (Exception ignored) {}
+                            },
+                            finalAnswer -> {
+                                send(emitter, "done", finalAnswer);
+                                try { emitter.complete(); } catch (Exception ignored) {}
+                            },
+                            path -> send(emitter, "tool", path),
+                            cancelled::get);
+                } catch (Exception e) {
+                    try { emitter.completeWithError(e); } catch (Exception ignored) {}
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            // Fila cheia: recusa de forma explicita em vez de acumular requisicoes.
+            if (metrics != null) metrics.inc("chat.stream.rejected");
+            send(emitter, "error", "Servidor ocupado: muitas requisicoes de chat simultaneas. Tente novamente.");
+            try { emitter.complete(); } catch (Exception ignored) {}
+        }
         return emitter;
+    }
+
+    /** Envia um evento SSE; devolve false quando o cliente ja desconectou. */
+    private boolean send(SseEmitter emitter, String eventName, String data) {
+        try {
+            emitter.send(SseEmitter.event().name(eventName).data(jsonString(data)));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @PostMapping("/apply")
@@ -86,7 +146,7 @@ public class ChatController {
     public ResponseEntity<Map<String, Object>> listModels() {
         Map<String, Object> modelsMap = new HashMap<>();
         modelsMap.put("models", ollamaService.listModels());
-        modelsMap.put("default", "qwen2.5-coder:7b");
+        modelsMap.put("default", ollamaConfig.getModel());
         return ResponseEntity.ok(modelsMap);
     }
 

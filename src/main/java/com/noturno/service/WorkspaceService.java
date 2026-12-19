@@ -17,11 +17,17 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 
 @Service
 public class WorkspaceService {
+
+    /** Pastas de build/dependencias ignoradas na varredura do workspace. */
+    private static final Set<String> IGNORED_DIRS = new HashSet<>(Arrays.asList(
+            "target", "node_modules", "build", "dist", "out", ".git"));
 
     private volatile Path workspaceRoot;
     private final Path trashRoot;
@@ -74,7 +80,15 @@ public class WorkspaceService {
         List<WorkspaceItem> items = new ArrayList<>();
         try (Stream<Path> stream = Files.walk(workspaceRoot)) {
             stream.filter(p -> !p.equals(workspaceRoot))
-                  .filter(p -> !p.getFileName().toString().startsWith("."))
+                  .filter(p -> {
+                      Path rel = workspaceRoot.relativize(p);
+                      for (Path segment : rel) {
+                          String name = segment.toString();
+                          // ignora pastas ocultas e pastas de build/dependencias em qualquer nivel
+                          if (name.startsWith(".") || IGNORED_DIRS.contains(name)) return false;
+                      }
+                      return true;
+                  })
                   .forEach(p -> {
                       String rel = workspaceRoot.relativize(p).toString();
                       items.add(new WorkspaceItem(
@@ -112,9 +126,24 @@ public class WorkspaceService {
         Path safePath = PathValidator.safeResolve(workspaceRoot, request.getPath());
         try {
             Files.createDirectories(safePath.getParent());
-            Files.write(safePath, request.getContent().getBytes(StandardCharsets.UTF_8));
+            String content = request.getContent() == null ? "" : request.getContent();
+            Files.write(safePath, content.getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Cannot write file: " + e.getMessage());
+        }
+    }
+
+    /** Cria uma pasta (e pais) dentro do workspace. */
+    public void createDirectory(String path) {
+        if (path == null || path.trim().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "path is required");
+        }
+        Path safePath = PathValidator.safeResolve(workspaceRoot, path);
+        try {
+            Files.createDirectories(safePath);
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Cannot create directory: " + e.getMessage());
         }
     }
 
@@ -173,7 +202,8 @@ public class WorkspaceService {
             Path safePath = PathValidator.safeResolve(workspaceRoot, change.getPath());
             try {
                 Files.createDirectories(safePath.getParent());
-                Files.write(safePath, change.getContent().getBytes(StandardCharsets.UTF_8));
+                String content = change.getContent() == null ? "" : change.getContent();
+                Files.write(safePath, content.getBytes(StandardCharsets.UTF_8));
             } catch (IOException e) {
                 throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                         "Cannot apply changes to " + change.getPath() + ": " + e.getMessage());

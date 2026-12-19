@@ -5,10 +5,15 @@ import com.noturno.model.Message;
 import com.noturno.repository.ConversationRepository;
 import com.noturno.repository.MessageRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -25,8 +30,10 @@ public class HistoryService {
     }
 
     public List<ConversationSummary> listConversations() {
-        return conversationRepository.findByOrderByUpdatedAtDesc().stream()
-                .map(this::toSummary)
+        List<Conversation> conversations = conversationRepository.findByOrderByUpdatedAtDesc();
+        Map<String, Integer> counts = messageCounts();
+        return conversations.stream()
+                .map(c -> toSummary(c, counts.getOrDefault(c.getConversationId(), 0)))
                 .collect(Collectors.toList());
     }
 
@@ -43,6 +50,7 @@ public class HistoryService {
                 conv.getCreatedAt(), conv.getUpdatedAt(), messages);
     }
 
+    @Transactional
     public String saveConversation(String conversationId, List<MessageRequest> messages) {
         Conversation conv;
         if (conversationId == null || !conversationRepository.existsByConversationId(conversationId)) {
@@ -58,7 +66,12 @@ public class HistoryService {
         }
 
         for (MessageRequest msg : messages) {
-            Message message = new Message(conv, msg.getRole(), msg.getContent());
+            if (msg == null || msg.getContent() == null) continue;
+            String role = msg.getRole() == null ? "user" : msg.getRole().trim().toLowerCase();
+            if (!"user".equals(role) && !"assistant".equals(role) && !"system".equals(role)) {
+                role = "user";
+            }
+            Message message = new Message(conv, role, msg.getContent());
             messageRepository.save(message);
         }
 
@@ -74,10 +87,114 @@ public class HistoryService {
         conversationRepository.delete(conv);
     }
 
+    @Transactional
+    public ConversationSummary renameConversation(String conversationId, String title) {
+        Conversation conv = conversationRepository.findByConversationId(conversationId);
+        if (conv == null) {
+            throw new ResponseStatusException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "Conversation not found");
+        }
+        if (title != null && !title.trim().isEmpty()) conv.setTitle(title.trim());
+        conv.setUpdatedAt(LocalDateTime.now());
+        return toSummary(conversationRepository.save(conv));
+    }
+
+    public List<ConversationSummary> searchConversations(String query) {
+        String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        List<Conversation> conversations = conversationRepository.findByOrderByUpdatedAtDesc();
+        List<Conversation> matched = new ArrayList<Conversation>();
+        for (Conversation c : conversations) {
+            if (q.isEmpty() || (c.getTitle() != null && c.getTitle().toLowerCase(Locale.ROOT).contains(q))) {
+                matched.add(c);
+            }
+        }
+        Map<String, Integer> counts = messageCounts();
+        List<ConversationSummary> out = new ArrayList<ConversationSummary>();
+        for (Conversation c : matched) {
+            out.add(toSummary(c, counts.getOrDefault(c.getConversationId(), 0)));
+        }
+        return out;
+    }
+
+    /** Exporta a conversa como Markdown (padrao) ou JSON. */
+    public String exportConversation(String conversationId, String format) {
+        ConversationDetail detail = getConversation(conversationId);
+        if ("json".equalsIgnoreCase(format)) return toJson(detail);
+        return toMarkdown(detail);
+    }
+
+    private String toMarkdown(ConversationDetail d) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# ").append(d.getTitle() == null ? "Conversa" : d.getTitle()).append("\n\n");
+        sb.append("_Atualizada em ").append(d.getUpdatedAt()).append("_\n\n");
+        if (d.getMessages() != null) {
+            for (MessageDetail m : d.getMessages()) {
+                String role = "assistant".equals(m.getRole()) ? "IA"
+                        : ("user".equals(m.getRole()) ? "Voce" : m.getRole());
+                sb.append("## ").append(role).append("\n\n")
+                        .append(m.getContent() == null ? "" : m.getContent()).append("\n\n");
+            }
+        }
+        return sb.toString();
+    }
+
+    private String toJson(ConversationDetail d) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("{\"id\":").append(quote(d.getId()))
+                .append(",\"title\":").append(quote(d.getTitle()))
+                .append(",\"updatedAt\":").append(quote(String.valueOf(d.getUpdatedAt())))
+                .append(",\"messages\":[");
+        boolean first = true;
+        if (d.getMessages() != null) {
+            for (MessageDetail m : d.getMessages()) {
+                if (!first) sb.append(',');
+                first = false;
+                sb.append("{\"role\":").append(quote(m.getRole()))
+                        .append(",\"content\":").append(quote(m.getContent()))
+                        .append(",\"timestamp\":").append(quote(String.valueOf(m.getTimestamp()))).append('}');
+            }
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    private String quote(String s) {
+        if (s == null) return "null";
+        StringBuilder sb = new StringBuilder("\"");
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '"': sb.append("\\\""); break;
+                case '\\': sb.append("\\\\"); break;
+                case '\n': sb.append("\\n"); break;
+                case '\r': sb.append("\\r"); break;
+                case '\t': sb.append("\\t"); break;
+                default:
+                    if (c < 32) sb.append(String.format("\\u%04x", (int) c));
+                    else sb.append(c);
+            }
+        }
+        return sb.append('"').toString();
+    }
+
     private ConversationSummary toSummary(Conversation c) {
-        int msgCount = messageRepository.findByConversationOrderByTimestampAsc(c).size();
+        return toSummary(c, (int) messageRepository.countByConversation(c));
+    }
+
+    private ConversationSummary toSummary(Conversation c, int messageCount) {
         return new ConversationSummary(c.getConversationId(), c.getTitle(),
-                c.getCreatedAt(), c.getUpdatedAt(), msgCount);
+                c.getCreatedAt(), c.getUpdatedAt(), messageCount);
+    }
+
+    private Map<String, Integer> messageCounts() {
+        Map<String, Integer> counts = new HashMap<String, Integer>();
+        List<Object[]> rows = messageRepository.countGroupedByConversation();
+        if (rows == null) return counts;
+        for (Object[] row : rows) {
+            if (row == null || row.length < 2 || row[0] == null) continue;
+            counts.put(String.valueOf(row[0]), ((Number) row[1]).intValue());
+        }
+        return counts;
     }
 
     private MessageDetail toMessageDetail(Message m) {

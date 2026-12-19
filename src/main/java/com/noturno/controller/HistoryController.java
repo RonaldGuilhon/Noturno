@@ -1,6 +1,7 @@
 package com.noturno.controller;
 
 import com.noturno.service.HistoryService;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -21,6 +22,12 @@ public class HistoryController {
     @GetMapping
     public ResponseEntity<List<HistoryService.ConversationSummary>> list() {
         return ResponseEntity.ok(historyService.listConversations());
+    }
+
+    @GetMapping("/search")
+    public ResponseEntity<List<HistoryService.ConversationSummary>> search(
+            @RequestParam(defaultValue = "") String q) {
+        return ResponseEntity.ok(historyService.searchConversations(q));
     }
 
     @GetMapping("/{conversationId}")
@@ -47,5 +54,23 @@ public class HistoryController {
         Map<String, String> result = new HashMap<>();
         result.put("status", "ok");
         return ResponseEntity.ok(result);
+    }
+
+    @PostMapping("/{conversationId}/rename")
+    public ResponseEntity<HistoryService.ConversationSummary> rename(
+            @PathVariable String conversationId,
+            @RequestBody Map<String, String> body) {
+        return ResponseEntity.ok(historyService.renameConversation(conversationId, body.get("title")));
+    }
+
+    @GetMapping("/{conversationId}/export")
+    public ResponseEntity<String> export(
+            @PathVariable String conversationId,
+            @RequestParam(defaultValue = "md") String format) {
+        String body = historyService.exportConversation(conversationId, format);
+        if ("json".equalsIgnoreCase(format)) {
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
+        }
+        return ResponseEntity.ok().contentType(MediaType.TEXT_MARKDOWN).body(body);
     }
 }

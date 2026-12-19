@@ -158,7 +158,14 @@ public class CommandService {
 
     private boolean containsUnsafeShellChars(String command) {
         // allow letters/numbers/space/._-\/:"'= and common path chars; block chaining/redirection/subshell
-        return command.matches(".*[&|;<>`].*") || command.contains("$(");
+        if (command.matches(".*[&|;<>`].*") || command.contains("$(")) return true;
+        // cmd.exe: expansao de variaveis (%) e caracteres de escape (^ !) permitem evasao
+        if (command.matches(".*[%^!].*")) return true;
+        // Block control chars (inclui quebras de linha usadas para encadear comandos)
+        for (int i = 0; i < command.length(); i++) {
+            if (command.charAt(i) < 0x20) return true;
+        }
+        return false;
     }
 
     private List<String> parseCommand(String command) {

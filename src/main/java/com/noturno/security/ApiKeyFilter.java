@@ -10,19 +10,24 @@ import javax.servlet.ServletException;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 
 public class ApiKeyFilter extends OncePerRequestFilter {
 
     private static final String API_KEY_HEADER = "X-API-KEY";
 
-    /** Rotas publicas (nao exigem a chave) - mesmas do SecurityConfig, sem o context-path. */
-    private static final List<String> PUBLIC_PATHS = Arrays.asList(
+    /** Rotas publicas (nao exigem a chave) - com e sem context-path (/api). */
+    private static final Set<String> PUBLIC_PATHS = new HashSet<>(Arrays.asList(
             "/chat/status",
-            "/chat/models"
-    );
+            "/chat/models",
+            "/api/chat/status",
+            "/api/chat/models"
+    ));
 
     private final String expectedApiKey;
 
@@ -32,11 +37,8 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String uri = request.getRequestURI();
-        for (String p : PUBLIC_PATHS) {
-            if (uri.equals(p) || uri.endsWith(p)) return true;
-        }
-        return false;
+        // Comparacao exata: evita bypass por sufixo (ex.: /qualquer/chat/status).
+        return PUBLIC_PATHS.contains(request.getRequestURI());
     }
 
     @Override
@@ -59,6 +61,10 @@ public class ApiKeyFilter extends OncePerRequestFilter {
     }
 
     private boolean isValidApiKey(String apiKey) {
-        return expectedApiKey != null && expectedApiKey.equals(apiKey);
+        if (expectedApiKey == null || apiKey == null) return false;
+        // Comparacao em tempo constante para nao vazar a chave por timing attack.
+        return MessageDigest.isEqual(
+                expectedApiKey.getBytes(StandardCharsets.UTF_8),
+                apiKey.getBytes(StandardCharsets.UTF_8));
     }
 }

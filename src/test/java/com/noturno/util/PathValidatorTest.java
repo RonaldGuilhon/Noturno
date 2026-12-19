@@ -1,14 +1,46 @@
 package com.noturno.util;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class PathValidatorTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void shouldBlockEmptyPath() {
+        Path base = Paths.get("workspace-test-root").toAbsolutePath().normalize();
+        assertThrows(ResponseStatusException.class, () -> PathValidator.safeResolve(base, "  "));
+        assertThrows(ResponseStatusException.class, () -> PathValidator.safeResolve(base, null));
+    }
+
+    @Test
+    void shouldBlockSymlinkParentEscapeEvenWhenTargetDoesNotExist() throws IOException {
+        Path base = tempDir.resolve("workspace");
+        Files.createDirectories(base);
+        Path outside = tempDir.resolve("outside");
+        Files.createDirectories(outside);
+        try {
+            Files.createSymbolicLink(base.resolve("link"), outside);
+        } catch (IOException | UnsupportedOperationException e) {
+            Assumptions.assumeTrue(false, "symlink nao suportado neste ambiente: " + e.getMessage());
+            return;
+        }
+
+        // O arquivo final nao existe, mas o diretorio-pai 'link' aponta para fora.
+        assertThrows(ResponseStatusException.class,
+                () -> PathValidator.safeResolve(base, "link/novo/arquivo.txt"));
+    }
 
     @Test
     void shouldAllowValidRelativePath() {
