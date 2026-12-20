@@ -3211,8 +3211,7 @@ public class NoturnoDesktop extends Application {
             if (workspaceLabel != null) workspaceLabel.setText(root);
             updateProjectTitle();
             saveRecent(root);
-            // reset terminal cwd to new workspace (best effort)
-            terminalCwd = root;
+            // reinicia o terminal na pasta do projeto (syncTerminalToWorkspace detecta a mudanca)
             syncTerminalToWorkspace();
             refreshWorkspace();
             status("Pasta aberta: " + root);
@@ -4972,9 +4971,10 @@ public class NoturnoDesktop extends Application {
                     final String cwdShown = dir.getAbsolutePath();
                     javafx.application.Platform.runLater(new Runnable() {
                         @Override public void run() {
-                            if (terminalArea != null && (terminalArea.getText() == null || terminalArea.getText().trim().isEmpty())) {
-                                appendTerminal("PS " + cwdShown + "> ");
-                            }
+                            if (terminalArea == null) return;
+                            String cur = terminalArea.getText();
+                            boolean empty = (cur == null || cur.trim().isEmpty());
+                            appendTerminal((empty ? "" : "\n") + "PS " + cwdShown + "> ");
                         }
                     });
                 } else {
@@ -5000,15 +5000,20 @@ public class NoturnoDesktop extends Application {
                             int code = -1;
                             try { code = proc.waitFor(); } catch (Exception ignored2) {}
                             final int exitCode = code;
+                            boolean replaced;
                             synchronized (terminalLock) {
-                                if (terminalProcess == proc) terminalAlive = false;
+                                replaced = (terminalProcess != proc);
+                                if (!replaced) terminalAlive = false;
                             }
-                            javafx.application.Platform.runLater(new Runnable() {
-                                @Override public void run() {
-                                    appendTerminal("\n[shell encerrado, exit " + exitCode + "]\n");
-                                    status("Terminal encerrado");
-                                }
-                            });
+                            // Se o shell foi trocado (restart / troca de projeto), nao avisar encerramento.
+                            if (!replaced) {
+                                javafx.application.Platform.runLater(new Runnable() {
+                                    @Override public void run() {
+                                        appendTerminal("\n[shell encerrado, exit " + exitCode + "]\n");
+                                        status("Terminal encerrado");
+                                    }
+                                });
+                            }
                         }
                     }
                 }, "ide-llm-terminal-reader");
