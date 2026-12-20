@@ -32,12 +32,16 @@ public class ReadFileTool implements AgentTool {
     @Override public boolean requiresApproval() { return false; }
 
     @Override public String execute(Map<String, Object> arguments, ToolContext context) {
-        String path = ToolSupport.arg(arguments, "path");
-        if (path == null || path.trim().isEmpty()) return "Erro: 'path' e obrigatorio.";
-        String c = workspaceService.readFile(path);
+        String requested = ToolSupport.arg(arguments, "path");
+        if (requested == null || requested.trim().isEmpty()) return "Erro: 'path' e obrigatorio.";
+        // Tolera nome sem pasta: 'login.xhtml' -> 'WebContent/login.xhtml' quando unico.
+        ToolSupport.FileResolution resolved =
+                ToolSupport.resolveExistingFile(workspaceService, requested);
+        if (resolved.path == null) return resolved.error;
+        String c = workspaceService.readFile(resolved.path);
         if (c.length() > MAX_FILE_CHARS) {
             c = c.substring(0, MAX_FILE_CHARS) + "\n... [conteudo truncado, total " + c.length() + " chars]";
         }
-        return "CONTEUDO DO ARQUIVO " + path + ":\n```\n" + c + "\n```";
+        return "CONTEUDO DO ARQUIVO " + resolved.path + ":\n```\n" + c + "\n```";
     }
 }

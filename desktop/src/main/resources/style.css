@@ -611,6 +611,27 @@
 .md-h3 { -fx-fill: #eceef2; -fx-font-size: 14px; -fx-font-weight: 800; }
 .md-h4 { -fx-fill: #dfe3ea; -fx-font-size: 13px; -fx-font-weight: 800; }
 .md-link { -fx-fill: #6cb6ff; }
+/* link de arquivo como card clicavel, com hover explicito */
+.file-link-chip {
+    -fx-text-fill: -c-accent-hi;
+    -fx-font-family: "Consolas", "JetBrains Mono", monospace;
+    -fx-font-size: 11px;
+    -fx-background-color: rgba(245,200,76,0.08);
+    -fx-background-radius: 6;
+    -fx-border-color: rgba(245,200,76,0.30);
+    -fx-border-radius: 6;
+    -fx-border-width: 1;
+    -fx-padding: 1 7 1 7;
+    -fx-cursor: hand;
+}
+.file-link-chip:hover {
+    -fx-background-color: rgba(245,200,76,0.20);
+    -fx-border-color: rgba(245,200,76,0.85);
+    -fx-text-fill: #ffe08a;
+}
+.file-link-chip:pressed {
+    -fx-background-color: rgba(245,200,76,0.30);
+}
 .md-quote {
     -fx-border-color: -c-accent;
     -fx-border-width: 0 0 0 3;

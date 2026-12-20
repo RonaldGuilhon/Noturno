@@ -1,11 +1,16 @@
 package com.noturno.ai.tools;
 
 import com.noturno.intelligence.model.CodeSymbol;
+import com.noturno.model.WorkspaceItem;
+import com.noturno.service.WorkspaceService;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /** Utilidades compartilhadas pelas ferramentas (argumentos e schemas JSON). */
@@ -59,5 +64,68 @@ final class ToolSupport {
         sb.append("] ").append(s.getQualifiedName());
         if (s.signature != null && !s.signature.isEmpty()) sb.append("  ").append(s.signature);
         return sb.toString();
+    }
+
+    /**
+     * Resultado da resolucao de um caminho pedido pelo modelo.
+     * path != null: unico arquivo encontrado; candidates: possibilidades quando ambiguo;
+     * error: mensagem quando nao encontrado/ambiguo.
+     */
+    static class FileResolution {
+        final String path;
+        final List<String> candidates;
+        final String error;
+
+        private FileResolution(String path, List<String> candidates, String error) {
+            this.path = path;
+            this.candidates = candidates;
+            this.error = error;
+        }
+    }
+
+    /**
+     * Resolve um caminho de arquivo tolerando nome sem pasta: se 'login.xhtml' nao existe
+     * na raiz, procura por '.../login.xhtml' no workspace. Unico match -> usa; varios ->
+     * pede o caminho completo; nenhum -> erro claro.
+     */
+    static FileResolution resolveExistingFile(WorkspaceService ws, String requested) {
+        String normalized = requested == null ? "" : requested.replace('\\', '/').trim();
+        if (normalized.isEmpty()) {
+            return new FileResolution(null, Collections.<String>emptyList(), "Erro: 'path' e obrigatorio.");
+        }
+        try {
+            ws.readFile(normalized);
+            return new FileResolution(normalized, Collections.singletonList(normalized), null);
+        } catch (Exception ignored) {
+            // nao existe exatamente nesse caminho: tenta pelo nome
+        }
+
+        String lower = normalized.toLowerCase(Locale.ROOT);
+        List<String> matches = new ArrayList<String>();
+        try {
+            for (WorkspaceItem item : ws.listWorkspace()) {
+                if (item == null || !"file".equals(item.getType()) || item.getPath() == null) continue;
+                String p = item.getPath().replace('\\', '/');
+                String pl = p.toLowerCase(Locale.ROOT);
+                if (pl.equals(lower) || pl.endsWith("/" + lower)) matches.add(p);
+            }
+        } catch (Exception ignored) {
+            // workspace indisponivel: cai no erro abaixo
+        }
+
+        if (matches.isEmpty()) {
+            return new FileResolution(null, Collections.<String>emptyList(),
+                    "Erro: arquivo '" + normalized + "' nao encontrado no workspace. "
+                            + "Use listar_arquivos ou buscar_no_workspace para descobrir o caminho.");
+        }
+        if (matches.size() > 1) {
+            Collections.sort(matches, new Comparator<String>() {
+                @Override public int compare(String a, String b) { return a.compareToIgnoreCase(b); }
+            });
+            return new FileResolution(null, matches,
+                    "Erro: '" + normalized + "' e ambiguo. Candidatos: " + matches
+                            + ". Repita com o caminho completo.");
+        }
+        return new FileResolution(matches.get(0), matches, null);
     }
 }

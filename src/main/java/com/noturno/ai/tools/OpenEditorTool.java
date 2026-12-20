@@ -30,10 +30,13 @@ public class OpenEditorTool implements AgentTool {
     @Override public boolean requiresApproval() { return false; }
 
     @Override public String execute(Map<String, Object> arguments, ToolContext context) {
-        String path = ToolSupport.arg(arguments, "path");
-        if (path == null || path.trim().isEmpty()) return "Erro: 'path' e obrigatorio.";
-        workspaceService.readFile(path); // valida existencia dentro do workspace
-        context.notifyPath("open:" + path);
-        return "Arquivo '" + path + "' aberto no editor.";
+        String requested = ToolSupport.arg(arguments, "path");
+        if (requested == null || requested.trim().isEmpty()) return "Erro: 'path' e obrigatorio.";
+        // Tolera nome sem pasta: 'login.xhtml' -> 'WebContent/login.xhtml' quando unico.
+        ToolSupport.FileResolution resolved =
+                ToolSupport.resolveExistingFile(workspaceService, requested);
+        if (resolved.path == null) return resolved.error;
+        context.notifyPath("open:" + resolved.path);
+        return "Arquivo '" + resolved.path + "' aberto no editor.";
     }
 }

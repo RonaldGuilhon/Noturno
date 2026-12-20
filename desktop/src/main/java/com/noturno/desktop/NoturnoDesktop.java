@@ -206,6 +206,8 @@ public class NoturnoDesktop extends Application {
     private Button sendButton;
     private volatile boolean workspaceRefreshInFlight = false;
     private volatile String lastWorkspaceFingerprint = "";
+    /** Ultima listagem do workspace: usada para resolver caminhos incompletos citados pela IA. */
+    private volatile List<WorkspaceItemDto> lastWorkspaceItems = new ArrayList<WorkspaceItemDto>();
     private Timeline workspaceAutoRefresh;
     private volatile boolean workspaceRefreshSilent = false;
     private volatile boolean autoInsightEnabled = false;
@@ -219,6 +221,9 @@ public class NoturnoDesktop extends Application {
     private VBox chatStreamingBox;
     private Label chatStreamingLabel; // usado s? para "Pensando..."
     private Timeline thinkingAnim;
+    private int thinkingTicks = 0;
+    private String thinkingActivity;
+    private String chatStatusText;
     private Timeline streamRenderThrottle;
     private boolean streamingStarted = false;
     private final StringBuilder chatStreamingBuffer = new StringBuilder();
@@ -3358,6 +3363,7 @@ public class NoturnoDesktop extends Application {
             @Override protected String call() throws Exception { return httpGet(apiBase() + "/workspace", true); }
         }, result -> {
             List<WorkspaceItemDto> items = parseWorkspaceItems(result);
+            lastWorkspaceItems = items;
             String filterQ = explorerFilter == null ? "" : explorerFilter.trim().toLowerCase(Locale.ROOT);
             if (!filterQ.isEmpty()) {
                 List<WorkspaceItemDto> filtered = new ArrayList<WorkspaceItemDto>();
@@ -3479,9 +3485,53 @@ public class NoturnoDesktop extends Application {
         openFileInEditorAtLine(path, 0);
     }
 
+    /**
+     * Resolve um caminho citado pela IA contra a listagem real do workspace.
+     * 'login.xhtml' -> 'WebContent/login.xhtml' quando existe um unico match.
+     * Retorna null quando ambiguo (os candidatos sao preenchidos em candidatesOut).
+     */
+    private String resolveWorkspacePath(String requested, List<String> candidatesOut) {
+        if (requested == null) return null;
+        String norm = requested.replace('\\', '/').trim();
+        if (norm.isEmpty()) return null;
+        List<WorkspaceItemDto> items = lastWorkspaceItems;
+        if (items == null || items.isEmpty()) return norm; // sem listagem: tenta como veio
+
+        String lower = norm.toLowerCase(Locale.ROOT);
+        for (WorkspaceItemDto it : items) {
+            if (it == null || it.path == null || !"file".equals(it.type)) continue;
+            String p = it.path.replace('\\', '/');
+            if (p.equalsIgnoreCase(norm)) return p; // caminho exato: preserva o case real
+        }
+
+        List<String> matches = new ArrayList<String>();
+        for (WorkspaceItemDto it : items) {
+            if (it == null || it.path == null || !"file".equals(it.type)) continue;
+            String p = it.path.replace('\\', '/');
+            if (p.toLowerCase(Locale.ROOT).endsWith("/" + lower)) matches.add(p);
+        }
+        if (matches.size() == 1) return matches.get(0);
+        if (matches.size() > 1) {
+            if (candidatesOut != null) {
+                Collections.sort(matches);
+                candidatesOut.addAll(matches);
+            }
+            return null;
+        }
+        return norm; // nao encontrado: mantem o comportamento anterior
+    }
+
     private void openFileInEditorAtLine(final String path, final int line) {
-        final String safePath = path == null ? "" : path.replace('\\', '/').trim();
-        if (safePath.isEmpty()) return;
+        final String requested = path == null ? "" : path.replace('\\', '/').trim();
+        if (requested.isEmpty()) return;
+        List<String> candidates = new ArrayList<String>();
+        String resolvedPath = resolveWorkspacePath(requested, candidates);
+        if (resolvedPath == null) {
+            showInfo("O caminho '" + requested + "' e ambiguo. Candidatos:\n" + String.join("\n", candidates)
+                    + "\n\nUse o caminho completo.");
+            return;
+        }
+        final String safePath = resolvedPath;
         log("[abrir] " + safePath);
         runAsync("Abrindo " + safePath + "...", new Task<String>() {
             @Override protected String call() throws Exception {
@@ -3513,8 +3563,15 @@ public class NoturnoDesktop extends Application {
                 showError("Erro ao abrir arquivo", safePath + "\n\nFalha ao renderizar no editor: " + ex.getMessage());
             }
         }, err -> {
-            log("[erro abrir] " + err.getMessage());
-            showError("Erro ao abrir arquivo", safePath + "\n\n" + err.getMessage());
+            String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
+            log("[erro abrir] " + msg);
+            if (msg.contains("404") || msg.toLowerCase(Locale.ROOT).contains("not found")) {
+                showError("Arquivo nao encontrado",
+                        "'" + safePath + "' nao existe no workspace aberto.\n\n"
+                        + "Confira o caminho no explorador ou peca a IA para localizar o arquivo.");
+            } else {
+                showError("Erro ao abrir arquivo", safePath + "\n\n" + msg);
+            }
         });
     }
 
@@ -4079,22 +4136,31 @@ public class NoturnoDesktop extends Application {
                             final String value = changed.trim();
                             if (value.startsWith("open:")) {
                                 final String openPath = value.substring(5);
-                                Platform.runLater(() -> openFileInEditor(openPath));
+                                final String openName = openPath.substring(openPath.lastIndexOf('/') + 1);
+                                Platform.runLater(() -> {
+                                    openFileInEditor(openPath);
+                                    setThinkingActivity("abrindo " + openName);
+                                });
                             } else if (value.startsWith("proposal:")) {
                                 final String proposalId = value.substring("proposal:".length());
                                 // Houve efeito colateral (proposta criada): nao reenviar ao /chat.
                                 streamAppliedChanges = true;
-                                Platform.runLater(() -> showProposalReview(proposalId));
+                                Platform.runLater(() -> {
+                                    setThinkingActivity("preparando alteracao para revisao");
+                                    showProposalReview(proposalId);
+                                });
                             } else {
                                 chatChangedPaths.add(value);
                                 streamAppliedChanges = true;
+                                final String fileName = value.substring(value.lastIndexOf('/') + 1);
+                                Platform.runLater(() -> setThinkingActivity("alterando " + fileName));
                             }
                         }
                     } else if ("status".equals(eventName)) {
                         String s = unescapeSseData(data);
                         if (s != null && !s.isEmpty()) {
-                            final String block = "\n\n> " + s.replace("\n", "\n> ") + "\n\n";
-                            Platform.runLater(() -> appendStreamingToken(block));
+                            final String statusText = s;
+                            Platform.runLater(() -> showChatStatus(statusText));
                             recordActivity("status", s);
                         }
                     } else if ("thinking".equals(eventName)) {
@@ -5689,6 +5755,7 @@ public class NoturnoDesktop extends Application {
         chatStreamingLabel.setWrapText(true);
         chatStreamingLabel.getStyleClass().add("msg-body");
         chatStreamingLabel.setStyle("-fx-text-fill: #e3e7ee; -fx-font-size: 13px;");
+        // Apenas o texto com os pontinhos animados (sem spinner/efeito amarelo).
         chatStreamingBox.getChildren().add(chatStreamingLabel);
 
         bubble.getChildren().addAll(head, chatStreamingBox);
@@ -5699,6 +5766,7 @@ public class NoturnoDesktop extends Application {
 
         chatStreamingBuffer.setLength(0);
         streamingStarted = false;
+        chatStatusText = null;
         startThinkingAnimation();
         scrollChatToBottom();
     }
@@ -5706,14 +5774,51 @@ public class NoturnoDesktop extends Application {
     private void startThinkingAnimation() {
         stopThinkingAnimation();
         if (chatStreamingLabel == null) return;
-        thinkingAnim = new Timeline(
-                new KeyFrame(Duration.seconds(0.0), e -> { if (!streamingStarted && chatStreamingLabel != null) chatStreamingLabel.setText("Pensando."); }),
-                new KeyFrame(Duration.seconds(0.4), e -> { if (!streamingStarted && chatStreamingLabel != null) chatStreamingLabel.setText("Pensando.."); }),
-                new KeyFrame(Duration.seconds(0.8), e -> { if (!streamingStarted && chatStreamingLabel != null) chatStreamingLabel.setText("Pensando..."); }),
-                new KeyFrame(Duration.seconds(1.2), e -> { /* loop */ })
-        );
+        thinkingTicks = 0;
+        thinkingActivity = null;
+        // Atualiza a cada 500ms: pontinhos em movimento + tempo decorrido + atividade atual.
+        thinkingAnim = new Timeline(new KeyFrame(Duration.millis(500), e -> updateThinkingLabel()));
         thinkingAnim.setCycleCount(Timeline.INDEFINITE);
         thinkingAnim.play();
+    }
+
+    private void updateThinkingLabel() {
+        if (streamingStarted || chatStreamingLabel == null) return;
+        thinkingTicks++;
+        int dots = (thinkingTicks % 3) + 1;
+        // Base = ultimo status do agente (ex.: "Analisando a solicitacao...") ou "Pensando".
+        String base = (chatStatusText != null && !chatStatusText.trim().isEmpty())
+                ? chatStatusText.trim() : "Pensando";
+        // Remove pontinhos/finais para nao duplicar ao animar.
+        base = base.replaceAll("[.\\s]+$", "");
+        StringBuilder text = new StringBuilder(base);
+        for (int i = 0; i < dots; i++) text.append('.');
+        if (thinkingActivity != null && !thinkingActivity.isEmpty()) {
+            text.append("  ").append(thinkingActivity);
+        }
+        int seconds = thinkingTicks / 2;
+        if (seconds >= 3) text.append("  (").append(seconds).append("s)");
+        chatStreamingLabel.setText(text.toString());
+    }
+
+    /** Mostra o que a IA esta fazendo enquanto pensa (ex.: arquivo em investigacao). */
+    private void setThinkingActivity(String activity) {
+        thinkingActivity = activity;
+    }
+
+    /**
+     * Exibe o status atual do agente como indicador animado (pontinhos em movimento),
+     * evitando que o usuario pense que a interface travou durante tarefas longas.
+     */
+    private void showChatStatus(String status) {
+        if (status == null || status.trim().isEmpty()) return;
+        chatStatusText = status.trim();
+        if (streamingStarted) return; // resposta ja comecou a ser renderizada no corpo
+        if (thinkingAnim == null && chatStreamingLabel != null) {
+            thinkingTicks = 0;
+            startThinkingAnimation();
+        }
+        updateThinkingLabel();
     }
 
     private void stopThinkingAnimation() {
@@ -5728,6 +5833,7 @@ public class NoturnoDesktop extends Application {
         if (!streamingStarted) {
             streamingStarted = true;
             stopThinkingAnimation();
+            chatStatusText = null;
             if (chatStreamingBox != null) {
                 chatStreamingBox.getChildren().clear();
                 // durante stream renderizamos como markdown (throttled) para nao mostrar "###"/``` crus
@@ -6702,11 +6808,8 @@ public class NoturnoDesktop extends Application {
                     String code = text.substring(i + 1, endTick);
                     if (looksLikeFilePath(code)) {
                         final String p = code.trim().replace('\\', '/');
-                        Text link = new Text(code);
-                        link.getStyleClass().addAll("md-code-inline", "md-link");
-                        link.setOnMouseClicked(e -> openFileInEditor(p));
-                        Tooltip.install(link, new Tooltip("Abrir " + p));
-                        flow.getChildren().add(link);
+                        flow.getChildren().add(fileLinkChip(code, "Abrir " + p,
+                                () -> openFileInEditor(p)));
                     } else {
                         tok(flow, code, "md-code-inline");
                     }
@@ -6796,11 +6899,14 @@ public class NoturnoDesktop extends Application {
                             try { lineNo = Integer.parseInt(frag.substring(1)); } catch (Exception ignored) {}
                         }
                         final int line = lineNo;
-                        link.setOnMouseClicked(ev -> {
-                            if (line > 0) openFileInEditorAtLine(p, line);
-                            else openFileInEditor(p);
-                        });
-                        Tooltip.install(link, new Tooltip(line > 0 ? "Abrir " + p + " na linha " + line : "Abrir " + p));
+                        flow.getChildren().add(fileLinkChip(text.substring(i + 1, rb),
+                                line > 0 ? "Abrir " + p + " na linha " + line : "Abrir " + p,
+                                () -> {
+                                    if (line > 0) openFileInEditorAtLine(p, line);
+                                    else openFileInEditor(p);
+                                }));
+                        i = rp + 1;
+                        continue;
                     }
                     flow.getChildren().add(link);
                     i = rp + 1;
@@ -6812,14 +6918,12 @@ public class NoturnoDesktop extends Application {
             if (ref != null) {
                 final String p = ref.path;
                 final int lineNo = ref.line;
-                Text link = new Text(ref.display);
-                link.getStyleClass().addAll("md-code-inline", "md-link");
-                link.setOnMouseClicked(ev -> {
-                    if (lineNo > 0) openFileInEditorAtLine(p, lineNo);
-                    else openFileInEditor(p);
-                });
-                Tooltip.install(link, new Tooltip(lineNo > 0 ? "Abrir " + p + " na linha " + lineNo : "Abrir " + p));
-                flow.getChildren().add(link);
+                flow.getChildren().add(fileLinkChip(ref.display,
+                        lineNo > 0 ? "Abrir " + p + " na linha " + lineNo : "Abrir " + p,
+                        () -> {
+                            if (lineNo > 0) openFileInEditorAtLine(p, lineNo);
+                            else openFileInEditor(p);
+                        }));
                 i = ref.end;
                 continue;
             }
@@ -6835,6 +6939,19 @@ public class NoturnoDesktop extends Application {
             tok(flow, text.substring(i, next), "md-text");
             i = next;
         }
+    }
+
+    /**
+     * Link de arquivo como "card" (chip) com hover: deixa explicito que o trecho
+     * e clicavel, em vez de parecer apenas texto sublinhado.
+     */
+    private Label fileLinkChip(String text, String tooltip, final Runnable action) {
+        Label chip = new Label(text == null ? "" : text);
+        chip.getStyleClass().add("file-link-chip");
+        chip.setAccessibleText(tooltip == null ? chip.getText() : tooltip);
+        if (tooltip != null) chip.setTooltip(new Tooltip(tooltip));
+        chip.setOnMouseClicked(e -> action.run());
+        return chip;
     }
 
     private void openLink(String url) {
