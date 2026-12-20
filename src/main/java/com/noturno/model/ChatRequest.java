@@ -23,6 +23,13 @@ public class ChatRequest {
 
     private String model;
 
+    /**
+     * Modo de execucao, no estilo do TRAE:
+     * "chat" (sem ferramentas), "agent" (executa com todas as ferramentas) ou
+     * "architect" (apenas planeja/le, sem alterar arquivos). Ausente = "agent".
+     */
+    private String mode;
+
     public ChatRequest() {}
 
     public String getPrompt() { return prompt; }
@@ -45,4 +52,7 @@ public class ChatRequest {
 
     public String getModel() { return model; }
     public void setModel(String model) { this.model = model; }
+
+    public String getMode() { return mode; }
+    public void setMode(String mode) { this.mode = mode; }
 }

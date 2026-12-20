@@ -142,7 +142,7 @@ public class WorkspaceInvestigationService {
         sb.append("O sistema localizou e LEU os seguintes arquivos relacionados ao arquivo aberto/pedido. ");
         sb.append("Use-os como fonte principal da resposta.\n");
         sb.append("Se precisar de mais arquivos, use as ferramentas disponiveis ");
-        sb.append("(ler_arquivo, buscar_no_workspace, listar_arquivos). ");
+        sb.append("(view_file, grep_search, list_dir). ");
         sb.append("NUNCA peca ao usuario o caminho de um arquivo que esteja no workspace. ");
         sb.append("NUNCA invente caminhos, arquivos ou credenciais: cite apenas o que estiver nos arquivos lidos.\n\n");
 

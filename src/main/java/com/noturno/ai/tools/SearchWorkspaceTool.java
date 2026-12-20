@@ -4,7 +4,9 @@ import com.noturno.model.WorkspaceItem;
 import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -19,10 +21,16 @@ public class SearchWorkspaceTool implements AgentTool {
         this.workspaceService = workspaceService;
     }
 
-    @Override public String getName() { return "buscar_no_workspace"; }
+    @Override public String getName() { return "grep_search"; }
+
+    @Override public List<String> getAliases() {
+        return Arrays.asList("buscar_no_workspace", "search_files", "grep");
+    }
 
     @Override public String getDescription() {
-        return "Busca um termo em todos os arquivos do workspace e retorna caminho, linha e trecho encontrado.";
+        return "Busca um termo em todos os arquivos do workspace e retorna caminho, numero da linha e trecho encontrado. "
+                + "Use para localizar usos de classes, metodos, textos ou configuracoes pelo projeto. "
+                + "Informe em 'term' o texto ou expressao a procurar.";
     }
 
     @Override public Map<String, Object> getSchema() {

@@ -23,15 +23,16 @@ public class FindSymbolTool implements AgentTool {
         this.intelligence = intelligence;
     }
 
-    @Override public String getName() { return "encontrar_simbolo"; }
+    @Override public String getName() { return "find_symbol"; }
 
     @Override public List<String> getAliases() {
-        return Arrays.asList("buscar_simbolo", "localizar_simbolo");
+        return Arrays.asList("encontrar_simbolo", "buscar_simbolo", "localizar_simbolo");
     }
 
     @Override public String getDescription() {
         return "Localiza classes, metodos, interfaces e atributos por nome usando o indice do projeto. "
-                + "Retorna arquivo e linha; use antes de editar para saber onde o simbolo esta.";
+                + "Retorna arquivo e linha, sendo util antes de editar para saber onde o simbolo esta definido. "
+                + "Informe em 'symbol' o nome ou parte do nome do simbolo procurado.";
     }
 
     @Override public Map<String, Object> getSchema() {

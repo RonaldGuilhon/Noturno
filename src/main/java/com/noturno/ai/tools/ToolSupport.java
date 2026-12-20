@@ -117,7 +117,7 @@ final class ToolSupport {
         if (matches.isEmpty()) {
             return new FileResolution(null, Collections.<String>emptyList(),
                     "ERRO: arquivo '" + normalized + "' nao encontrado no workspace. "
-                            + "Use listar_arquivos ou buscar_no_workspace para descobrir o caminho.");
+                            + "Use list_dir ou grep_search para descobrir o caminho.");
         }
         if (matches.size() > 1) {
             Collections.sort(matches, new Comparator<String>() {

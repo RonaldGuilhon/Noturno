@@ -3,7 +3,9 @@ package com.noturno.ai.tools;
 import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Component
@@ -15,10 +17,16 @@ public class OpenEditorTool implements AgentTool {
         this.workspaceService = workspaceService;
     }
 
-    @Override public String getName() { return "abrir_no_editor"; }
+    @Override public String getName() { return "open_file"; }
+
+    @Override public List<String> getAliases() {
+        return Arrays.asList("abrir_no_editor", "abrir_editor");
+    }
 
     @Override public String getDescription() {
-        return "Abre um arquivo do workspace no editor da IDE para o usuario ver.";
+        return "Abre um arquivo do workspace no editor da IDE para o usuario visualizar. "
+                + "Use quando quiser mostrar um arquivo ao usuario ou destacar um arquivo especifico. "
+                + "Informe em 'path' o caminho relativo ao workspace.";
     }
 
     @Override public Map<String, Object> getSchema() {

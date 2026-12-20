@@ -40,9 +40,9 @@ public class GetTestResultsTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Le o resultado da ultima execucao de testes (relatorios do Maven Surefire) e informa "
-                + "quantos testes rodaram, quantos passaram/falharam/foram ignorados e as mensagens de erro. "
-                + "Use depois de rodar_testes para interpretar as falhas.";
+        return "Le o resultado da ultima execucao de testes (relatorios do Maven Surefire) e informa quantos testes "
+                + "rodaram, quantos passaram/falharam/foram ignorados e as mensagens de erro. "
+                + "Use depois de run_tests para interpretar as falhas; somente leitura (nao executa testes).";
     }
 
     @Override public Map<String, Object> getSchema() {

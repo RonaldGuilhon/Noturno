@@ -826,6 +826,10 @@
 .combo-box-popup .list-view { -fx-background-color: -c-surface; -fx-border-color: -c-line; }
 .combo-box-popup .list-cell:hover { -fx-background-color: #232833; }
 
+/* Seletor de modo do chat (Chat / Agent / Arquiteto), no estilo do TRAE. */
+.mode-select { -fx-pref-width: 118; -fx-font-size: 11px; -fx-padding: 4 8 4 8; }
+.mode-select .list-cell { -fx-text-fill: -c-accent-hi; -fx-font-weight: bold; }
+
 .button {
     -fx-background-color: -c-surface-hi;
     -fx-text-fill: #eef1f5;

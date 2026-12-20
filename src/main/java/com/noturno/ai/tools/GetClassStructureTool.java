@@ -32,8 +32,9 @@ public class GetClassStructureTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Lista a estrutura de uma classe (campos, construtores e métodos) com arquivo e linha. "
-                + "Informe 'arquivo' (caminho) ou 'classe' (nome).";
+        return "Lista a estrutura de uma classe do projeto (campos, construtores e metodos) com arquivo e "
+                + "linha. Informe a classe pelo nome ou pelo caminho do arquivo. Use para entender a "
+                + "composicao de um tipo.";
     }
 
     @Override public Map<String, Object> getSchema() {

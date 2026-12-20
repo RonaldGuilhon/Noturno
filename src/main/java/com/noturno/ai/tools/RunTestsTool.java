@@ -25,16 +25,15 @@ public class RunTestsTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "rodar_testes"; }
+    @Override public String getName() { return "run_tests"; }
 
     @Override public List<String> getAliases() {
-        return Arrays.asList("executar_testes", "rodar_testes_maven", "run_single_test", "rodar_teste_unico");
+        return Arrays.asList("rodar_testes", "executar_testes", "rodar_testes_maven", "run_single_test", "rodar_teste_unico");
     }
 
     @Override public String getDescription() {
-        return "Executa os testes do projeto com Maven (mvn test). Informe 'test_class' para rodar "
-                + "uma unica classe e 'test_method' para rodar um metodo especifico. "
-                + "Sucesso = exit code 0; na falha, a saida mostra o erro.";
+        return "Executa os testes do projeto com Maven (mvn test). Informe 'test_class' para rodar uma unica classe "
+                + "e 'test_method' para um metodo especifico. Sucesso = exit code 0; na falha, a saida mostra o erro.";
     }
 
     @Override public Map<String, Object> getSchema() {

@@ -29,8 +29,9 @@ public class GetMethodReferencesTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Mostra onde um método é chamado (referências), a partir do grafo de chamadas do projeto. "
-                + "Use antes de renomear ou alterar um método para ver o impacto.";
+        return "Mostra onde um metodo e chamado no projeto, com base no grafo de chamadas. Use antes de "
+                + "renomear ou alterar um metodo para avaliar o impacto. Retorna arquivo e linha de cada "
+                + "referencia.";
     }
 
     @Override public Map<String, Object> getSchema() {

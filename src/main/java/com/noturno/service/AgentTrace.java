@@ -28,6 +28,12 @@ public interface AgentTrace {
     /** Um comando de teste/build foi executado; resume contagens e status. */
     void testResult(String summary);
 
+    /**
+     * Plano/lista de tarefas atualizada pelo agente (ferramenta todo_write). Permite a IDE
+     * exibir o plano vivo da tarefa, no estilo do TRAE. Implementacao vazia por padrao.
+     */
+    default void todo(String text) {}
+
     /** Implementacao vazia (usada quando nao ha IDE ouvindo). */
     AgentTrace NOOP = new AgentTrace() {
         @Override public void status(String message) {}

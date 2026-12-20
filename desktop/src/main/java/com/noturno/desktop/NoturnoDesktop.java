@@ -130,7 +130,7 @@ public class NoturnoDesktop extends Application {
             "Voc\u00ea TEM acesso ao contexto do projeto aberto na IDE: a lista de arquivos do workspace e o arquivo atualmente aberto no editor (incluindo sele\u00e7\u00e3o) podem ser enviados junto com a mensagem. " +
             "Use esse contexto para responder sobre o projeto real do usu\u00e1rio. Quando o usu\u00e1rio perguntar sobre o projeto/workspace, baseie-se no contexto fornecido. " +
             "O sistema faz uma INVESTIGA\u00c7\u00c3O AUTOM\u00c1TICA do workspace: arquivos relacionados ao arquivo aberto (Managed Beans, DAOs, entidades, p\u00e1ginas, configura\u00e7\u00f5es) s\u00e3o localizados e lidos antes de voc\u00ea responder e aparecem em 'ARQUIVOS RELACIONADOS'. " +
-            "Voc\u00ea tem ferramentas de LEITURA (listar_arquivos, ler_arquivo, buscar_no_workspace, abrir_no_editor) e de ESCRITA (criar_arquivo, editar_arquivo, substituir_trecho, criar_pasta, renomear_item, mover_para_lixeira). " +
+            "Voc\u00ea tem ferramentas de LEITURA (list_dir, view_file, grep_search, open_file) e de ESCRITA (write_to_file, str_replace, create_dir, rename_file, move_file, delete_file). " +
             "USE-IAS para investigar e para executar altera\u00e7\u00f5es no projeto: criar/editar arquivos e pastas, renomear, mudar c\u00f3digo e escrever c\u00f3digo s\u00e3o permitidos dentro do workspace. " +
             "NUNCA pe\u00e7a ao usu\u00e1rio o caminho de um arquivo que esteja no workspace: descubra e leia voc\u00ea mesmo. " +
             "NUNCA mostre chamadas de ferramentas ou JSON bruto na resposta: apenas texto/markdown em portugu\u00eas. " +
@@ -145,7 +145,7 @@ public class NoturnoDesktop extends Application {
             "N\u00c3O inclua m\u00e9todos que apenas existem no Managed Bean mas n\u00e3o s\u00e3o chamados no arquivo aberto. " +
             "N\u00c3O invente nomes de m\u00e9todos. Bot\u00f5es que usam apenas outcome/f:param fazem navega\u00e7\u00e3o e N\u00c3O chamam m\u00e9todo: diga isso explicitamente. " +
             "Quando citar arquivos, classes, m\u00e9todos ou trechos do projeto, use links markdown clic\u00e1veis no formato [nome](caminho/arquivo.ext#Llinha) quando souber a linha, ou [nome](caminho/arquivo.ext) quando n\u00e3o souber. " +
-            "REGRA CR\u00cdTICA: NUNCA afirme ter criado, editado, implementado ou alterado algo sem ter executado de fato a ferramenta correspondente (criar_arquivo, editar_arquivo, substituir_trecho, etc.). Relate apenas o que foi realmente executado; se nada foi alterado, diga isso explicitamente. " +
+            "REGRA CR\u00cdTICA: NUNCA afirme ter criado, editado, implementado ou alterado algo sem ter executado de fato a ferramenta correspondente (write_to_file, str_replace, etc.). Relate apenas o que foi realmente executado; se nada foi alterado, diga isso explicitamente. " +
             "Se o arquivo estiver vazio ou o contexto n\u00e3o contiver a informa\u00e7\u00e3o, diga isso explicitamente.";
 
     private TextField apiBaseField;
@@ -267,7 +267,7 @@ public class NoturnoDesktop extends Application {
     private CheckBox ctxIncludeWorkspace;
     private CheckBox ctxIncludeFile;
     private CheckBox ctxIncludeSelection;
-    private CheckBox agentModeToggle;
+    private ComboBox<String> modeSelector;
     private Label ctxLangLabel;
     private VBox recentProjectsBox;
     private VBox recentProjectsBoxHome;
@@ -2469,11 +2469,14 @@ public class NoturnoDesktop extends Application {
         ctxIncludeSelection = new CheckBox("Sele\u00e7\u00e3o");
         ctxIncludeSelection.setSelected(true);
         ctxIncludeSelection.getStyleClass().add("muted");
-        agentModeToggle = new CheckBox("Agent");
-        agentModeToggle.getStyleClass().add("muted");
-        agentModeToggle.setTooltip(new Tooltip("Modo Agent: planeja e executa a tarefa com ferramentas"));
+        modeSelector = new ComboBox<String>();
+        modeSelector.getItems().addAll("Chat", "Agent", "Arquiteto");
+        modeSelector.setValue("Agent");
+        modeSelector.getStyleClass().add("mode-select");
+        modeSelector.setTooltip(new Tooltip("Chat: só conversa. Agent: executa a tarefa com ferramentas. "
+                + "Arquiteto: apenas analisa e planeja, sem alterar arquivos."));
         HBox ctxToggles = new HBox(10, new Label("Contexto:"), ctxIncludeWorkspace, ctxIncludeFile,
-                ctxIncludeSelection, agentModeToggle);
+                ctxIncludeSelection, new Label("Modo:"), modeSelector);
         ctxToggles.setAlignment(Pos.CENTER_LEFT);
         ctxToggles.getStyleClass().add("muted");
 
@@ -4023,6 +4026,17 @@ public class NoturnoDesktop extends Application {
     /** True quando as ferramentas de escrita da IA ja alteraram arquivos nesta requisicao. */
     private volatile boolean streamAppliedChanges = false;
 
+    /**
+     * Le o modo selecionado no combo (estilo TRAE) e traduz para o valor enviado
+     * ao backend: "chat" (sem ferramentas), "agent" (executa) ou "architect" (so planeja/le).
+     */
+    private String selectedMode() {
+        String v = modeSelector == null || modeSelector.getValue() == null ? "Agent" : modeSelector.getValue();
+        if ("Chat".equals(v)) return "chat";
+        if ("Arquiteto".equals(v)) return "architect";
+        return "agent";
+    }
+
     private void sendChat() {
         // Se ja ha uma requisicao em andamento, o botao funciona como "Cancelar".
         if (chatTask != null && chatTask.isRunning()) {
@@ -4082,6 +4096,7 @@ public class NoturnoDesktop extends Application {
                 // Contrato limpo: 'prompt' contem APENAS a pergunta atual e o historico vai
                 // em 'messages' com papéis separados. Antes, o historico era concatenado no
                 // prompt e o modelo repetia a resposta anterior para qualquer pergunta.
+                final String mode = selectedMode();
                 String payload = "{"
                         + "\"model\":" + jsonQuote(model) + ","
                         + "\"prompt\":" + jsonQuote(prompt) + ","
@@ -4089,11 +4104,12 @@ public class NoturnoDesktop extends Application {
                         + "\"system\":" + jsonQuote(sys.toString()) + ","
                         + "\"currentPath\":" + jsonQuote(currentPath) + ","
                         + "\"currentContent\":" + jsonQuote(currentContent) + ","
-                        + "\"selection\":" + jsonQuote(selected)
+                        + "\"selection\":" + jsonQuote(selected) + ","
+                        + "\"mode\":" + jsonQuote(mode)
                         + "}";
 
                 // Try streaming endpoint first; fallback to /chat (somente no modo conversa).
-                final boolean agentMode = agentModeToggle != null && agentModeToggle.isSelected();
+                final boolean agentMode = !"chat".equals(mode);
                 try {
                     return streamChatRequest(payload, agentMode ? "/agent/stream" : "/chat/stream");
                 } catch (Exception streamErr) {
@@ -4290,6 +4306,13 @@ public class NoturnoDesktop extends Application {
                         recordActivity("aprovacao",
                                 "Alteracao aguardando aprovacao" +
                                         (proposalId == null || proposalId.trim().isEmpty() ? "" : " (" + proposalId.trim() + ")"));
+                    } else if ("todo".equals(eventName)) {
+                        // Plano vivo (ferramenta todo_write), no estilo do TRAE.
+                        String todos = unescapeSseData(data);
+                        if (todos != null && !todos.trim().isEmpty()) {
+                            maybeAutoOpenActivity();
+                            recordActivity("plano", todos.trim());
+                        }
                     } else if ("done".equals(eventName)) {
                         // O backend envia o texto final autoritativo: usa-o (corrige eventuais
                         // tokens parciais/JSON vazados ao longo do stream).

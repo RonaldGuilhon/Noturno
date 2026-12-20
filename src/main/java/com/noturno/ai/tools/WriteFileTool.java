@@ -22,15 +22,16 @@ public class WriteFileTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "criar_arquivo"; }
+    @Override public String getName() { return "write_to_file"; }
 
     @Override public List<String> getAliases() {
-        return Arrays.asList("editar_arquivo", "escrever_arquivo");
+        return Arrays.asList("criar_arquivo", "editar_arquivo", "escrever_arquivo", "create_file");
     }
 
     @Override public String getDescription() {
-        return "Cria ou substitui um arquivo no workspace com o conteudo informado. Cria pastas-pai automaticamente. "
-                + "Para editar, leia o arquivo antes e envie o conteudo final.";
+        return "Cria ou substitui um arquivo no workspace com o conteudo informado, criando pastas-pai automaticamente. "
+                + "Use para gravar arquivos novos ou reescrever o conteudo completo de um existente. "
+                + "Para edicoes pontuais, prefira substituir apenas o trecho com a ferramenta de replace.";
     }
 
     @Override public Map<String, Object> getSchema() {

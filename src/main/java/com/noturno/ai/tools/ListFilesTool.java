@@ -5,6 +5,7 @@ import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -26,12 +27,16 @@ public class ListFilesTool implements AgentTool {
         this.workspaceService = workspaceService;
     }
 
-    @Override public String getName() { return "listar_arquivos"; }
+    @Override public String getName() { return "list_dir"; }
+
+    @Override public List<String> getAliases() {
+        return Arrays.asList("listar_arquivos", "list_files", "ls");
+    }
 
     @Override public String getDescription() {
-        return "Lista arquivos e diretorios do workspace de forma organizada (com resumo e filtros opcionais). "
+        return "Lista arquivos e diretorios do workspace em formato de arvore, com resumo e filtros opcionais. "
                 + "Use para entender a estrutura do projeto e localizar classes, beans, DAOs, entidades, services e configs. "
-                + "Por padrao ignora diretorios ocultos/dependencias/build ja filtrados pelo workspace.";
+                + "Por padrao ignora diretorios ocultos, dependencias e build ja filtrados pelo workspace.";
     }
 
     @Override public Map<String, Object> getSchema() {

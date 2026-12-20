@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.noturno.ai.client.OllamaClient;
 import com.noturno.ai.context.ContextWindowManager;
 import com.noturno.ai.tools.AgentTool;
+import com.noturno.ai.tools.TodoWriteTool;
 import com.noturno.ai.tools.ToolExecutor;
 import com.noturno.config.OllamaConfig;
 import com.noturno.model.ChatMessage;
@@ -29,7 +30,21 @@ import java.util.regex.Pattern;
 @Service
 public class OllamaService {
 
-    private static final int MAX_TOOL_ROUNDS = 8;
+    private static final int MAX_TOOL_ROUNDS = 25;
+
+    /**
+     * Ferramentas visiveis no modo "architect": apenas LEITURA/ANALISE + planejamento.
+     * Nenhuma ferramenta que altera o workspace e exposta, forcando o modelo a planejar.
+     */
+    private static final Set<String> ARCHITECT_TOOLS = new LinkedHashSet<String>(java.util.Arrays.asList(
+            "list_dir", "view_file", "grep_search", "find_symbol", "open_file",
+            "index_project", "search_symbols", "get_class_structure", "get_method_details",
+            "get_method_references", "get_class_dependencies", "read_lints",
+            "web_search", "web_fetch", "todo_write", "attempt_completion"));
+
+    /** Nomes da ferramenta de plano/tarefas (todo_write e aliases). */
+    private static final Set<String> TODO_TOOL_NAMES = new LinkedHashSet<String>(java.util.Arrays.asList(
+            "todo_write", "escrever_todos", "atualizar_tarefas", "write_todos"));
 
     /** Limite de arquivos-chave lidos no fallback automatico de workspace. */
     private static final int MAX_FALLBACK_FILES = 6;
@@ -158,10 +173,10 @@ public class OllamaService {
                             BooleanSupplier cancelled) throws Exception {
         final AgentTrace events = trace == null ? AgentTrace.NOOP : trace;
         String model = resolveModel(request);
+        String mode = normalizeMode(request);
         List<Map<String, Object>> messages = buildOllamaMessages(request);
-        List<Map<String, Object>> tools = toolExecutor == null
-                ? new ArrayList<Map<String, Object>>()
-                : toolExecutor.getRegistry().definitions();
+        applyModeInstructions(mode, messages);
+        List<Map<String, Object>> tools = toolsForMode(mode);
         boolean forcedFinal = false;
         boolean workspaceFallbackTried = false;
         boolean writeRetryTried = false;
@@ -218,7 +233,7 @@ public class OllamaService {
             List<Map<String, Object>> toolCalls = reply.toolCalls;
             if (toolCalls == null) toolCalls = new ArrayList<Map<String, Object>>();
 
-            // Alguns modelos escrevem a chamada como TEXTO (ex.: {"name":"listar_arquivos","arguments":{}}).
+            // Alguns modelos escrevem a chamada como TEXTO (ex.: {"name":"list_dir","arguments":{}}).
             // Nunca vaze esse JSON para o chat: detecta, executa e remove da resposta.
             if (content != null && !content.trim().isEmpty()) {
                 List<Map<String, Object>> textual = new ArrayList<Map<String, Object>>();
@@ -240,8 +255,8 @@ public class OllamaService {
                         messages.add(controlMessage(
                                 "Com base no conteudo REAL do projeto acima, atenda a solicitacao do usuario. "
                                 + "Se precisar de mais arquivos ou precisar alterar algo, use as ferramentas "
-                                + "(listar_arquivos, ler_arquivo, buscar_no_workspace, criar_arquivo, editar_arquivo, "
-                                + "substituir_trecho, criar_pasta, renomear_item). "
+                                + "(list_dir, view_file, grep_search, write_to_file, str_replace, "
+                                + "create_dir, rename_file, move_file, delete_file). "
                                 + "O acesso ao workspace JA foi concedido pelo sistema: "
                                 + "NUNCA responda que nao tem acesso a arquivos ou que precisa que o usuario os forneca."));
                         continue;
@@ -256,7 +271,7 @@ public class OllamaService {
                     messages.add(message("assistant", content == null ? "" : content));
                     messages.add(controlMessage(
                             "Voce ainda NAO alterou nenhum arquivo. Use AGORA uma ferramenta de escrita "
-                            + "(criar_arquivo, editar_arquivo ou substituir_trecho) com o conteudo COMPLETO do arquivo. "
+                            + "(write_to_file ou str_replace) com o conteudo COMPLETO do arquivo. "
                             + "Nao responda apenas com o conteudo no chat. "
                             + "Se realmente nao for possivel, explique o motivo tecnico."));
                     continue;
@@ -332,6 +347,22 @@ public class OllamaService {
                 events.toolResult(name, result);
                 activity.add(name + ": " + firstLine(result));
 
+                // Plano vivo: quando o agente atualiza a lista de tarefas, notifica a IDE
+                // (o painel do chat exibe o plano, como no TRAE).
+                if (name != null && TODO_TOOL_NAMES.contains(name.trim().toLowerCase(Locale.ROOT))) {
+                    String todos = TodoWriteTool.currentTodos();
+                    if (todos != null && !todos.trim().isEmpty()) events.todo(todos);
+                }
+
+                // attempt_completion: o modelo declara a tarefa concluida e entrega o resultado final.
+                // Encerra o loop agentico e devolve o texto ao usuario (sem novas rodadas de ferramenta).
+                if (isCompletionTool(name)) {
+                    String finalAnswer = withReport(result, activity, toolsUsed, changedFiles,
+                            testsRan, testsPassed, buildRan, buildPassed);
+                    emit(finalAnswer, onToken);
+                    return finalAnswer;
+                }
+
                 // Validacao por resultado REAL da ferramenta (nao pela afirmacao do modelo).
                 String failure = failureKind(name, result);
                 if ("test".equals(failure)) {
@@ -388,6 +419,73 @@ public class OllamaService {
         if (testsRan) sb.append("- Testes: ").append(testsPassed ? "PASSARAM" : "FALHARAM").append('\n');
         if (buildRan) sb.append("- Compilacao: ").append(buildPassed ? "OK" : "FALHOU").append('\n');
         return sb.toString();
+    }
+
+    /** Indica se a ferramenta e a de conclusao de tarefa (attempt_completion e aliases). */
+    private boolean isCompletionTool(String name) {
+        if (name == null) return false;
+        String n = name.trim().toLowerCase(Locale.ROOT);
+        return "attempt_completion".equals(n) || "concluir_tarefa".equals(n)
+                || "finalizar_tarefa".equals(n) || "task_done".equals(n);
+    }
+
+    /** Normaliza o modo de execucao ("chat", "agent", "architect"); ausente = "agent". */
+    private String normalizeMode(ChatRequest request) {
+        if (request == null || request.getMode() == null) return "agent";
+        String m = request.getMode().trim().toLowerCase(Locale.ROOT);
+        if (m.isEmpty()) return "agent";
+        if ("plan".equals(m) || "planner".equals(m) || "arquiteto".equals(m)) return "architect";
+        if ("conversa".equals(m) || "conversation".equals(m)) return "chat";
+        if ("chat".equals(m) || "agent".equals(m) || "architect".equals(m)) return m;
+        return "agent";
+    }
+
+    /** Ferramentas expostas ao modelo conforme o modo (estilo TRAE). */
+    private List<Map<String, Object>> toolsForMode(String mode) {
+        if (toolExecutor == null) return new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> all = toolExecutor.getRegistry().definitions();
+        if ("chat".equals(mode)) return new ArrayList<Map<String, Object>>();
+        if ("architect".equals(mode)) {
+            List<Map<String, Object>> filtered = new ArrayList<Map<String, Object>>();
+            for (Map<String, Object> def : all) {
+                if (ARCHITECT_TOOLS.contains(definitionName(def))) filtered.add(def);
+            }
+            return filtered;
+        }
+        return all;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String definitionName(Map<String, Object> def) {
+        if (def == null) return "";
+        Object fn = def.get("function");
+        if (!(fn instanceof Map)) return "";
+        Object name = ((Map<String, Object>) fn).get("name");
+        return name == null ? "" : String.valueOf(name);
+    }
+
+    /** Ajusta o system prompt conforme o modo (ex.: arquiteto apenas planeja). */
+    private void applyModeInstructions(String mode, List<Map<String, Object>> messages) {
+        if ("architect".equals(mode)) {
+            appendToSystem(messages,
+                    "MODO ARQUITETO: voce apenas ANALISA e PLANEJA. Nao crie, edite, mova nem exclua arquivos. "
+                    + "Leia o que precisar e registre um plano numerado com a ferramenta todo_write; "
+                    + "descreva a abordagem e os arquivos afetados. Aguarde aprovacao humana antes de qualquer alteracao.");
+        }
+    }
+
+    /** Acrescenta texto ao final da mensagem de sistema (role "system") da lista. */
+    @SuppressWarnings("unchecked")
+    private void appendToSystem(List<Map<String, Object>> messages, String extra) {
+        if (messages == null || extra == null) return;
+        for (Map<String, Object> msg : messages) {
+            Object role = msg.get("role");
+            if (role != null && "system".equals(String.valueOf(role))) {
+                Object content = msg.get("content");
+                msg.put("content", (content == null ? "" : String.valueOf(content)) + "\n\n" + extra);
+                return;
+            }
+        }
     }
 
     /** Classifica o resultado: retorna "test", "build" ou null quando nao e uma validacao que falhou. */
@@ -743,7 +841,7 @@ public class OllamaService {
         sb.append("Se precisar de mais arquivos, use as ferramentas. ");
         sb.append("NAO diga que nao tem acesso a arquivos: o acesso ja foi concedido.\n\n");
 
-        String tree = toolExecutor.execute("listar_arquivos", new HashMap<String, Object>(), null);
+        String tree = toolExecutor.execute("list_dir", new HashMap<String, Object>(), null);
         if (tree != null) sb.append(tree).append('\n');
 
         List<String> candidates = new ArrayList<String>();
@@ -761,7 +859,7 @@ public class OllamaService {
             try {
                 Map<String, Object> args = new HashMap<String, Object>();
                 args.put("path", path);
-                content = toolExecutor.execute("ler_arquivo", args, null);
+                content = toolExecutor.execute("view_file", args, null);
             } catch (Exception e) {
                 continue;
             }
@@ -772,16 +870,22 @@ public class OllamaService {
         return sb.toString();
     }
 
-    /** Extrai os caminhos de arquivo da saida da ferramenta listar_arquivos ("file: <path>"). */
+    /**
+     * Extrai os caminhos de arquivo da saida da ferramenta list_dir. Cada linha de arquivo
+     * segue o formato TRAE {@code [FILE] nome  (caminho/relativo)} e cada pasta
+     * {@code [DIR] nome/  (caminho/relativo)}; o caminho real fica entre parenteses.
+     */
     private List<String> extractFilePaths(String tree) {
         List<String> paths = new ArrayList<String>();
         if (tree == null) return paths;
         for (String line : tree.split("\\r?\\n")) {
             String t = line.trim();
-            if (t.startsWith("file:")) {
-                String p = t.substring("file:".length()).trim();
-                if (!p.isEmpty()) paths.add(p);
-            }
+            if (!t.startsWith("[FILE]")) continue;
+            int open = t.lastIndexOf('(');
+            int close = t.lastIndexOf(')');
+            if (open < 0 || close <= open) continue;
+            String p = t.substring(open + 1, close).trim().replace('\\', '/');
+            if (!p.isEmpty() && !paths.contains(p)) paths.add(p);
         }
         return paths;
     }
@@ -853,8 +957,11 @@ public class OllamaService {
                 + "procure e leia os arquivos reais de configuracao no workspace (ex.: persistence.xml, hibernate.cfg.xml, "
                 + "application.properties, application.yml, .env, context.xml, web.xml, pom.xml, classes de conexao) e reporte o que encontrar. "
                 + "Nao invente valores e nao recuse por seguranca quando a solicitacao for sobre arquivos locais do proprio projeto.\n\n"
-                + "REGRA DE FERRAMENTAS: use APENAS as ferramentas disponiveis para listar/ler/criar/editar/renomear/excluir arquivos. "
+                + "REGRA DE FERRAMENTAS: use APENAS as ferramentas disponiveis para navegar, ler e alterar o projeto. "
+                + "Principais: list_dir (listar), view_file (ler), grep_search (buscar), write_to_file (criar/sobrescrever), "
+                + "str_replace (editar trecho), create_dir (criar pasta), rename_file, move_file e delete_file. "
                 + "Se o usuario pedir para criar/atualizar/editar um arquivo, use a ferramenta de escrita apropriada e informe o caminho. "
+                + "Ao concluir a tarefa, entregue a resposta final em texto; nao chame ferramentas desnecessariamente. "
                 + "NUNCA escreva chamadas de ferramenta ou JSON bruto na resposta ao usuario. "
                 + "A resposta final deve ser sempre texto/markdown em portugues do Brasil.";
         result.add(message("system", system));

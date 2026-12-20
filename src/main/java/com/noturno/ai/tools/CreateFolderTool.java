@@ -4,7 +4,9 @@ import com.noturno.service.ChangeProposalService;
 import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Component
@@ -18,10 +20,16 @@ public class CreateFolderTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "criar_pasta"; }
+    @Override public String getName() { return "create_dir"; }
+
+    @Override public List<String> getAliases() {
+        return Arrays.asList("criar_pasta", "create_folder", "mkdir");
+    }
 
     @Override public String getDescription() {
-        return "Cria uma pasta (e todas as pastas-pai) dentro do workspace.";
+        return "Cria uma pasta (e todas as pastas-pai necessarias) dentro do workspace. "
+                + "Use quando precisar de um novo diretorio antes de gravar arquivos nele. "
+                + "Informe em 'path' o caminho da pasta relativo ao workspace.";
     }
 
     @Override public Map<String, Object> getSchema() {

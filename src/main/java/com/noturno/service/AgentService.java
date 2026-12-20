@@ -38,6 +38,7 @@ public class AgentService {
         default void fileChanged(String path) {}
         default void approvalRequired(String proposalId, String path) {}
         default void testResult(String summary) {}
+        default void todo(String text) {}
     }
 
     private final OllamaService ollamaService;
@@ -80,6 +81,7 @@ public class AgentService {
             exec.setCurrentPath(request.getCurrentPath());
             exec.setCurrentContent(request.getCurrentContent());
             exec.setSelection(request.getSelection());
+            exec.setMode(request.getMode());
             exec.setSystem(buildAgentSystem(request.getSystem(), plan));
 
             final List<String> proposals = new ArrayList<String>();
@@ -93,6 +95,7 @@ public class AgentService {
                     sink.approvalRequired(proposalId, path);
                 }
                 @Override public void testResult(String summary) { sink.testResult(summary); }
+                @Override public void todo(String text) { sink.todo(text); }
             };
             String answer = ollamaService.runAgentTask(exec,
                     sink::token,

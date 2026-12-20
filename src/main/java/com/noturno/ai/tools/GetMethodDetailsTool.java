@@ -29,8 +29,9 @@ public class GetMethodDetailsTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Detalha métodos por nome (assinatura, retorno, parâmetros, arquivo e linha). "
-                + "Informe 'classe' junto com 'nome' para restringir a busca.";
+        return "Detalha metodos pelo nome, exibindo assinatura, retorno, parametros, arquivo e linha. "
+                + "Combine classe com nome para restringir a busca. Use para inspecionar um metodo antes "
+                + "de altera-lo.";
     }
 
     @Override public Map<String, Object> getSchema() {

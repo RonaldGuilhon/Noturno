@@ -34,8 +34,8 @@ public class GetClassDependenciesTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Mostra as dependências de uma classe (imports, extends, implements e chamadas de método), "
-                + "com base no índice do projeto. Use para avaliar o impacto de alterações.";
+        return "Lista as dependencias de uma classe (imports, extends, implements e chamadas de metodo). "
+                + "Use para avaliar o impacto de alteracoes em um tipo. Baseia-se no indice do projeto.";
     }
 
     @Override public Map<String, Object> getSchema() {

@@ -33,7 +33,8 @@ public class GitCreateBranchTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Cria uma branch no repositorio do workspace (e opcionalmente entra nela). "
+        return "Cria uma branch Git no repositorio do workspace com o nome informado em 'nome'. "
+                + "Por padrao tambem faz checkout (entra na nova branch); use 'checkout=false' para apenas cria-la. "
                 + "Exige autorizacao do usuario.";
     }
 

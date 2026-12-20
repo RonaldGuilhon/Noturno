@@ -4,6 +4,7 @@ import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,14 +20,16 @@ public class ReadFileTool implements AgentTool {
         this.workspaceService = workspaceService;
     }
 
-    @Override public String getName() { return "ler_arquivo"; }
+    @Override public String getName() { return "view_file"; }
+
+    @Override public List<String> getAliases() {
+        return Arrays.asList("ler_arquivo", "read_file", "cat");
+    }
 
     @Override public String getDescription() {
-        return "Le o conteudo de um arquivo do workspace para analisar implementacoes, metodos, atributos, "
-                + "configuracoes e dependencias. Use em classes Java, interfaces, Managed Beans, DAOs, entidades, "
-                + "services, XHTML, XML, properties, scripts e outros arquivos de texto. "
-                + "Aceita 'path' relativo ao workspace e, opcionalmente, 'start_line' e 'end_line' para ler "
-                + "arquivos grandes por intervalos. Tambem localiza arquivos pelo nome quando ha uma unica correspondencia.";
+        return "Le o conteudo de um arquivo do workspace para analisar implementacoes, metodos, atributos e configs. "
+                + "Use em classes Java, interfaces, Managed Beans, DAOs, entidades, services, XHTML, XML e properties. "
+                + "Aceita 'path' relativo ao workspace e, opcionalmente, 'start_line' e 'end_line' para ler arquivos grandes por intervalos.";
     }
 
     @Override public Map<String, Object> getSchema() {

@@ -4,7 +4,7 @@ import com.noturno.service.ChangeProposalService;
 import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Component;
 
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,14 +20,16 @@ public class TrashItemTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "mover_para_lixeira"; }
+    @Override public String getName() { return "delete_file"; }
 
     @Override public List<String> getAliases() {
-        return Collections.singletonList("excluir_arquivo");
+        return Arrays.asList("mover_para_lixeira", "excluir_arquivo", "remove_file");
     }
 
     @Override public String getDescription() {
-        return "Move um arquivo ou pasta para a lixeira do Noturno (recuperavel).";
+        return "Move um arquivo ou pasta do workspace para a lixeira do Noturno, de forma recuperavel. "
+                + "Use para remover itens quando nao forem mais necessarios. "
+                + "Informe em 'path' o caminho relativo ao workspace do item a remover.";
     }
 
     @Override public Map<String, Object> getSchema() {

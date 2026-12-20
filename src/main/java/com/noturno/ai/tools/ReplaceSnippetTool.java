@@ -4,7 +4,9 @@ import com.noturno.model.FileRequest;
 import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 @Component
@@ -20,10 +22,16 @@ public class ReplaceSnippetTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "substituir_trecho"; }
+    @Override public String getName() { return "str_replace"; }
+
+    @Override public List<String> getAliases() {
+        return Arrays.asList("substituir_trecho", "replace_in_file", "edit_file");
+    }
 
     @Override public String getDescription() {
-        return "Substitui um trecho especifico de codigo dentro de um arquivo, sem precisar reescrever o arquivo todo.";
+        return "Substitui um trecho exato de codigo dentro de um arquivo do workspace, sem precisar reescrever o arquivo todo. "
+                + "Use para edicoes pontuais quando voce conhece o texto exato a trocar. "
+                + "O trecho 'antigo' deve incluir espacos e quebras de linha exatamente como aparecem no arquivo.";
     }
 
     @Override public Map<String, Object> getSchema() {
@@ -45,7 +53,7 @@ public class ReplaceSnippetTool implements AgentTool {
         }
         String current = workspaceService.readFile(path);
         if (!current.contains(oldText)) {
-            return "Trecho nao encontrado em '" + path + "'. Use ler_arquivo para ver o conteudo atual.";
+            return "Trecho nao encontrado em '" + path + "'. Use view_file para ver o conteudo atual.";
         }
         String updated = current.replace(oldText, newText);
         if (updated.length() > MAX_WRITE_CHARS) {

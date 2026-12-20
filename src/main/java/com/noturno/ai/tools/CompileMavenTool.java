@@ -24,15 +24,15 @@ public class CompileMavenTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "compilar_maven"; }
+    @Override public String getName() { return "compile_maven"; }
 
     @Override public List<String> getAliases() {
-        return Arrays.asList("compilar", "build_maven");
+        return Arrays.asList("compilar_maven", "compilar", "build_maven");
     }
 
     @Override public String getDescription() {
-        return "Compila o projeto com Maven. 'goal' pode ser compile (padrao), package ou test-compile. "
-                + "Sucesso = exit code 0; em caso de erro de compilacao, a saida mostra o problema.";
+        return "Compila o projeto com Maven. O parametro 'goal' aceita compile (padrao), package ou test-compile. "
+                + "Retorna a saida curta e o codigo de saida (0 = sucesso); em caso de erro de compilacao, a saida mostra o problema.";
     }
 
     @Override public Map<String, Object> getSchema() {

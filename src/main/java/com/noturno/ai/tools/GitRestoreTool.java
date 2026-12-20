@@ -33,8 +33,8 @@ public class GitRestoreTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Descarta as alteracoes locais de um arquivo, restaurando-o para o ultimo commit. "
-                + "Acao destrutiva: exige autorizacao do usuario.";
+        return "Restaura um arquivo do workspace para o estado do ultimo commit, descartando as alteracoes locais "
+                + "nao commitadas (git checkout -- <caminho>). Acao destrutiva: exige autorizacao do usuario.";
     }
 
     @Override public Map<String, Object> getSchema() {

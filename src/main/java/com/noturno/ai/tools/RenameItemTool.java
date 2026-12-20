@@ -5,7 +5,7 @@ import com.noturno.service.ChangeProposalService;
 import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Component;
 
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -21,14 +21,16 @@ public class RenameItemTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "renomear_item"; }
+    @Override public String getName() { return "rename_file"; }
 
     @Override public List<String> getAliases() {
-        return Collections.singletonList("renomear_arquivo");
+        return Arrays.asList("renomear_item", "renomear_arquivo", "rename");
     }
 
     @Override public String getDescription() {
-        return "Renomeia ou move um arquivo/pasta dentro do workspace.";
+        return "Renomeia ou move um arquivo ou pasta dentro do workspace. "
+                + "Use quando precisar mudar o nome ou o caminho de um item existente. "
+                + "Informe o caminho atual em 'oldPath' e o novo nome/caminho em 'newPath'.";
     }
 
     @Override public Map<String, Object> getSchema() {

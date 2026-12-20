@@ -93,6 +93,7 @@ public class AgentController {
                     send(emitter, "approval_required", proposalId);
                 }
                 @Override public void testResult(String summary) { send(emitter, "test_result", summary); }
+                @Override public void todo(String text) { send(emitter, "todo", text); }
                 @Override public void done(String finalAnswer) {
                     send(emitter, "done", finalAnswer);
                     try { emitter.complete(); } catch (Exception ignored) {}

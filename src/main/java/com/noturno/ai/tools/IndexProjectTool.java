@@ -28,8 +28,9 @@ public class IndexProjectTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Analisa e indexa o projeto (classes, métodos, imports, dependências) para as consultas "
-                + "de símbolos. Use 'completo=true' para forcar a reanálise de todos os arquivos.";
+        return "Analisa e indexa o projeto (classes, metodos, imports e dependencias) para habilitar as "
+                + "consultas de simbolos. Use quando o indice estiver desatualizado ou ao iniciar uma "
+                + "investigacao. Defina completo=true para reanalisar todos os arquivos.";
     }
 
     @Override public Map<String, Object> getSchema() {

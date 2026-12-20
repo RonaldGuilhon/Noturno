@@ -57,7 +57,7 @@ class ToolPathResolutionTest {
 
         assertNull(r.path);
         assertTrue(r.error.contains("nao encontrado"));
-        assertTrue(r.error.contains("listar_arquivos"));
+        assertTrue(r.error.contains("list_dir"));
     }
 
     @Test

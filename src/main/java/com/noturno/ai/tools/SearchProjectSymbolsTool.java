@@ -23,15 +23,16 @@ public class SearchProjectSymbolsTool implements AgentTool {
         this.intelligence = intelligence;
     }
 
-    @Override public String getName() { return "search_project_symbols"; }
+    @Override public String getName() { return "search_symbols"; }
 
     @Override public List<String> getAliases() {
-        return Arrays.asList("buscar_simbolos_projeto", "consultar_simbolos");
+        return Arrays.asList("search_project_symbols", "buscar_simbolos_projeto", "consultar_simbolos");
     }
 
     @Override public String getDescription() {
-        return "Pesquisa classes, métodos e campos no índice do projeto. Retorna arquivo e linha. "
-                + "Use para descobrir onde um símbolo está definido antes de editar.";
+        return "Busca classes, metodos e campos no indice do projeto e retorna arquivo e linha de origem. "
+                + "Use para localizar onde um simbolo esta definido antes de editar. Aceita nome exato ou "
+                + "parte do nome.";
     }
 
     @Override public Map<String, Object> getSchema() {

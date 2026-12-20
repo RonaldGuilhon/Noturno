@@ -33,8 +33,9 @@ public class GitCommitTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Cria um commit no repositorio do workspace com a mensagem informada. "
-                + "Exige autorizacao do usuario. Use antes de commitar para revisar o git status.";
+        return "Cria um commit Git no repositorio do workspace com a mensagem informada em 'mensagem'. "
+                + "Por padrao commita os arquivos rastreados e modificados; use 'todos=false' para commitar apenas o que estiver na staging area. "
+                + "Exige autorizacao do usuario.";
     }
 
     @Override public Map<String, Object> getSchema() {

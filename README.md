@@ -86,18 +86,37 @@ noturno/
 
 ## Ferramentas disponíveis para a IA
 
-| Ferramenta | Categoria | Aprovação* | O que faz |
-|---|---|---|---|
-| `listar_arquivos` | leitura | não | Lista arquivos/pastas do workspace |
-| `ler_arquivo` | leitura | não | Lê um arquivo do workspace |
-| `buscar_no_workspace` | leitura | não | Busca termo e retorna `arquivo:linha:trecho` |
-| `abrir_no_editor` | leitura/UI | não | Abre o arquivo no editor da IDE |
-| `criar_arquivo` | escrita | sim | Cria arquivo (e pastas-pai) |
-| `editar_arquivo` / `escrever_arquivo` | escrita | sim | Substitui o conteúdo de um arquivo |
-| `substituir_trecho` | escrita | sim | Substitui um trecho exato |
-| `criar_pasta` | escrita | sim | Cria diretório |
-| `renomear_item` | escrita | sim | Renomeia/move arquivo ou pasta |
-| `mover_para_lixeira` | escrita | sim | Remove de forma recuperável |
+Os nomes seguem o padrão do TRAE (em inglês); cada ferramenta também aceita aliases em português.
+
+| Ferramenta | Aliases (pt) | Categoria | Aprovação* | O que faz |
+|---|---|---|---|---|
+| `list_dir` | `listar_arquivos`, `ls` | leitura | não | Lista arquivos/pastas do workspace |
+| `view_file` | `ler_arquivo`, `cat` | leitura | não | Lê um arquivo do workspace |
+| `grep_search` | `buscar_no_workspace`, `grep` | leitura | não | Busca termo e retorna `arquivo:linha:trecho` |
+| `find_symbol` | `encontrar_simbolo` | leitura | não | Localiza um símbolo no projeto |
+| `open_file` | `abrir_no_editor` | leitura/UI | não | Abre o arquivo no editor da IDE |
+| `write_to_file` | `criar_arquivo`, `editar_arquivo`, `escrever_arquivo` | escrita | sim | Cria/sobrescreve arquivo (e pastas-pai) |
+| `str_replace` | `substituir_trecho` | escrita | sim | Substitui um trecho exato |
+| `create_dir` | `criar_pasta` | escrita | sim | Cria diretório |
+| `rename_file` | `renomear_item` | escrita | sim | Renomeia arquivo ou pasta |
+| `move_file` | `mover_arquivo` | escrita | sim | Move arquivo/pasta |
+| `delete_file` | `mover_para_lixeira`, `excluir_arquivo` | escrita | sim | Remove de forma recuperável |
+| `run_command` | `executar_comando` | execução | sim | Executa um comando de terminal permitido |
+| `compile_maven` | `compilar_maven` | build | sim | Compila o projeto via Maven |
+| `run_tests` | `rodar_testes` | build | sim | Executa os testes via Maven |
+| `read_lints` | `read_build_errors` | build | não | Lê erros de compilação/diagnóstico |
+| `git` | `git_status` | git | não | Consulta status/diff/log do repositório |
+| `git_commit` | `commitar` | git | sim | Cria um commit |
+| `index_project` | `indexar_projeto` | inteligência | não | Indexa o projeto para análise |
+| `search_symbols` | `buscar_simbolos_projeto` | inteligência | não | Consulta símbolos do índice |
+| `get_class_structure` | `estrutura_classe` | inteligência | não | Mostra a estrutura de uma classe |
+| `get_method_details` | `detalhes_metodo` | inteligência | não | Detalha um método |
+| `get_method_references` | `referencias_metodo` | inteligência | não | Lista usos de um método |
+| `get_class_dependencies` | `dependencias_classe` | inteligência | não | Lista dependências de uma classe |
+| `web_search` | `pesquisar_web` | web | não | Pesquisa na web |
+| `web_fetch` | `buscar_url` | web | não | Busca e extrai o conteúdo de uma URL |
+| `todo_write` | `escrever_todos` | agente | não | Registra a lista de tarefas do agente |
+| `attempt_completion` | `concluir_tarefa` | agente | não | Declara a tarefa concluída e entrega o resultado final |
 
 \* Com `ide.llm.tools.require-approval=true`, ferramentas de escrita viram propostas pendentes de aprovação. Sem isso, executam direto (comportamento padrão atual).
 

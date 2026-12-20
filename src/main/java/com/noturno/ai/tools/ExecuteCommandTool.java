@@ -27,16 +27,17 @@ public class ExecuteCommandTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "executar_comando"; }
+    @Override public String getName() { return "run_command"; }
 
     @Override public List<String> getAliases() {
-        return Arrays.asList("rodar_comando", "terminal");
+        return Arrays.asList("executar_comando", "rodar_comando", "terminal");
     }
 
     @Override public String getDescription() {
-        return "Executa um comando de terminal permitido (mvn, git, java, node, python, ls, cat...) "
+        return "Executa um unico comando de terminal permitido (mvn, git, java, node, python, ls, cat...) "
                 + "dentro do workspace e retorna a saida e o codigo de saida (0 = sucesso). "
-                + "Comandos destrutivos e encadeamento de shell sao bloqueados pela politica de seguranca.";
+                + "Comandos destrutivos e encadeamento com operadores de shell sao bloqueados pela politica de seguranca; "
+                + "use 'command' para o comando, 'cwd' para o diretorio e 'timeout' (padrao 60s, maximo 600s).";
     }
 
     @Override public Map<String, Object> getSchema() {

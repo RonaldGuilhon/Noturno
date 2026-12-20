@@ -30,15 +30,16 @@ public class ReadBuildErrorsTool implements AgentTool {
         this.approval = approval;
     }
 
-    @Override public String getName() { return "read_build_errors"; }
+    @Override public String getName() { return "read_lints"; }
 
     @Override public List<String> getAliases() {
-        return Arrays.asList("ler_erros_build", "erros_compilacao");
+        return Arrays.asList("read_build_errors", "ler_erros_build", "erros_compilacao", "diagnostics");
     }
 
     @Override public String getDescription() {
-        return "Compila o projeto (mvn test-compile) e devolve somente os erros de compilacao "
-                + "em formato 'Arquivo.java:[linha,coluna] mensagem'. Exige autorizacao do usuario.";
+        return "Retorna os diagnostics do ultimo build: compila o projeto (mvn test-compile) e devolve somente "
+                + "os erros de compilacao e lint em formato 'Arquivo.java:[linha,coluna] mensagem', sem a saida completa do Maven. "
+                + "Exige autorizacao do usuario.";
     }
 
     @Override public Map<String, Object> getSchema() {
