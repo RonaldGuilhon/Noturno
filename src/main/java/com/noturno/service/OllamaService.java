@@ -61,24 +61,27 @@ public class OllamaService {
     private final ToolExecutor toolExecutor;
     private final ContextWindowManager contextWindowManager;
     private final ProjectMemoryService projectMemoryService;
+    private final ProjectRulesService projectRulesService;
     private final ObjectMapper mapper = new ObjectMapper();
 
     /** Construtor usado por testes (sem investigacao automatica nem Spring). */
     public OllamaService(OllamaConfig config) {
-        this(config, null, new OllamaClient(config), null, new ContextWindowManager(), null);
+        this(config, null, new OllamaClient(config), null, new ContextWindowManager(), null, null);
     }
 
     @Autowired
     public OllamaService(OllamaConfig config, WorkspaceInvestigationService investigation,
                          OllamaClient ollamaClient, ToolExecutor toolExecutor,
                          ContextWindowManager contextWindowManager,
-                         ProjectMemoryService projectMemoryService) {
+                         ProjectMemoryService projectMemoryService,
+                         ProjectRulesService projectRulesService) {
         this.config = config;
         this.investigation = investigation;
         this.ollamaClient = ollamaClient;
         this.toolExecutor = toolExecutor;
         this.contextWindowManager = contextWindowManager;
         this.projectMemoryService = projectMemoryService;
+        this.projectRulesService = projectRulesService;
     }
 
     public boolean isAvailable() {
@@ -914,6 +917,32 @@ public class OllamaService {
         return t.toLowerCase(Locale.ROOT);
     }
 
+    /** Nome do projeto aberto = ultimo segmento da pasta do workspace (ex.: C:\...\MeuProjeto -> MeuProjeto). */
+    private static String projectNameFromRoot(String root) {
+        if (root == null) return "";
+        String r = root.replace('\\', '/');
+        while (r.endsWith("/")) r = r.substring(0, r.length() - 1);
+        int i = r.lastIndexOf('/');
+        String name = i >= 0 ? r.substring(i + 1) : r;
+        return name == null ? "" : name.trim();
+    }
+
+    /**
+     * Bloco de identidade do projeto, colocado no inicio do prompt para ancorar a resposta.
+     * Quando o caminho do workspace e conhecido, declara o nome real do projeto e proibe
+     * que o modelo invente um nome. Retorna "" quando nao ha caminho informado.
+     */
+    private static String buildProjectIdentity(ChatRequest request) {
+        if (request == null) return "";
+        String root = request.getWorkspaceRoot();
+        String name = projectNameFromRoot(root);
+        if (name.isEmpty()) return "";
+        return "PROJETO ABERTO NA IDE: \"" + name + "\" (pasta " + root + "). "
+                + "Se o usuario perguntar o nome do projeto, responda exatamente \"" + name + "\". "
+                + "NUNCA invente nomes de projeto, pastas, arquivos ou valores: use apenas o que estiver "
+                + "neste contexto; se a informacao nao estiver presente, diga que nao sabe.\n\n";
+    }
+
     private List<Map<String, Object>> buildOllamaMessages(ChatRequest request) {
         List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
 
@@ -925,7 +954,17 @@ public class OllamaService {
                 + "mesmo que a pergunta, o codigo, logs ou trechos estejam em ingles. "
                 + "NUNCA responda em ingles. "
                 + "Mantenha em ingles apenas identificadores, nomes de arquivos, comandos e literais de codigo.\n\n";
-        system = languageRule + system;
+        // Identidade do projeto no TOPO ABSOLUTO do prompt: modelos pequenos tendem a
+        // inventar o nome do projeto quando ele so aparece no meio do contexto.
+        String identityRule = buildProjectIdentity(request);
+        // Visao geral automatica do projeto (nome, raiz, estrutura de topo, tecnologia):
+        // como o TRAE, o modelo sempre sabe qual workspace esta aberto, mesmo sem arquivo no editor.
+        StringBuilder overview = new StringBuilder();
+        if (investigation != null) {
+            String ov = investigation.projectOverview();
+            if (ov != null && !ov.trim().isEmpty()) overview.append(ov).append("\n\n");
+        }
+        system = identityRule + overview.toString() + languageRule + system;
 
         // Investigacao autonoma: le arquivos relacionados ao aberto ANTES de chamar o modelo.
         if (investigation != null) {
@@ -941,6 +980,14 @@ public class OllamaService {
             String memory = projectMemoryService.buildMemoryContext();
             if (memory != null && !memory.trim().isEmpty()) {
                 system = system + "\n\n" + memory;
+            }
+        }
+
+        // Regras do projeto (.noturno/rules): prioridade sobre preferencias gerais do modelo.
+        if (projectRulesService != null) {
+            String rules = projectRulesService.buildRulesContext();
+            if (rules != null && !rules.trim().isEmpty()) {
+                system = system + "\n\n" + rules;
             }
         }
 

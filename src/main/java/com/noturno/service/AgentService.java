@@ -82,6 +82,7 @@ public class AgentService {
             exec.setCurrentContent(request.getCurrentContent());
             exec.setSelection(request.getSelection());
             exec.setMode(request.getMode());
+            exec.setWorkspaceRoot(request.getWorkspaceRoot());
             exec.setSystem(buildAgentSystem(request.getSystem(), plan));
 
             final List<String> proposals = new ArrayList<String>();

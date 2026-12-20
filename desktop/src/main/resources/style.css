@@ -546,6 +546,16 @@
 }
 .chat-empty-title { -fx-text-fill: #f0f2f5; -fx-font-size: 15px; -fx-font-weight: 800; }
 .chat-empty-sub { -fx-text-fill: -c-fg-dim; -fx-font-size: 11px; }
+.chat-empty-project {
+    -fx-text-fill: -c-accent-hi;
+    -fx-font-size: 11px;
+    -fx-font-weight: bold;
+    -fx-background-color: rgba(245,200,76,0.10);
+    -fx-background-radius: 10;
+    -fx-border-color: rgba(245,200,76,0.25);
+    -fx-border-radius: 10;
+    -fx-padding: 3 10 3 10;
+}
 
 .msg {
     -fx-padding: 10 6 10 6;

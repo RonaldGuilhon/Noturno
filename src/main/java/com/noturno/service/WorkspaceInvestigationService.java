@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -62,6 +63,64 @@ public class WorkspaceInvestigationService {
                                          ProjectContextSearchService contextSearch) {
         this.workspaceService = workspaceService;
         this.contextSearch = contextSearch;
+    }
+
+    /**
+     * Leitura automatica e compacta do projeto: nome, raiz, estrutura de topo e tecnologia
+     * detectada. Entra sempre no contexto, como o TRAE faz ao abrir um workspace. Retorna ""
+     * quando o workspace estiver vazio.
+     */
+    public String projectOverview() {
+        List<WorkspaceItem> all;
+        try {
+            all = workspaceService.listWorkspace();
+        } catch (Exception e) {
+            return "";
+        }
+        if (all == null || all.isEmpty()) return "";
+
+        String root = String.valueOf(workspaceService.getWorkspaceRoot()).replace('\\', '/');
+        String name = root;
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) name = name.substring(slash + 1);
+
+        TreeSet<String> top = new TreeSet<String>();
+        int total = 0;
+        boolean maven = false, gradle = false, node = false, python = false, dotnet = false, go = false;
+        for (WorkspaceItem it : all) {
+            if (it == null || it.getPath() == null) continue;
+            String p = it.getPath().replace('\\', '/');
+            if (p.isEmpty()) continue;
+            total++;
+            int s = p.indexOf('/');
+            if (top.size() < 40) top.add(s < 0 ? p : p.substring(0, s) + "/");
+
+            String base = p.substring(p.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            if (base.equals("pom.xml")) maven = true;
+            else if (base.equals("build.gradle") || base.equals("build.gradle.kts")) gradle = true;
+            else if (base.equals("package.json")) node = true;
+            else if (base.equals("requirements.txt") || base.equals("pyproject.toml")) python = true;
+            else if (base.endsWith(".csproj") || base.endsWith(".sln")) dotnet = true;
+            else if (base.equals("go.mod")) go = true;
+        }
+
+        List<String> tech = new ArrayList<String>();
+        if (maven) tech.add("Maven (Java)");
+        if (gradle) tech.add("Gradle (Java)");
+        if (node) tech.add("Node.js");
+        if (python) tech.add("Python");
+        if (dotnet) tech.add(".NET");
+        if (go) tech.add("Go");
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("=== VISAO GERAL DO PROJETO (leitura automatica do workspace) ===\n");
+        sb.append("Nome do projeto: ").append(name).append("\n");
+        sb.append("Pasta raiz: ").append(root).append("\n");
+        sb.append("Itens no topo: ").append(String.join(", ", top)).append("\n");
+        sb.append("Total de arquivos/pastas: ").append(total).append("\n");
+        if (!tech.isEmpty()) sb.append("Tecnologia detectada: ").append(String.join(", ", tech)).append("\n");
+        sb.append("Baseie respostas sobre o projeto/workspace nestes dados reais; nao invente estrutura ou nomes.\n");
+        return sb.toString();
     }
 
     /** Monta o bloco de contexto com arquivos relacionados. Retorna "" se nada util for encontrado. */

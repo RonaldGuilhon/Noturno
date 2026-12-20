@@ -64,7 +64,7 @@ class OllamaAgentLoopTest {
         };
         ToolExecutor executor = new ToolExecutor(new ToolRegistry(Arrays.asList(tool)));
         OllamaService service = new OllamaService(new OllamaConfig(), null, client, executor,
-                new ContextWindowManager(), null);
+                new ContextWindowManager(), null, null);
 
         List<Map<String, Object>> repeating =
                 Arrays.asList(toolCall("1", "listar_arquivos", new HashMap<String, Object>()));

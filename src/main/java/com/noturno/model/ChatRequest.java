@@ -30,6 +30,12 @@ public class ChatRequest {
      */
     private String mode;
 
+    /**
+     * Caminho raiz da pasta do projeto aberto na IDE. Usado para derivar o nome
+     * real do projeto (ultimo segmento da pasta) e ancorar a resposta.
+     */
+    private String workspaceRoot;
+
     public ChatRequest() {}
 
     public String getPrompt() { return prompt; }
@@ -55,4 +61,7 @@ public class ChatRequest {
 
     public String getMode() { return mode; }
     public void setMode(String mode) { this.mode = mode; }
+
+    public String getWorkspaceRoot() { return workspaceRoot; }
+    public void setWorkspaceRoot(String workspaceRoot) { this.workspaceRoot = workspaceRoot; }
 }

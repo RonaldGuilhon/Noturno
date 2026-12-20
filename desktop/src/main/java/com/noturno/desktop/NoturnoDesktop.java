@@ -146,7 +146,8 @@ public class NoturnoDesktop extends Application {
             "N\u00c3O invente nomes de m\u00e9todos. Bot\u00f5es que usam apenas outcome/f:param fazem navega\u00e7\u00e3o e N\u00c3O chamam m\u00e9todo: diga isso explicitamente. " +
             "Quando citar arquivos, classes, m\u00e9todos ou trechos do projeto, use links markdown clic\u00e1veis no formato [nome](caminho/arquivo.ext#Llinha) quando souber a linha, ou [nome](caminho/arquivo.ext) quando n\u00e3o souber. " +
             "REGRA CR\u00cdTICA: NUNCA afirme ter criado, editado, implementado ou alterado algo sem ter executado de fato a ferramenta correspondente (write_to_file, str_replace, etc.). Relate apenas o que foi realmente executado; se nada foi alterado, diga isso explicitamente. " +
-            "Se o arquivo estiver vazio ou o contexto n\u00e3o contiver a informa\u00e7\u00e3o, diga isso explicitamente.";
+            "Se o arquivo estiver vazio ou o contexto n\u00e3o contiver a informa\u00e7\u00e3o, diga isso explicitamente. " +
+            "REGRA DE IDENTIDADE DO PROJETO: o nome do projeto aparece em 'Nome do projeto' no CONTEXTO DO PROJETO (derivado do nome da pasta do workspace). Quando o usu\u00e1rio perguntar o nome do projeto, responda EXATAMENTE esse valor. NUNCA invente nomes de projeto, pastas, arquivos ou valores que n\u00e3o estejam no contexto; se a informa\u00e7\u00e3o n\u00e3o existir, diga que n\u00e3o sabe em vez de chutar.";
 
     private TextField apiBaseField;
     private PasswordField apiKeyField;
@@ -3154,6 +3155,7 @@ public class NoturnoDesktop extends Application {
                 currentWorkspaceRoot = root;
                 if (workspaceLabel != null) workspaceLabel.setText(root);
                 if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
+                updateProjectTitle();
             }
         }, err -> log("[workspace-root] " + err.getMessage()));
     }
@@ -3197,6 +3199,7 @@ public class NoturnoDesktop extends Application {
             currentWorkspaceRoot = root;
             if (workspaceLabel != null) workspaceLabel.setText(root);
             if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
+            updateProjectTitle();
             saveRecent(root);
             // reset terminal cwd to new workspace (best effort)
             terminalCwd = root;
@@ -3445,6 +3448,7 @@ public class NoturnoDesktop extends Application {
                 terminalCwd = currentWorkspaceRoot;
                 if (workspaceLabel != null) workspaceLabel.setText(currentWorkspaceRoot);
                 if (workspaceFooterLabel != null) workspaceFooterLabel.setText(currentWorkspaceRoot);
+                updateProjectTitle();
             }
             startTerminalShell();
             refreshWorkspace();
@@ -3551,6 +3555,7 @@ public class NoturnoDesktop extends Application {
             String wr = getCurrentWorkspaceRootCached();
             if (wr != null && !wr.isEmpty() && workspaceLabel != null) workspaceLabel.setText(wr);
             if (wr != null && !wr.isEmpty() && workspaceFooterLabel != null) workspaceFooterLabel.setText(wr);
+            updateProjectTitle();
             workspaceRefreshInFlight = false;
         }, err -> {
             workspaceRefreshInFlight = false;
@@ -4105,6 +4110,7 @@ public class NoturnoDesktop extends Application {
                         + "\"currentPath\":" + jsonQuote(currentPath) + ","
                         + "\"currentContent\":" + jsonQuote(currentContent) + ","
                         + "\"selection\":" + jsonQuote(selected) + ","
+                        + "\"workspaceRoot\":" + jsonQuote(rootCached) + ","
                         + "\"mode\":" + jsonQuote(mode)
                         + "}";
 
@@ -4372,6 +4378,24 @@ public class NoturnoDesktop extends Application {
         return commands;
     }
 
+    /** Nome do projeto = ultimo segmento da pasta do workspace (ex.: C:\...\MeuProjeto -> MeuProjeto). */
+    private String projectName(String root) {
+        if (root == null) return "";
+        String r = root.replace('\\', '/');
+        while (r.endsWith("/")) r = r.substring(0, r.length() - 1);
+        int i = r.lastIndexOf('/');
+        String name = i >= 0 ? r.substring(i + 1) : r;
+        return name == null ? "" : name.trim();
+    }
+
+    /** Reflete o nome do projeto aberto no titulo da janela (estilo TRAE). */
+    private void updateProjectTitle() {
+        Stage st = primaryStage();
+        if (st == null) return;
+        String pname = projectName(currentWorkspaceRoot);
+        st.setTitle(pname.isEmpty() ? "Noturno IDE" : "Noturno IDE \u2014 " + pname);
+    }
+
     private String buildWorkspaceContext(String base, String key, String rootCached, String currentPath, String currentContent, String selected, boolean includeWorkspace) {
         StringBuilder ctx = new StringBuilder();
         ctx.append("CONTEXTO DO PROJETO (IDE Noturno)\n");
@@ -4382,6 +4406,8 @@ public class NoturnoDesktop extends Application {
             if (r != null && !r.isEmpty()) root = r;
         } catch (Exception ignored) {}
         if (root != null && !root.isEmpty()) {
+            String name = projectName(root);
+            if (!name.isEmpty()) ctx.append("Nome do projeto: ").append(name).append("\n");
             ctx.append("Pasta do workspace: ").append(root).append("\n");
         } else {
             ctx.append("Pasta do workspace: (não informada)\n");
@@ -5735,7 +5761,14 @@ public class NoturnoDesktop extends Application {
                 suggestionChip("Documente este m\u00e9todo", "Crie documenta\u00e7\u00e3o t\u00e9cnica para o c\u00f3digo em contexto, explicando responsabilidades, par\u00e2metros e retorno.")
         );
 
-        box.getChildren().addAll(icon, title, sub, suggestions);
+        box.getChildren().addAll(icon, title);
+        String pname = projectName(currentWorkspaceRoot);
+        if (!pname.isEmpty()) {
+            Label project = new Label("Projeto: " + pname);
+            project.getStyleClass().add("chat-empty-project");
+            box.getChildren().add(project);
+        }
+        box.getChildren().addAll(sub, suggestions);
         return box;
     }
 
