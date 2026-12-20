@@ -71,4 +71,30 @@ class ToolPathResolutionTest {
         assertNull(r.error);
         assertEquals("WebContent/login.xhtml", r.path);
     }
+
+    @Test
+    void shouldRejectPathTraversalBeforeReading() throws Exception {
+        WorkspaceService ws = workspace("WebContent/login.xhtml");
+
+        ToolSupport.FileResolution r = ToolSupport.resolveExistingFile(ws, "../../segredo.txt");
+
+        assertNull(r.path);
+        assertNotNull(r.error);
+        assertTrue(r.error.contains("traversal"));
+        org.mockito.Mockito.verify(ws, org.mockito.Mockito.never())
+                .readFile(org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
+    void shouldRejectAbsolutePathBeforeReading() throws Exception {
+        WorkspaceService ws = workspace("WebContent/login.xhtml");
+
+        ToolSupport.FileResolution r = ToolSupport.resolveExistingFile(ws, "C:/Windows/win.ini");
+
+        assertNull(r.path);
+        assertNotNull(r.error);
+        assertTrue(r.error.contains("relativo"));
+        org.mockito.Mockito.verify(ws, org.mockito.Mockito.never())
+                .readFile(org.mockito.ArgumentMatchers.anyString());
+    }
 }

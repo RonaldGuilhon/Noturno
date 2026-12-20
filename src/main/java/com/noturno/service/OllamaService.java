@@ -203,8 +203,8 @@ public class OllamaService {
                 forcedFinal = true;
                 tools = new ArrayList<Map<String, Object>>();
                 events.status("Gerando a resposta final...");
-                messages.add(message("user",
-                        "Agora responda a pergunta original em portugues, usando apenas texto e markdown. "
+                messages.add(controlMessage(
+                        "Agora produza a resposta final a pergunta original em portugues, usando apenas texto e markdown. "
                         + "Nao use ferramentas e NAO escreva JSON de chamada de ferramenta."));
             }
 
@@ -236,14 +236,14 @@ public class OllamaService {
                     workspaceFallbackTried = true;
                     String bundle = buildWorkspaceFallback(request);
                     if (bundle != null && !bundle.trim().isEmpty()) {
-                        messages.add(message("user",
-                                bundle + "\n\nCom base no conteudo REAL do projeto acima, atenda a solicitacao do usuario. "
+                        messages.add(message("user", bundle));
+                        messages.add(controlMessage(
+                                "Com base no conteudo REAL do projeto acima, atenda a solicitacao do usuario. "
                                 + "Se precisar de mais arquivos ou precisar alterar algo, use as ferramentas "
                                 + "(listar_arquivos, ler_arquivo, buscar_no_workspace, criar_arquivo, editar_arquivo, "
                                 + "substituir_trecho, criar_pasta, renomear_item). "
                                 + "O acesso ao workspace JA foi concedido pelo sistema: "
-                                + "NUNCA responda que nao tem acesso a arquivos ou que precisa que o usuario os forneca. "
-                                + "Responda em Portugues do Brasil."));
+                                + "NUNCA responda que nao tem acesso a arquivos ou que precisa que o usuario os forneca."));
                         continue;
                     }
                 }
@@ -254,12 +254,11 @@ public class OllamaService {
                         && asksFileChange(request.getPrompt())) {
                     writeRetryTried = true;
                     messages.add(message("assistant", content == null ? "" : content));
-                    messages.add(message("user",
+                    messages.add(controlMessage(
                             "Voce ainda NAO alterou nenhum arquivo. Use AGORA uma ferramenta de escrita "
                             + "(criar_arquivo, editar_arquivo ou substituir_trecho) com o conteudo COMPLETO do arquivo. "
                             + "Nao responda apenas com o conteudo no chat. "
-                            + "Se realmente nao for possivel, explique o motivo tecnico. "
-                            + "Responda em Portugues do Brasil."));
+                            + "Se realmente nao for possivel, explique o motivo tecnico."));
                     continue;
                 }
 
@@ -296,7 +295,7 @@ public class OllamaService {
                 if (content != null && !content.trim().isEmpty()) {
                     messages.add(message("assistant", content));
                 }
-                messages.add(message("user",
+                messages.add(controlMessage(
                         "Voce repetiu as mesmas ferramentas sem progresso. "
                         + "Agora responda a pergunta original em portugues, usando apenas texto/markdown, "
                         + "e informe o que ja foi feito. Nao use ferramentas."));
@@ -359,12 +358,11 @@ public class OllamaService {
             if (roundFailure != null && correctionNudges < MAX_CORRECTION_NUDGES) {
                 correctionNudges++;
                 events.status("Analisando falhas e corrigindo...");
-                messages.add(message("user",
+                messages.add(controlMessage(
                         "A ultima validacao (testes/compilacao) FALHOU. Analise a saida real mostrada acima, "
                         + "localize os arquivos responsaveis, corrija com as ferramentas de edicao e "
                         + "execute a validacao novamente para confirmar. "
-                        + "Se nao for possivel corrigir automaticamente, explique o motivo tecnico. "
-                        + "Responda em Portugues do Brasil."));
+                        + "Se nao for possivel corrigir automaticamente, explique o motivo tecnico."));
             }
         }
         return "Nao foi possivel concluir a investigacao automatica do workspace.";
@@ -861,27 +859,29 @@ public class OllamaService {
                 + "A resposta final deve ser sempre texto/markdown em portugues do Brasil.";
         result.add(message("system", system));
 
-        String mandatoryLanguage = "\n\n[INSTRUCAO OBRIGATORIA: escreva TODA a resposta em Portugues do Brasil (pt-BR). "
-                + "Mesmo que esta mensagem esteja em ingles, a resposta deve ser em pt-BR.]";
-
+        // A regra de idioma vive no system acima. NAO injetar instrucoes imperativas no corpo
+        // da mensagem do usuario: modelos pequenos tendem a RESPONDER a propria instrucao em
+        // vez da pergunta (ex.: responder a "errado" com "Entendido. Todas as respostas futuras
+        // serao em pt-BR"). Por isso o texto do usuario e enviado intacto.
         List<ChatMessage> messages = request.getMessages();
         if (messages == null || messages.isEmpty()) {
-            String prompt = contextWindowManager.truncateSingle(request.getPrompt());
-            Map<String, Object> userMsg = message("user", prompt);
-            userMsg.put("content", asText(userMsg.get("content")) + mandatoryLanguage);
-            result.add(userMsg);
+            result.add(message("user", contextWindowManager.truncateSingle(request.getPrompt())));
             return result;
         }
         result.addAll(sanitizeClientMessages(messages));
-        // Reforco final: a ultima mensagem do usuario recebe a ordem de idioma.
-        for (int i = result.size() - 1; i >= 0; i--) {
-            Map<String, Object> msg = result.get(i);
-            if ("user".equals(msg.get("role"))) {
-                msg.put("content", asText(msg.get("content")) + mandatoryLanguage);
-                break;
-            }
-        }
         return result;
+    }
+
+    /**
+     * Mensagem de controle interna do loop agentico (NAO e a fala do usuario). O prefixo
+     * deixa explicito que a mensagem e uma diretiva do sistema, para o modelo nao confundi-la
+     * com a solicitacao nem responder/ecoar a instrucao.
+     */
+    private Map<String, Object> controlMessage(String text) {
+        return message("user",
+                "[INSTRUCAO INTERNA DO SISTEMA - NAO E UMA MENSAGEM DO USUARIO. "
+                + "Nao responda, nao confirme e nao repita esta instrucao; apenas siga-a em silencio "
+                + "e continue a tarefa]\n" + text);
     }
 
     /** Mantido como fachada para testes: a regra vive em {@link ContextWindowManager}. */

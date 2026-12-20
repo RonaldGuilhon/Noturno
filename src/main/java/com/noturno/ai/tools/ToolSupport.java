@@ -90,8 +90,9 @@ final class ToolSupport {
      */
     static FileResolution resolveExistingFile(WorkspaceService ws, String requested) {
         String normalized = requested == null ? "" : requested.replace('\\', '/').trim();
-        if (normalized.isEmpty()) {
-            return new FileResolution(null, Collections.<String>emptyList(), "Erro: 'path' e obrigatorio.");
+        String validationError = validateWorkspaceRelativePath(normalized);
+        if (validationError != null) {
+            return new FileResolution(null, Collections.<String>emptyList(), validationError);
         }
         try {
             ws.readFile(normalized);
@@ -115,7 +116,7 @@ final class ToolSupport {
 
         if (matches.isEmpty()) {
             return new FileResolution(null, Collections.<String>emptyList(),
-                    "Erro: arquivo '" + normalized + "' nao encontrado no workspace. "
+                    "ERRO: arquivo '" + normalized + "' nao encontrado no workspace. "
                             + "Use listar_arquivos ou buscar_no_workspace para descobrir o caminho.");
         }
         if (matches.size() > 1) {
@@ -123,9 +124,38 @@ final class ToolSupport {
                 @Override public int compare(String a, String b) { return a.compareToIgnoreCase(b); }
             });
             return new FileResolution(null, matches,
-                    "Erro: '" + normalized + "' e ambiguo. Candidatos: " + matches
+                    "ERRO: '" + normalized + "' e ambiguo. Candidatos: " + matches
                             + ". Repita com o caminho completo.");
         }
         return new FileResolution(matches.get(0), matches, null);
+    }
+
+    /**
+     * Validacao inicial de caminho relativo: bloqueia absolutos, traversal (..),
+     * drive/UNC e caracteres de controle antes de qualquer leitura no workspace.
+     * A validacao definitiva (symlink/fora da raiz) continua em WorkspaceService.readFile().
+     */
+    static String validateWorkspaceRelativePath(String path) {
+        if (path == null || path.trim().isEmpty()) {
+            return "ERRO: 'path' e obrigatorio.";
+        }
+        String p = path.replace('\\', '/').trim();
+        if (p.indexOf('\0') >= 0) {
+            return "ERRO: caminho contem caractere invalido.";
+        }
+        for (int i = 0; i < p.length(); i++) {
+            char c = p.charAt(i);
+            if (c < 32) return "ERRO: caminho contem caractere de controle.";
+        }
+        if (p.startsWith("/") || p.matches("(?i)^[A-Za-z]:.*")) {
+            return "ERRO: use um caminho relativo ao workspace (caminhos absolutos nao sao permitidos).";
+        }
+        String[] parts = p.split("/", -1);
+        for (String part : parts) {
+            if ("..".equals(part)) {
+                return "ERRO: path traversal detectado ('..' nao e permitido).";
+            }
+        }
+        return null;
     }
 }
