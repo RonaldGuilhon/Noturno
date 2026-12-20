@@ -196,6 +196,7 @@ public class OllamaService {
         List<Map<String, Object>> tools = toolsForMode(mode);
         boolean forcedFinal = false;
         boolean workspaceFallbackTried = false;
+        boolean finalNudgeTried = false;
         boolean writeRetryTried = false;
         boolean writeExecuted = false;
         String lastToolSignature = null;
@@ -264,7 +265,12 @@ public class OllamaService {
             if (toolCalls.isEmpty()) {
                 // Fallback: se o modelo recusou afirmando "nao ter acesso a arquivos" numa
                 // pergunta sobre o projeto, le o workspace e reenvia o conteudo real ao modelo.
-                if (!workspaceFallbackTried && !forcedFinal && shouldInjectWorkspaceFallback(request, content)) {
+                // IMPORTANTE: so faz sentido quando NENHUMA ferramenta foi usada ainda (o modelo
+                // recusou sem tentar ler). Depois que o modelo ja leu o workspace, reinjetar o
+                // bundle como nova mensagem do usuario faz o modelo responder AO BUNDLE em vez da
+                // pergunta (sintoma: "Estou pronto para ajudar... forneca sua solicitacao").
+                if (!workspaceFallbackTried && !forcedFinal && toolsUsed.isEmpty()
+                        && shouldInjectWorkspaceFallback(request, content)) {
                     workspaceFallbackTried = true;
                     String bundle = buildWorkspaceFallback(request);
                     if (bundle != null && !bundle.trim().isEmpty()) {
@@ -278,6 +284,20 @@ public class OllamaService {
                                 + "NUNCA responda que nao tem acesso a arquivos ou que precisa que o usuario os forneca."));
                         continue;
                     }
+                }
+
+                // Ferramentas ja rodaram, mas a rodada terminou sem texto util (vazia) ou com uma
+                // suposta recusa: pede UMA vez a resposta final em texto, sem reinjetar contexto.
+                boolean unusableText = content == null || content.trim().isEmpty()
+                        || looksLikeNoAccessRefusal(content);
+                if (unusableText && !forcedFinal && !toolsUsed.isEmpty() && !finalNudgeTried) {
+                    finalNudgeTried = true;
+                    messages.add(controlMessage(
+                            "Os resultados reais das ferramentas acima ja contem o que voce precisa. "
+                            + "Responda AGORA a pergunta original do usuario em texto/markdown, em portugues "
+                            + "do Brasil, usando esses resultados. Nao chame ferramentas e nao peca "
+                            + "informacoes adicionais ao usuario."));
+                    continue;
                 }
 
                 // Se o usuario pediu alteracao de arquivo mas o modelo nao usou nenhuma
@@ -335,11 +355,12 @@ public class OllamaService {
             }
             lastToolSignature = signature;
 
-            // Mantem a mensagem do assistant com os tool_calls (obrigatorio pela API).
+            // Mantem a mensagem do assistant com os tool_calls no formato exato da doc do Ollama
+            // ({"function":{"name","arguments"}} - sem o campo "id").
             Map<String, Object> assistant = new HashMap<String, Object>();
             assistant.put("role", "assistant");
             assistant.put("content", content == null ? "" : content);
-            assistant.put("tool_calls", toolCalls);
+            assistant.put("tool_calls", toolCallsForApi(toolCalls));
             messages.add(assistant);
 
             String roundFailure = null;
@@ -716,6 +737,24 @@ public class OllamaService {
         for (int i = 0; i < content.length(); i += size) {
             onToken.accept(content.substring(i, Math.min(i + size, content.length())));
         }
+    }
+
+    /** tool_calls no formato exato da doc do Ollama: apenas {"function":{"name","arguments"}}. */
+    private static List<Map<String, Object>> toolCallsForApi(List<Map<String, Object>> toolCalls) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        if (toolCalls == null) return out;
+        for (Map<String, Object> call : toolCalls) {
+            Object fnObj = call.get("function");
+            if (!(fnObj instanceof Map)) continue;
+            Map<?, ?> fn = (Map<?, ?>) fnObj;
+            Map<String, Object> wireFn = new HashMap<String, Object>();
+            wireFn.put("name", fn.get("name"));
+            wireFn.put("arguments", fn.get("arguments"));
+            Map<String, Object> wire = new HashMap<String, Object>();
+            wire.put("function", wireFn);
+            out.add(wire);
+        }
+        return out;
     }
 
     /** Assinatura estavel (nome + argumentos) das ferramentas pedidas em uma rodada. */

@@ -265,7 +265,6 @@ public class NoturnoDesktop extends Application {
     private final StringBuilder activityLog = new StringBuilder();
     private String lastActivityKey = "";
     private Label contextChipLabel;
-    private Label workspaceFooterLabel;
     private Label chatContextLabel;
     private Label chatModelLabel;
     private ComboBox<String> modeSelector;
@@ -936,17 +935,34 @@ public class NoturnoDesktop extends Application {
             applyExplorerFilter();
         });
 
-        workspaceFooterLabel = new Label("Nenhuma pasta aberta");
-        workspaceFooterLabel.getStyleClass().add("muted");
-        workspaceFooterLabel.setTooltip(new Tooltip("Pasta atual do workspace"));
-        workspaceFooterLabel.setPadding(new Insets(10, 14, 12, 14));
-        workspaceFooterLabel.setWrapText(true);
+        // Cartao "arquivo em contexto" no rodape do painel do Explorador (abaixo da barra de
+        // rolagem horizontal). Substitui o antigo rotulo com o caminho da pasta do workspace.
+        HBox ctxCard = buildContextChipCard();
+        VBox.setMargin(ctxCard, new Insets(6, 12, 12, 12));
 
-        VBox box = new VBox(header, explorerScroll, workspaceFooterLabel);
+        VBox box = new VBox(header, explorerScroll, ctxCard);
         box.getStyleClass().add("side-panel");
         box.setPrefWidth(320);
         box.setMinWidth(260);
         return box;
+    }
+
+    /** Cartao "arquivo em contexto": nome do arquivo aberto, selecao e linguagem. */
+    private HBox buildContextChipCard() {
+        Label ctxIcon = new Label("</>");
+        ctxIcon.getStyleClass().add("ctx-icon");
+        contextChipLabel = new Label("\u2014");
+        contextChipLabel.getStyleClass().add("ctx-file");
+        chatContextLabel = new Label("Nenhum arquivo aberto");
+        chatContextLabel.getStyleClass().add("ctx-sub");
+        VBox ctxText = new VBox(0, contextChipLabel, chatContextLabel);
+        ctxLangLabel = new Label("");
+        ctxLangLabel.getStyleClass().add("ctx-lang");
+        HBox card = new HBox(8, ctxIcon, ctxText, ctxLangLabel);
+        card.setAlignment(Pos.CENTER_LEFT);
+        card.getStyleClass().add("ctx-card");
+        card.setMaxWidth(Double.MAX_VALUE);
+        return card;
     }
 
     private void runProjectIntelligenceScan() {
@@ -2503,21 +2519,7 @@ public class NoturnoDesktop extends Application {
         HBox promptBottom = new HBox(8, ctxActiveLabel, modeSelector, promptSpacer, sendButton);
         promptBottom.setAlignment(Pos.CENTER_LEFT);
 
-        // cartao de contexto (arquivo em contexto + linguagem) + acoes rapidas, acima do input
-        Label ctxIcon = new Label("</>");
-        ctxIcon.getStyleClass().add("ctx-icon");
-        contextChipLabel = new Label("\u2014");
-        contextChipLabel.getStyleClass().add("ctx-file");
-        chatContextLabel = new Label("Nenhum arquivo aberto");
-        chatContextLabel.getStyleClass().add("ctx-sub");
-        VBox ctxText = new VBox(0, contextChipLabel, chatContextLabel);
-        ctxLangLabel = new Label("");
-        ctxLangLabel.getStyleClass().add("ctx-lang");
-        HBox ctxCard = new HBox(8, ctxIcon, ctxText, ctxLangLabel);
-        ctxCard.setAlignment(Pos.CENTER_LEFT);
-        ctxCard.getStyleClass().add("ctx-card");
-        ctxCard.setMaxWidth(300);
-
+        // acoes rapidas acima do input (o cartao "arquivo em contexto" agora fica no Explorador)
         HBox quick = new HBox(6,
                 quickChip("Explicar", "Explique detalhadamente o c\u00f3digo em contexto, descrevendo finalidade, funcionamento e depend\u00eancias."),
                 quickChip("Corrigir", "Analise o c\u00f3digo em contexto, identifique poss\u00edveis erros e apresente uma corre\u00e7\u00e3o justificada."),
@@ -2528,12 +2530,7 @@ public class NoturnoDesktop extends Application {
         quick.setAlignment(Pos.CENTER_LEFT);
         quick.setMinWidth(0);
 
-        Region ctxSpacer = new Region();
-        HBox.setHgrow(ctxSpacer, Priority.ALWAYS);
-        HBox ctxRow = new HBox(8, quick, ctxSpacer, ctxCard);
-        ctxRow.setAlignment(Pos.CENTER_LEFT);
-
-        VBox promptBox = new VBox(8, ctxRow, promptArea, promptBottom);
+        VBox promptBox = new VBox(8, quick, promptArea, promptBottom);
 
         VBox body = new VBox(12, chatStack, promptBox);
         body.setPadding(new Insets(8, 10, 10, 10));
@@ -3170,7 +3167,6 @@ public class NoturnoDesktop extends Application {
             if (root != null && !root.isEmpty()) {
                 currentWorkspaceRoot = root;
                 if (workspaceLabel != null) workspaceLabel.setText(root);
-                if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
                 updateProjectTitle();
             }
         }, err -> log("[workspace-root] " + err.getMessage()));
@@ -3195,7 +3191,6 @@ public class NoturnoDesktop extends Application {
         // feedback imediato na UI
         status("Abrindo pasta: " + requested);
         if (workspaceLabel != null) workspaceLabel.setText(requested);
-        if (workspaceFooterLabel != null) workspaceFooterLabel.setText(requested);
         showSidePanel("explorer");
         if (explorer != null) {
             TreeItem<ExplorerEntry> loadingRoot = new TreeItem<ExplorerEntry>(new ExplorerEntry(shortName(requested.replace('\\', '/')), "directory"));
@@ -3214,7 +3209,6 @@ public class NoturnoDesktop extends Application {
             if (root == null || root.isEmpty()) root = requested;
             currentWorkspaceRoot = root;
             if (workspaceLabel != null) workspaceLabel.setText(root);
-            if (workspaceFooterLabel != null) workspaceFooterLabel.setText(root);
             updateProjectTitle();
             saveRecent(root);
             // reset terminal cwd to new workspace (best effort)
@@ -3463,7 +3457,6 @@ public class NoturnoDesktop extends Application {
                 currentWorkspaceRoot = root.trim();
                 terminalCwd = currentWorkspaceRoot;
                 if (workspaceLabel != null) workspaceLabel.setText(currentWorkspaceRoot);
-                if (workspaceFooterLabel != null) workspaceFooterLabel.setText(currentWorkspaceRoot);
                 updateProjectTitle();
             }
             startTerminalShell();
@@ -3570,7 +3563,6 @@ public class NoturnoDesktop extends Application {
             if (!workspaceRefreshSilent) status(items.isEmpty() ? "Workspace aberto (vazio)" : "Workspace carregado (" + items.size() + " itens)");
             String wr = getCurrentWorkspaceRootCached();
             if (wr != null && !wr.isEmpty() && workspaceLabel != null) workspaceLabel.setText(wr);
-            if (wr != null && !wr.isEmpty() && workspaceFooterLabel != null) workspaceFooterLabel.setText(wr);
             updateProjectTitle();
             workspaceRefreshInFlight = false;
         }, err -> {
@@ -3578,7 +3570,6 @@ public class NoturnoDesktop extends Application {
             String msg = err == null ? "Erro desconhecido" : (err.getMessage() == null ? err.toString() : err.getMessage());
             log("[erro workspace] " + msg);
             if (!workspaceRefreshSilent) status("Falha ao carregar workspace");
-            if (workspaceFooterLabel != null) workspaceFooterLabel.setText("Erro ao carregar workspace: " + compactError(msg));
             if (!workspaceRefreshSilent) {
                 showError("Erro ao carregar workspace", msg + "\n\nDica: confirme se o backend est\u00e1 rodando e se a pasta existe.");
             }
@@ -5289,23 +5280,20 @@ public class NoturnoDesktop extends Application {
             boolean ollamaOk = "true".equalsIgnoreCase(available)
                     || (msg != null && msg.toLowerCase(Locale.ROOT).contains("is running"))
                     || lower.contains("ollama is running");
-            boolean ollamaDown = "false".equalsIgnoreCase(available)
-                    || lower.contains("not available")
-                    || lower.contains("not running");
 
             // Qualquer resposta HTTP 200 do endpoint j? confirma backend acess?vel.
             boolean backendOk = !raw.isEmpty();
 
             if (backendOk && ollamaOk) {
-                ollamaLabel.setText("Conectado");
+                ollamaLabel.setText("Ollama on");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
                 ollamaLabel.getStyleClass().add("conn-ok");
-                status("Backend e Ollama conectados");
+                status("Ollama conectado");
             } else if (backendOk) {
-                ollamaLabel.setText(ollamaDown ? "Backend ok ? Ollama off" : "Backend conectado");
+                ollamaLabel.setText("Ollama off");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
-                ollamaLabel.getStyleClass().add("conn-off");
-                status(ollamaDown ? "Backend ok, Ollama indispon\u00edvel (clique em Conectar para iniciar)" : "Backend conectado");
+                ollamaLabel.getStyleClass().add("conn-err");
+                status("Ollama indispon\u00edvel (clique em Conectar para iniciar)");
             } else {
                 ollamaLabel.setText("Sem conex\u00e3o");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
@@ -5319,10 +5307,10 @@ public class NoturnoDesktop extends Application {
             runAsync("Testando conex\u00e3o...", new Task<String>() {
                 @Override protected String call() throws Exception { return httpGet(apiBase() + "/workspace/root", true); }
             }, r2 -> {
-                ollamaLabel.setText("Backend conectado");
+                ollamaLabel.setText("Ollama off");
                 ollamaLabel.getStyleClass().removeAll("conn-ok", "conn-off", "conn-err");
-                ollamaLabel.getStyleClass().add("conn-off");
-                status("Backend conectado (status do Ollama indispon\u00edvel)");
+                ollamaLabel.getStyleClass().add("conn-err");
+                status("Ollama indispon\u00edvel (status n\u00e3o confirmado)");
                 log("[status] fallback workspace/root ok");
             }, err2 -> {
                 if (retriesLeft > 0) {
