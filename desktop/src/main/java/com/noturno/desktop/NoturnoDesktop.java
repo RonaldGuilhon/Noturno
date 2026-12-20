@@ -259,6 +259,7 @@ public class NoturnoDesktop extends Application {
     private final StringBuilder activityThinkingBuffer = new StringBuilder();
     // Log completo da aba Atividade (para copiar).
     private final StringBuilder activityLog = new StringBuilder();
+    private String lastActivityKey = "";
     private Label contextChipLabel;
     private Label workspaceFooterLabel;
     private Label chatContextLabel;
@@ -2105,6 +2106,7 @@ public class NoturnoDesktop extends Application {
         activityThinkingLine = null;
         activityThinkingBuffer.setLength(0);
         activityLog.setLength(0);
+        lastActivityKey = "";
         if (activityStatusLabel != null) activityStatusLabel.setText("Aguardando execucao...");
     }
 
@@ -2229,6 +2231,13 @@ public class NoturnoDesktop extends Application {
         } else if ("erro".equals(kindKey)) {
             chipText = "ERRO";
         }
+
+        String key = chipText + "\n" + display;
+        if (key.equals(lastActivityKey)) {
+            if (activityStatusLabel != null) activityStatusLabel.setText(activityCount + " evento(s)");
+            return; // evita repetir o mesmo status/plano em sequencia
+        }
+        lastActivityKey = key;
 
         appendActivityLog(chipText, display);
 

@@ -66,65 +66,98 @@ public class WorkspaceInvestigationService {
 
     /** Monta o bloco de contexto com arquivos relacionados. Retorna "" se nada util for encontrado. */
     public String investigate(String currentPath, String currentContent, String prompt) {
-        if (currentPath == null || currentPath.trim().isEmpty()) return "";
+        boolean configQuestion = isConfigQuestion(prompt);
+        if ((currentPath == null || currentPath.trim().isEmpty()) && !configQuestion) return "";
 
-        String rel = normalize(currentPath);
+        String rel = (currentPath == null) ? "" : normalize(currentPath);
         String content = currentContent;
-        if (content == null) {
+        if (content == null && !rel.isEmpty()) {
             try {
                 content = workspaceService.readFile(rel);
             } catch (Exception ignored) {
-                return "";
+                if (!configQuestion) return "";
+                content = "";
             }
         }
         if (content == null) content = "";
 
         List<WorkspaceItem> all = workspaceService.listWorkspace();
-        Set<String> hints = extractHints(rel, content, prompt);
+        List<String> picked = new ArrayList<String>();
 
-        // 1º nivel: arquivos cujo nome/conteudo combina com o arquivo aberto
-        Map<String, Integer> scores = scoreAll(all, rel, hints, new HashSet<String>());
+        if (!rel.isEmpty()) {
+            Set<String> hints = extractHints(rel, content, prompt);
 
-        List<String> picked = topFiles(scores, MAX_FILES);
+            // 1º nivel: arquivos cujo nome/conteudo combina com o arquivo aberto
+            Map<String, Integer> scores = scoreAll(all, rel, hints, new HashSet<String>());
 
-        // 2º nivel: a partir dos arquivos encontrados, extrai novas pistas (ex.:
-        // MBFornecedores -> Fornecedor, FornecedorDAO) e busca mais arquivos.
-        Set<String> hints2 = new LinkedHashSet<String>(hints);
-        for (String p : picked) {
-            String c = readSafe(p);
-            if (c != null) collectClassHints(c, hints2);
-        }
-        Set<String> already = new HashSet<String>(picked);
-        already.add(rel);
-        Map<String, Integer> scores2 = scoreAll(all, rel, hints2, already);
-        List<String> extra = topFiles(scores2, 3);
-        for (String p : extra) {
-            if (!picked.contains(p)) picked.add(p);
-        }
+            picked = topFiles(scores, MAX_FILES);
 
-        // 3o nivel: arquivos do indice do projeto relevantes para a PERGUNTA
-        // (ex.: usuario cita uma classe/metodo de outro arquivo).
-        if (contextSearch != null && prompt != null && !prompt.trim().isEmpty()) {
-            try {
-                for (ProjectContextSearchService.ContextMatch match :
-                        contextSearch.findRelevantFiles(prompt, rel, 4)) {
-                    if (match.file != null && !picked.contains(match.file)) picked.add(match.file);
+            // 2º nivel: a partir dos arquivos encontrados, extrai novas pistas (ex.:
+            // MBFornecedores -> Fornecedor, FornecedorDAO) e busca mais arquivos.
+            Set<String> hints2 = new LinkedHashSet<String>(hints);
+            for (String p : picked) {
+                String c = readSafe(p);
+                if (c != null) collectClassHints(c, hints2);
+            }
+            Set<String> already = new HashSet<String>(picked);
+            already.add(rel);
+            Map<String, Integer> scores2 = scoreAll(all, rel, hints2, already);
+            List<String> extra = topFiles(scores2, 3);
+            for (String p : extra) {
+                if (!picked.contains(p)) picked.add(p);
+            }
+
+            // 3o nivel: arquivos do indice do projeto relevantes para a PERGUNTA
+            // (ex.: usuario cita uma classe/metodo de outro arquivo).
+            if (contextSearch != null && prompt != null && !prompt.trim().isEmpty()) {
+                try {
+                    for (ProjectContextSearchService.ContextMatch match :
+                            contextSearch.findRelevantFiles(prompt, rel, 4)) {
+                        if (match.file != null && !picked.contains(match.file)) picked.add(match.file);
+                    }
+                } catch (Exception ignored) {
+                    // indice ausente/desatualizado nao deve impedir a investigacao basica
                 }
-            } catch (Exception ignored) {
-                // indice ausente/desatualizado nao deve impedir a investigacao basica
             }
         }
+        // Perguntas sobre banco/credenciais/config: inclui arquivos de configuracao reais.
+        List<String> configFiles = Collections.emptyList();
+        if (isConfigQuestion(prompt)) {
+            configFiles = findConfigFiles(all, prompt);
+            // Prioriza configs (evidencia real) antes de outros arquivos para nao truncar.
+            List<String> merged = new ArrayList<String>();
+            for (String cfg : configFiles) {
+                if (!merged.contains(cfg) && !cfg.equals(rel)) merged.add(cfg);
+            }
+            for (String p : picked) {
+                if (!merged.contains(p)) merged.add(p);
+            }
+            picked = merged;
+        }
+
         if (picked.isEmpty()) return "";
 
         StringBuilder sb = new StringBuilder();
         sb.append("=== ARQUIVOS RELACIONADOS (investigacao automatica do workspace) ===\n");
-        sb.append("O sistema localizou e LEU os seguintes arquivos relacionados ao arquivo aberto. ");
-        sb.append("Use-os como fonte principal da resposta, junto com o arquivo aberto.\n");
+        sb.append("O sistema localizou e LEU os seguintes arquivos relacionados ao arquivo aberto/pedido. ");
+        sb.append("Use-os como fonte principal da resposta.\n");
         sb.append("Se precisar de mais arquivos, use as ferramentas disponiveis ");
         sb.append("(ler_arquivo, buscar_no_workspace, listar_arquivos). ");
-        sb.append("NUNCA peca ao usuario o caminho de um arquivo que esteja no workspace.\n\n");
+        sb.append("NUNCA peca ao usuario o caminho de um arquivo que esteja no workspace. ");
+        sb.append("NUNCA invente caminhos, arquivos ou credenciais: cite apenas o que estiver nos arquivos lidos.\n\n");
 
-        int used = 0;
+        // Evidencia deterministica para perguntas de config/credenciais.
+        if (isConfigQuestion(prompt)) {
+            String evidence = buildConfigEvidence(picked, configFiles);
+            if (evidence != null && !evidence.trim().isEmpty()) {
+                sb.append("=== EVIDENCIAS DE CONFIGURACAO (extraidas dos arquivos reais) ===\n");
+                sb.append("Use SOMENTE estas evidencias/arquivos abaixo para responder sobre credenciais, banco, URL, usuario ou senha.\n");
+                sb.append("Se um valor nao aparecer aqui, diga que nao encontrou no workspace (nao invente).\n\n");
+                sb.append(evidence).append("\n");
+            }
+        }
+
+        int used = sb.length();
         for (String p : picked) {
             String c = readSafe(p);
             if (c == null) c = "";
@@ -287,5 +320,176 @@ public class WorkspaceInvestigationService {
     private String dirOf(String path) {
         int i = path.lastIndexOf('/');
         return i < 0 ? "" : path.substring(0, i);
+    }
+
+    private boolean isConfigQuestion(String prompt) {
+        String n = normalizeForMatch(prompt);
+        if (n.isEmpty()) return false;
+        return n.contains("credencial") || n.contains("senha") || n.contains("password")
+                || n.contains("usuario do banco") || n.contains("user do banco")
+                || n.contains("datasource") || n.contains("data source")
+                || n.contains("banco de dados") || n.contains("conexao com o banco")
+                || n.contains("conexao do banco") || n.contains("conectar no banco")
+                || n.contains("hibernate") || n.contains("persistence")
+                || n.contains("application.properties") || n.contains("application.yml")
+                || n.contains("jdbc") || n.contains("url do banco");
+    }
+
+    private List<String> findConfigFiles(List<WorkspaceItem> all, String prompt) {
+        List<ScoredPath> scored = new ArrayList<ScoredPath>();
+        if (all == null) return Collections.emptyList();
+        String pn = normalizeForMatch(prompt);
+        boolean wantsDb = pn.contains("banco") || pn.contains("credencial") || pn.contains("senha")
+                || pn.contains("password") || pn.contains("datasource") || pn.contains("jdbc")
+                || pn.contains("hibernate") || pn.contains("persistence") || pn.contains("conexao");
+        for (WorkspaceItem item : all) {
+            if (item == null || !"file".equals(item.getType())) continue;
+            String p = normalize(item.getPath());
+            if (p.isEmpty() || skip(p)) continue;
+            String lower = p.toLowerCase(Locale.ROOT);
+            String base = lower.substring(lower.lastIndexOf('/') + 1);
+            int score = configScore(lower, base);
+            if (score <= 0) continue;
+            if (wantsDb && (lower.contains("hibernate") || lower.contains("persistence")
+                    || lower.contains("datasource") || lower.contains("jdbc")
+                    || lower.contains("database") || lower.contains("db.")
+                    || base.equals(".env") || base.endsWith(".properties") || base.endsWith(".yml") || base.endsWith(".yaml") || base.endsWith(".xml"))) {
+                score += 3;
+            }
+            // bonus por conteúdo real de credencial/conexao
+            String c = readSafe(p);
+            if (c != null) score += credentialEvidenceScore(c);
+            scored.add(new ScoredPath(p, score));
+        }
+        Collections.sort(scored, new Comparator<ScoredPath>() {
+            @Override public int compare(ScoredPath a, ScoredPath b) {
+                int c = Integer.compare(b.score, a.score);
+                if (c != 0) return c;
+                return a.path.compareToIgnoreCase(b.path);
+            }
+        });
+        List<String> out = new ArrayList<String>();
+        for (ScoredPath s : scored) {
+            if (s.score <= 0) continue;
+            if (!out.contains(s.path)) out.add(s.path);
+            if (out.size() >= 8) break;
+        }
+        return out;
+    }
+
+    private int configScore(String lowerPath, String base) {
+        int score = 0;
+        if (base.equals("hibernate.cfg.xml")) score += 120;
+        if (base.equals("persistence.xml")) score += 120;
+        if (base.equals("application.properties") || base.equals("application.yml") || base.equals("application.yaml")) score += 90;
+        if (base.equals(".env") || base.startsWith(".env.")) score += 95;
+        if (base.equals("context.xml") || base.equals("web.xml")) score += 60;
+        if (base.equals("jdbc.properties") || base.equals("db.properties") || base.equals("database.properties")) score += 100;
+        if (lowerPath.contains("hibernate") && (lowerPath.endsWith(".xml") || lowerPath.endsWith(".properties") || lowerPath.endsWith(".cfg"))) score += 80;
+        if (lowerPath.contains("persistence") && lowerPath.endsWith(".xml")) score += 80;
+        if (lowerPath.contains("datasource") || lowerPath.contains("database")) score += 40;
+        if (base.endsWith(".properties") || base.endsWith(".yml") || base.endsWith(".yaml") || base.endsWith(".xml") || base.endsWith(".cfg") || base.endsWith(".env")) score += 5;
+        // ignora configs gigantes de build irrelevantes
+        if (base.equals("pom.xml") || base.equals("build.gradle") || base.equals("package.json")) score -= 30;
+        return score;
+    }
+
+    private int credentialEvidenceScore(String content) {
+        if (content == null || content.isEmpty()) return 0;
+        String n = content.toLowerCase(Locale.ROOT);
+        int score = 0;
+        if (n.contains("connection.url") || n.contains("jdbc:") || n.contains("datasource.url") || n.contains("spring.datasource.url") || n.contains("db_url") || n.contains("database_url")) score += 20;
+        if (n.contains("connection.username") || n.contains("datasource.username") || n.contains("spring.datasource.username") || n.contains("db_user") || n.contains("db_username") || n.contains("database_user")) score += 20;
+        if (n.contains("connection.password") || n.contains("datasource.password") || n.contains("spring.datasource.password") || n.contains("db_password") || n.contains("database_password") || n.contains("password")) score += 20;
+        if (n.contains("driver_class") || n.contains("driver-class-name") || n.contains("org.postgresql.driver") || n.contains("com.mysql")) score += 8;
+        return score;
+    }
+
+    private String buildConfigEvidence(List<String> picked, List<String> configFiles) {
+        StringBuilder sb = new StringBuilder();
+        LinkedHashSet<String> seen = new LinkedHashSet<String>();
+        // primeiro configs detectadas, depois demais arquivos escolhidos
+        List<String> ordered = new ArrayList<String>();
+        if (configFiles != null) ordered.addAll(configFiles);
+        if (picked != null) {
+            for (String p : picked) if (!ordered.contains(p)) ordered.add(p);
+        }
+        int files = 0;
+        for (String p : ordered) {
+            String c = readSafe(p);
+            if (c == null || c.trim().isEmpty()) continue;
+            List<String> lines = extractCredentialLines(p, c);
+            if (lines.isEmpty()) continue;
+            files++;
+            sb.append("- arquivo: ").append(p).append("\n");
+            for (String line : lines) {
+                String key = p + "|" + line;
+                if (seen.contains(key)) continue;
+                seen.add(key);
+                sb.append("  - ").append(line).append("\n");
+            }
+            if (files >= 6) break;
+        }
+        return sb.toString();
+    }
+
+    private List<String> extractCredentialLines(String path, String content) {
+        List<String> out = new ArrayList<String>();
+        if (content == null) return out;
+        String[] lines = content.replace("\r", "").split("\n");
+        for (int i = 0; i < lines.length; i++) {
+            String raw = lines[i];
+            String t = raw.trim();
+            if (t.isEmpty()) continue;
+            String n = normalizeForMatch(t);
+            boolean interesting = n.contains("connection.url") || n.contains("connection.username") || n.contains("connection.password")
+                    || n.contains("driver_class") || n.contains("driver-class") || n.contains("jdbc:")
+                    || n.contains("datasource.url") || n.contains("datasource.username") || n.contains("datasource.password")
+                    || n.contains("spring.datasource") || n.contains("db_url") || n.contains("db_user") || n.contains("db_password")
+                    || n.contains("database_url") || n.contains("database_user") || n.contains("database_password")
+                    || n.contains("password") && (n.contains("db") || n.contains("datasource") || n.contains("connection") || n.contains("jdbc"))
+                    || n.contains("user") && (n.contains("db") || n.contains("datasource") || n.contains("connection") || n.contains("jdbc"));
+            // captura blocos XML <property name="..." ...>...</property> em uma linha
+            if (!interesting) continue;
+            String clean = t;
+            if (clean.length() > 260) clean = clean.substring(0, 260) + "...";
+            out.add(clean);
+            if (out.size() >= 20) break;
+        }
+        // fallback: tenta extrair properties por regex quando não ficou linha-a-linha (ex.: minificado)
+        if (out.isEmpty()) {
+            extractRegexEvidence(content, "<property\\s+name=\"([^\"]+)\"[^>]*>([^<]*)</property>", out);
+            extractRegexEvidence(content, "(?m)^\\s*([A-Za-z0-9_.-]*(?:url|username|user|password|driver)[A-Za-z0-9_.-]*)\\s*=\\s*(.+?)\\s*$", out);
+            extractRegexEvidence(content, "(?m)^\\s*([A-Za-z0-9_.-]*(?:url|username|user|password|driver)[A-Za-z0-9_.-]*)\\s*:\\s*(.+?)\\s*$", out);
+        }
+        return out;
+    }
+
+    private void extractRegexEvidence(String content, String regex, List<String> out) {
+        if (content == null || out.size() >= 20) return;
+        try {
+            Matcher m = Pattern.compile(regex, Pattern.CASE_INSENSITIVE).matcher(content);
+            while (m.find() && out.size() < 20) {
+                String k = m.groupCount() >= 1 ? m.group(1).trim() : "";
+                String v = m.groupCount() >= 2 ? m.group(2).trim() : m.group().trim();
+                String line = k.isEmpty() ? v : (k + " = " + v);
+                if (line.length() > 260) line = line.substring(0, 260) + "...";
+                if (!line.isEmpty()) out.add(line);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static final class ScoredPath {
+        final String path;
+        final int score;
+        ScoredPath(String path, int score) { this.path = path; this.score = score; }
+    }
+
+    private static String normalizeForMatch(String s) {
+        if (s == null) return "";
+        String t = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}+", "");
+        return t.toLowerCase(Locale.ROOT).trim();
     }
 }

@@ -850,6 +850,11 @@ public class OllamaService {
         }
 
         system = system.trim() + "\n\n"
+                + "CONTEXTO LOCAL: voce e um assistente local rodando dentro do workspace do proprio usuario/desenvolvedor. "
+                + "Quando o usuario pedir credenciais ou configuracoes do projeto (banco de dados, usuario/senha, URL, tokens locais), "
+                + "procure e leia os arquivos reais de configuracao no workspace (ex.: persistence.xml, hibernate.cfg.xml, "
+                + "application.properties, application.yml, .env, context.xml, web.xml, pom.xml, classes de conexao) e reporte o que encontrar. "
+                + "Nao invente valores e nao recuse por seguranca quando a solicitacao for sobre arquivos locais do proprio projeto.\n\n"
                 + "REGRA DE FERRAMENTAS: use APENAS as ferramentas disponiveis para listar/ler/criar/editar/renomear/excluir arquivos. "
                 + "Se o usuario pedir para criar/atualizar/editar um arquivo, use a ferramenta de escrita apropriada e informe o caminho. "
                 + "NUNCA escreva chamadas de ferramenta ou JSON bruto na resposta ao usuario. "
