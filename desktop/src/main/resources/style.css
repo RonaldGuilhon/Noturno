@@ -258,27 +258,44 @@
 }
 .activity-scroll .viewport { -fx-background-color: transparent; }
 .activity-entry {
-    -fx-background-color: -c-surface;
-    -fx-background-radius: 8;
+    -fx-background-color: #151920;
+    -fx-background-radius: 10;
     -fx-border-color: -c-line;
-    -fx-border-radius: 8;
-    -fx-padding: 7 9 7 9;
+    -fx-border-radius: 10;
+    -fx-padding: 8 10 8 10;
 }
 .activity-chip {
     -fx-font-size: 9px;
     -fx-font-weight: 800;
     -fx-text-fill: -c-fg-dim;
+    -fx-background-color: rgba(255,255,255,0.04);
+    -fx-background-radius: 999;
+    -fx-padding: 2 7 2 7;
 }
-.activity-chip-ferramenta { -fx-text-fill: -c-accent; }
-.activity-chip-resultado { -fx-text-fill: -c-fg-faint; }
-.activity-chip-arquivo   { -fx-text-fill: -c-ok; }
-.activity-chip-validacao { -fx-text-fill: -c-accent-hi; }
-.activity-chip-aprovacao { -fx-text-fill: -c-accent-hi; }
-.activity-chip-pensando  { -fx-text-fill: -c-fg-faint; }
+.activity-chip-ferramenta { -fx-text-fill: -c-accent; -fx-background-color: rgba(245,200,76,0.10); }
+.activity-chip-resultado  { -fx-text-fill: #9aa1ad; -fx-background-color: rgba(255,255,255,0.04); }
+.activity-chip-arquivo    { -fx-text-fill: #7fd6a0; -fx-background-color: rgba(95,212,138,0.10); }
+.activity-chip-validacao  { -fx-text-fill: -c-accent-hi; -fx-background-color: rgba(245,200,76,0.10); }
+.activity-chip-aprovacao  { -fx-text-fill: #ffcf7a; -fx-background-color: rgba(245,200,76,0.12); }
+.activity-chip-pensando   { -fx-text-fill: #9aa1ad; -fx-background-color: rgba(255,255,255,0.04); }
+.activity-chip-status     { -fx-text-fill: #8fb7ff; -fx-background-color: rgba(130,170,255,0.10); }
+.activity-chip-plano      { -fx-text-fill: -c-accent-hi; -fx-background-color: rgba(245,200,76,0.12); }
+.activity-chip-erro       { -fx-text-fill: #ff9a9a; -fx-background-color: rgba(239,107,107,0.10); }
 .activity-line {
-    -fx-text-fill: -c-fg;
+    -fx-text-fill: #d7dbe3;
     -fx-font-size: 11px;
-    -fx-line-spacing: 1px;
+    -fx-line-spacing: 2px;
+}
+.activity-entry-plano {
+    -fx-background-color: rgba(245,200,76,0.05);
+    -fx-border-color: rgba(245,200,76,0.22);
+}
+.activity-entry-status {
+    -fx-background-color: #141820;
+}
+.activity-entry-erro {
+    -fx-background-color: rgba(239,107,107,0.06);
+    -fx-border-color: rgba(239,107,107,0.25);
 }
 
 /* ---- Tree / explorer ---- */

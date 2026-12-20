@@ -257,6 +257,8 @@ public class NoturnoDesktop extends Application {
     private VBox activityThinkingEntry;
     private Label activityThinkingLine;
     private final StringBuilder activityThinkingBuffer = new StringBuilder();
+    // Log completo da aba Atividade (para copiar).
+    private final StringBuilder activityLog = new StringBuilder();
     private Label contextChipLabel;
     private Label workspaceFooterLabel;
     private Label chatContextLabel;
@@ -2067,11 +2069,16 @@ public class NoturnoDesktop extends Application {
         activityStatusLabel.getStyleClass().add("muted");
         activityStatusLabel.setWrapText(true);
 
+        Button copy = new Button("Copiar log");
+        copy.getStyleClass().add("ghost-btn");
+        copy.setTooltip(new Tooltip("Copiar o log completo da atividade"));
+        copy.setOnAction(e -> copyActivityLog());
+
         Button clear = new Button("Limpar");
         clear.getStyleClass().add("ghost-btn");
         clear.setOnAction(e -> clearActivity());
 
-        HBox toolbar = new HBox(8, activityStatusLabel, clear);
+        HBox toolbar = new HBox(8, activityStatusLabel, copy, clear);
         toolbar.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(activityStatusLabel, Priority.ALWAYS);
 
@@ -2097,7 +2104,53 @@ public class NoturnoDesktop extends Application {
         activityThinkingEntry = null;
         activityThinkingLine = null;
         activityThinkingBuffer.setLength(0);
+        activityLog.setLength(0);
         if (activityStatusLabel != null) activityStatusLabel.setText("Aguardando execucao...");
+    }
+
+    /** Copia o log completo da atividade (para compartilhar/depurar). */
+    private void copyActivityLog() {
+        String text = activityLog == null ? "" : activityLog.toString().trim();
+        if (text.isEmpty()) {
+            showInfo("Nao ha atividade para copiar.");
+            return;
+        }
+        copyToClipboard(text);
+        status("Log da atividade copiado");
+    }
+
+    private void appendActivityLog(String kind, String text) {
+        if (activityLog == null) return;
+        String k = kind == null ? "evento" : kind.trim();
+        String body = text == null ? "" : text.trim();
+        if (body.isEmpty()) return;
+        activityLog.append("[").append(k.toUpperCase(Locale.ROOT)).append("] ").append(body).append("\n\n");
+        // evita crescer sem limite
+        int max = 120000;
+        if (activityLog.length() > max) {
+            activityLog.delete(0, activityLog.length() - max);
+        }
+    }
+
+    /** Remove marcacao Markdown simples para exibir texto limpo na atividade. */
+    private static String cleanActivityMarkdown(String text) {
+        if (text == null) return "";
+        String s = text.replace("\r", "").trim();
+        if (s.isEmpty()) return "";
+        // "### Titulo" / "## Titulo" / "# Titulo"
+        s = s.replaceAll("(?m)^#{1,6}\\s*", "");
+        // **negrito** / __negrito__
+        s = s.replaceAll("\\*\\*(.+?)\\*\\*", "$1");
+        s = s.replaceAll("__(.+?)__", "$1");
+        // `codigo`
+        s = s.replaceAll("`([^`]+)`", "$1");
+        // links [rotulo](url) -> rotulo (url)
+        s = s.replaceAll("\\[([^\\]]+)\\]\\(([^)]+)\\)", "$1 ($2)");
+        // marcadores de lista no inicio da linha
+        s = s.replaceAll("(?m)^\\s*[-*]\\s+", "- ");
+        // remove sobra de ** isolado
+        s = s.replace("**", "");
+        return s.trim();
     }
 
     /** Atualiza, no lugar, a entrada de raciocinio do modelo (evita inundar o feed). */
@@ -2120,11 +2173,11 @@ public class NoturnoDesktop extends Application {
             activityThinkingLine.getStyleClass().add("activity-line");
             activityThinkingLine.setWrapText(true);
             activityThinkingEntry = new VBox(2, chip, activityThinkingLine);
-            activityThinkingEntry.getStyleClass().add("activity-entry");
+            activityThinkingEntry.getStyleClass().addAll("activity-entry", "activity-entry-pensando");
             activityFeed.getChildren().add(activityThinkingEntry);
         }
-        String txt = activityThinkingBuffer.toString().trim();
-        activityThinkingLine.setText(txt.length() > 600 ? "…" + txt.substring(txt.length() - 600) : txt);
+        String txt = cleanActivityMarkdown(activityThinkingBuffer.toString());
+        activityThinkingLine.setText(txt.length() > 800 ? "…" + txt.substring(txt.length() - 800) : txt);
         if (activityStatusLabel != null) activityStatusLabel.setText("Raciocinando...");
         if (activityScroll != null) Platform.runLater(() -> activityScroll.setVvalue(1.0));
     }
@@ -2142,17 +2195,53 @@ public class NoturnoDesktop extends Application {
             Platform.runLater(() -> recordActivity(label, body));
             return;
         }
-        // Um novo evento encerra o bloco de raciocinio corrente.
+        // Um novo evento encerra o bloco de raciocinio corrente (salva no log antes de limpar).
+        if (activityThinkingBuffer.length() > 0) {
+            appendActivityLog("pensando", cleanActivityMarkdown(activityThinkingBuffer.toString()));
+        }
         activityThinkingEntry = null;
         activityThinkingLine = null;
         activityThinkingBuffer.setLength(0);
-        Label chip = new Label(label.toUpperCase());
-        chip.getStyleClass().addAll("activity-chip", "activity-chip-" + label.toLowerCase(Locale.ROOT));
-        Label line = new Label(body.length() > 600 ? body.substring(0, 600) + "…" : body);
+
+        String kindKey = label.toLowerCase(Locale.ROOT);
+        String chipText = label.toUpperCase(Locale.ROOT);
+        String display = cleanActivityMarkdown(body);
+        // Plano do Agent chega como "Plano:\n1. ...": destaca como etapa legível.
+        if ("status".equals(kindKey) && body.toLowerCase(Locale.ROOT).startsWith("plano")) {
+            chipText = "PLANO";
+            kindKey = "plano";
+            // preserva as quebras/numeração do plano, apenas limpando markdown
+            display = cleanActivityMarkdown(body);
+            // remove prefixo redundante "Plano:" da primeira linha
+            display = display.replaceFirst("(?i)^plano\\s*:?\\s*", "").trim();
+        } else if ("status".equals(kindKey)) {
+            chipText = "STATUS";
+        } else if ("ferramenta".equals(kindKey)) {
+            chipText = "FERRAMENTA";
+        } else if ("arquivo".equals(kindKey)) {
+            chipText = "ARQUIVO";
+        } else if ("validacao".equals(kindKey)) {
+            chipText = "VALIDACAO";
+        } else if ("aprovacao".equals(kindKey)) {
+            chipText = "APROVACAO";
+        } else if ("resultado".equals(kindKey)) {
+            chipText = "RESULTADO";
+        } else if ("erro".equals(kindKey)) {
+            chipText = "ERRO";
+        }
+
+        appendActivityLog(chipText, display);
+
+        Label chip = new Label(chipText);
+        chip.getStyleClass().addAll("activity-chip", "activity-chip-" + kindKey);
+
+        Label line = new Label(display.length() > 1200 ? display.substring(0, 1200) + "…" : display);
         line.getStyleClass().add("activity-line");
         line.setWrapText(true);
-        VBox entry = new VBox(2, chip, line);
-        entry.getStyleClass().add("activity-entry");
+        line.setMaxWidth(Double.MAX_VALUE);
+
+        VBox entry = new VBox(4, chip, line);
+        entry.getStyleClass().addAll("activity-entry", "activity-entry-" + kindKey);
         activityFeed.getChildren().add(entry);
         activityCount++;
         // Limita o crescimento do feed em execucoes muito longas.
@@ -5812,7 +5901,20 @@ public class NoturnoDesktop extends Application {
      */
     private void showChatStatus(String status) {
         if (status == null || status.trim().isEmpty()) return;
-        chatStatusText = status.trim();
+        String s = status.trim();
+        // Status multilinha (ex.: plano do Agent) fica ilegível no label animado:
+        // mostra um resumo curto no indicador e preserva o texto completo no painel de atividade.
+        String first = s;
+        int nl = s.indexOf('\n');
+        if (nl >= 0) {
+            first = s.substring(0, nl).trim();
+            // Caso "Plano:" seguido do conteúdo na próxima linha.
+            if (first.endsWith(":") && s.length() > nl + 1) {
+                first = first.substring(0, first.length() - 1).trim();
+            }
+        }
+        if (first.length() > 96) first = first.substring(0, 93) + "...";
+        chatStatusText = first.isEmpty() ? "Pensando" : first;
         if (streamingStarted) return; // resposta ja comecou a ser renderizada no corpo
         if (thinkingAnim == null && chatStreamingLabel != null) {
             thinkingTicks = 0;
