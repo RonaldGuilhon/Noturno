@@ -33,6 +33,20 @@ public class OllamaService {
     private static final int MAX_TOOL_ROUNDS = 25;
 
     /**
+     * Modelos pequenos (ex.: qwen2.5-coder:7b) frequentemente escrevem a chamada de ferramenta
+     * como COMANDO DE SHELL dentro de um bloco markdown, em vez de emitir tool_calls nativos:
+     * <pre>```bash
+     * open_file README.md
+     * ```</pre>
+     * Reconhecemos apenas nomes de ferramenta ESPECIFICOS do app (nunca comandos reais como
+     * 'cat'/'ls'), para nao executar por engano uma sugestao de terminal que o usuario deveria rodar.
+     */
+    private static final Pattern SHELL_TOOL_BLOCK = Pattern.compile(
+            "(?s)```(?:bash|sh|shell|console)?[ \\t]*\\n"
+                    + "[ \\t]*(open_file|view_file|list_dir|read_file|abrir_no_editor|abrir_editor)"
+                    + "[ \\t]+([^\\n`]+?)[ \\t]*\\n```");
+
+    /**
      * Ferramentas visiveis no modo "architect": apenas LEITURA/ANALISE + planejamento.
      * Nenhuma ferramenta que altera o workspace e exposta, forcando o modelo a planejar.
      */
@@ -330,7 +344,6 @@ public class OllamaService {
 
             String roundFailure = null;
             for (Map<String, Object> call : toolCalls) {
-                String id = asText(call.get("id"));
                 @SuppressWarnings("unchecked")
                 Map<String, Object> fn = (Map<String, Object>) call.get("function");
                 String name = fn == null ? "" : asText(fn.get("name"));
@@ -380,9 +393,12 @@ public class OllamaService {
                     events.testResult(summaryOfValidation(name, result));
                 }
 
+                // Resultado da ferramenta no formato esperado pelo Ollama (/api/chat): a doc usa
+                // "tool_name" (nome da ferramenta executada) para informar o modelo da origem do
+                // resultado - "tool_call_id" nao e um campo documentado e seria ignorado.
                 Map<String, Object> toolMsg = new HashMap<String, Object>();
                 toolMsg.put("role", "tool");
-                toolMsg.put("tool_call_id", id == null ? "" : id);
+                toolMsg.put("tool_name", name);
                 toolMsg.put("content", result);
                 messages.add(toolMsg);
             }
@@ -571,6 +587,24 @@ public class OllamaService {
         List<JsonNode> nodes = new ArrayList<JsonNode>();
         List<int[]> ranges = new ArrayList<int[]>();
 
+        // (A) Chamadas escritas como comando de shell dentro de bloco markdown (ver SHELL_TOOL_BLOCK).
+        Matcher shellMatcher = SHELL_TOOL_BLOCK.matcher(text);
+        while (shellMatcher.find()) {
+            String name = shellMatcher.group(1);
+            String arg = shellMatcher.group(2).trim();
+            arg = arg.replaceAll("^[\"']", "").replaceAll("[\"']$", "");
+            Map<String, Object> args = new HashMap<String, Object>();
+            args.put("path", arg);
+            Map<String, Object> fnMap = new HashMap<String, Object>();
+            fnMap.put("name", name);
+            fnMap.put("arguments", args);
+            Map<String, Object> call = new HashMap<String, Object>();
+            call.put("id", "shell-" + out.size());
+            call.put("function", fnMap);
+            out.add(call);
+            ranges.add(new int[] { shellMatcher.start(), shellMatcher.end() });
+        }
+
         int i = 0;
         while (i < text.length()) {
             if (text.charAt(i) != '{') { i++; continue; }
@@ -615,6 +649,10 @@ public class OllamaService {
                 addTextualCall(node, out, idx++);
             }
         }
+
+        // Funde os dois tipos de intervalo (shell + JSON) por posicao antes de remover em ordem
+        // reversa - assim os deslocamentos nao corrompem os indices.
+        ranges.sort((a, b) -> Integer.compare(a[0], b[0]));
 
         StringBuilder sb = new StringBuilder(text);
         for (int k = ranges.size() - 1; k >= 0; k--) {
@@ -815,11 +853,22 @@ public class OllamaService {
         return false;
     }
 
-    /** Detecta recusa do tipo "nao consigo acessar/ler arquivos" (pt-BR e en). */
+    /**
+     * Detecta quando o modelo NAO fez o trabalho: recusa por "falta de acesso a arquivos"
+     * (pt-BR e en) ou afirma, de forma seca, que um arquivo/pasta nao existe. Nos dois casos
+     * o remedio e o mesmo: injetar o conteudo real do workspace e reenviar.
+     *
+     * <p>IMPORTANTE (evita falso positivo): uma explicacao real costuma citar frases como
+     * "o metodo retorna null quando o arquivo nao existe". Por isso a negacao de existencia
+     * so conta como recusa quando a resposta e CURTA, NAO traz bloco de codigo e cita um
+     * artefato do projeto. Sem esses limites, qualquer resposta normal disparava o fallback,
+     * que reinjetava o contexto e fazia o modelo responder ao bundle em vez da pergunta.</p>
+     */
     boolean looksLikeNoAccessRefusal(String content) {
         String c = normalizeForMatch(content);
         if (c.isEmpty()) return false;
-        String[] patterns = {
+        // Recusa explicita por falta de acesso/por ser uma IA: sempre conta.
+        String[] refusal = {
                 "nao consigo acessar", "nao consigo ler", "nao consigo interagir",
                 "nao tenho acesso", "nao possuo acesso", "nao posso acessar",
                 "nao tenho a capacidade", "nao tenho capacidade",
@@ -829,8 +878,34 @@ public class OllamaService {
                 "acessar os arquivos", "acessar ou ler os arquivos",
                 "can't access", "cannot access", "don't have access", "do not have access",
                 "i'm an ai", "i am an ai", "no access to the file"};
-        for (String s : patterns) {
+        for (String s : refusal) {
             if (c.contains(s)) return true;
+        }
+        // Negacao seca de existencia (ex.: "o README nao existe"): exige resposta curta,
+        // sem bloco de codigo e citando um artefato - assim uma explicacao normal nao dispara.
+        if (c.contains("```") || c.length() > 400 || !mentionsArtifact(c)) return false;
+        String[] denial = {
+                "nao existe", "nao existem", "nao encontrado", "nao foi encontrado",
+                "nao encontrei", "nao localizei", "nao consegui encontrar",
+                "nao ha nenhum arquivo", "nao ha nenhuma pasta",
+                "does not exist", "do not exist", "not found", "no such file",
+                "couldn't find", "could not find"};
+        for (String s : denial) {
+            if (c.contains(s)) return true;
+        }
+        return false;
+    }
+
+    /** Verdadeiro quando o texto normalizado cita um artefato do projeto (arquivo/pasta/classe). */
+    private static boolean mentionsArtifact(String normalized) {
+        String[] arts = {
+                "arquivo", "pasta", "diretorio", "readme", "repositorio", "workspace",
+                "projeto", "classe", "modulo",
+                "file", "folder", "directory",
+                ".java", ".md", ".xml", ".py", ".js", ".ts", ".html", ".css", ".json",
+                ".yml", ".yaml", ".properties", ".sql", ".kt", ".rs", ".go"};
+        for (String a : arts) {
+            if (normalized.contains(a)) return true;
         }
         return false;
     }
@@ -1008,6 +1083,9 @@ public class OllamaService {
                 + "Principais: list_dir (listar), view_file (ler), grep_search (buscar), write_to_file (criar/sobrescrever), "
                 + "str_replace (editar trecho), create_dir (criar pasta), rename_file, move_file e delete_file. "
                 + "Se o usuario pedir para criar/atualizar/editar um arquivo, use a ferramenta de escrita apropriada e informe o caminho. "
+                + "FERRAMENTAS NAO SAO COMANDOS DE SHELL: para ler/abrir um arquivo NAO escreva 'open_file README.md', "
+                + "'view_file README.md' nem nada parecido em bloco ```bash``` ou como texto. Invoque a ferramenta pelo "
+                + "mecanismo de ferramentas; blocos ```bash``` servem somente para comandos de terminal que o usuario deve rodar. "
                 + "Ao concluir a tarefa, entregue a resposta final em texto; nao chame ferramentas desnecessariamente. "
                 + "NUNCA escreva chamadas de ferramenta ou JSON bruto na resposta ao usuario. "
                 + "A resposta final deve ser sempre texto/markdown em portugues do Brasil.";

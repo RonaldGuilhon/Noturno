@@ -180,6 +180,9 @@ public class AgentService {
         sb.append("Siga o PLANO abaixo usando as ferramentas disponiveis (ler, buscar, criar, editar, renomear...).\n");
         sb.append("Se precisar de um arquivo, descubra e leia sozinho; NUNCA peca caminhos ao usuario.\n");
         sb.append("Nao invente resultados: relate apenas o que fez de fato.\n");
+        sb.append("Nunca invente o conteudo de arquivos: para ler ou citar um arquivo use view_file "
+                + "(ou open_file) e reproduza o texto real retornado. Nao afirme que um arquivo ou pasta "
+                + "nao existe sem antes verificar com list_dir ou grep_search.\n");
         sb.append("Se alguma escrita exigir aprovacao do usuario, ela sera proposta e voce deve informar isso.\n\n");
         sb.append("PLANO:\n").append(plan == null ? "" : plan).append("\n\n");
         if (originalSystem != null && !originalSystem.trim().isEmpty()) {

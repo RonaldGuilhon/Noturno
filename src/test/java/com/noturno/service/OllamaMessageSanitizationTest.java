@@ -94,6 +94,26 @@ class OllamaMessageSanitizationTest {
         assertTrue(service.looksLikeNoAccessRefusal(
                 "Como sou uma inteligencia artificial, nao tenho a capacidade de interagir com o sistema de arquivos."));
         assertFalse(service.looksLikeNoAccessRefusal("Segue a explicacao do metodo calcularTotal()."));
+        // Negacao seca de existencia (recusa real): curta e citando um artefato.
+        assertTrue(service.looksLikeNoAccessRefusal(
+                "O arquivo README.md nao existe neste projeto; informe o caminho correto."));
+    }
+
+    @Test
+    void shouldNotFlagNormalExplanationWithExistenceWords() {
+        // Explicacoes reais citam frases como "nao existe" sem ser recusa: nao podem
+        // disparar o fallback (isso fazia o modelo responder ao bundle em vez da pergunta).
+        assertFalse(service.looksLikeNoAccessRefusal(
+                "Neste codigo, se o arquivo nao existir, o metodo lanca uma FileNotFoundException."));
+        assertFalse(service.looksLikeNoAccessRefusal(
+                "A funcao verifica se a chave nao existe na tabela antes de inserir."));
+        // Explicacoes longas (mesmo citando um artefato) nunca contam como recusa.
+        StringBuilder longText = new StringBuilder("A classe exemplo_uso.py trata o caso em que o arquivo nao existe. ");
+        while (longText.length() < 600) longText.append("Detalhe adicional sobre o comportamento. ");
+        assertFalse(service.looksLikeNoAccessRefusal(longText.toString()));
+        // Explicacao com bloco de codigo nunca conta como recusa.
+        assertFalse(service.looksLikeNoAccessRefusal(
+                "Se o arquivo nao existe, trate assim:\n```java\ntry { ler(); } catch (IOException e) {}\n```"));
     }
 
     @Test

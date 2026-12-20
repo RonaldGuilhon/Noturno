@@ -133,7 +133,10 @@ public class NoturnoDesktop extends Application {
             "Voc\u00ea tem ferramentas de LEITURA (list_dir, view_file, grep_search, open_file) e de ESCRITA (write_to_file, str_replace, create_dir, rename_file, move_file, delete_file). " +
             "USE-IAS para investigar e para executar altera\u00e7\u00f5es no projeto: criar/editar arquivos e pastas, renomear, mudar c\u00f3digo e escrever c\u00f3digo s\u00e3o permitidos dentro do workspace. " +
             "NUNCA pe\u00e7a ao usu\u00e1rio o caminho de um arquivo que esteja no workspace: descubra e leia voc\u00ea mesmo. " +
+            "PARA LER OU MOSTRAR O CONTEUDO DE UM ARQUIVO voce DEVE chamar a ferramenta 'view_file' (ou 'open_file') e reproduzir EXATAMENTE o texto retornado por ela. 'open_file' apenas abre o arquivo no editor do usuario. NUNCA invente, 'reconstrua' de cabeca, resuma por cima ou preencha de memoria o conteudo de um arquivo: se voce nao executou a ferramenta, nao afirme nada sobre o conteudo do arquivo. " +
+            "NUNCA afirme que um arquivo, pasta ou classe NAO EXISTE sem antes verificar com 'list_dir' ou 'grep_search'. Se voce nao verificou, diga que vai verificar em vez de negar a existencia. " +
             "NUNCA mostre chamadas de ferramentas ou JSON bruto na resposta: apenas texto/markdown em portugu\u00eas. " +
+            "Ferramentas NAO sao comandos de shell: para abrir/ler um arquivo NAO escreva 'open_file README.md' ou 'view_file ...' em bloco ```bash``` nem como texto - invoque a ferramenta pelo mecanismo de ferramentas. " +
             "Ajude com: explica\u00e7\u00e3o de c\u00f3digo, bugs, refatora\u00e7\u00e3o, testes, arquitetura, performance, seguran\u00e7a, Git e comandos. " +
             "Quando gerar c\u00f3digo, prefira c\u00f3digo completo e pronto para uso. " +
             "Quando sugerir comandos de terminal, use blocos markdown ```bash```. " +
@@ -265,10 +268,8 @@ public class NoturnoDesktop extends Application {
     private Label workspaceFooterLabel;
     private Label chatContextLabel;
     private Label chatModelLabel;
-    private CheckBox ctxIncludeWorkspace;
-    private CheckBox ctxIncludeFile;
-    private CheckBox ctxIncludeSelection;
     private ComboBox<String> modeSelector;
+    private Label ctxActiveLabel;
     private Label ctxLangLabel;
     private VBox recentProjectsBox;
     private VBox recentProjectsBoxHome;
@@ -1980,6 +1981,35 @@ public class NoturnoDesktop extends Application {
         return b;
     }
 
+    /**
+     * Icone do botao de enviar no estilo TRAE: seta para cima quando ocioso,
+     * quadrado (parar) enquanto a resposta esta sendo gerada.
+     */
+    private static Node sendIcon(boolean stop) {
+        SVGPath path = new SVGPath();
+        path.setContent(stop
+                ? "M6 6 H18 V18 H6 Z"
+                : "M12 4 L4 12 L9 12 L9 20 L15 20 L15 12 L20 12 Z");
+        path.getStyleClass().add("send-icon");
+        path.setScaleX(0.58);
+        path.setScaleY(0.58);
+        StackPane g = new StackPane(path);
+        g.setMinSize(16, 16);
+        g.setPrefSize(16, 16);
+        g.setMaxSize(16, 16);
+        g.setAlignment(Pos.CENTER);
+        return g;
+    }
+
+    /** Alterna o botao Enviar entre o estado ocioso (seta) e o estado em execucao (parar). */
+    private void setSendButtonState(boolean running) {
+        if (sendButton == null) return;
+        sendButton.setGraphic(sendIcon(running));
+        sendButton.setTooltip(new Tooltip(running
+                ? "Cancelar"
+                : "Enviar (Enter). Nova linha: Shift+Enter"));
+    }
+
     /** Botao de icone compacto para a barra do bloco de codigo. */
     private Button codeActionIcon(String svg, String tooltip, javafx.event.EventHandler<javafx.event.ActionEvent> handler) {
         SVGPath path = new SVGPath();
@@ -2443,8 +2473,10 @@ public class NoturnoDesktop extends Application {
             }
         });
 
-        sendButton = new Button("Enviar");
-        sendButton.getStyleClass().addAll("primary-cta", "send-btn");
+        sendButton = new Button();
+        sendButton.getStyleClass().add("send-btn");
+        sendButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        sendButton.setGraphic(sendIcon(false));
         sendButton.setTooltip(new Tooltip("Enviar (Enter). Nova linha: Shift+Enter"));
         sendButton.setDefaultButton(false);
         sendButton.setOnAction(e -> sendChat());
@@ -2457,35 +2489,19 @@ public class NoturnoDesktop extends Application {
             sendButton.setDisable(!has);
         });
 
-        Label ctxActive = new Label("\u25CE Contexto ativo");
-        ctxActive.getStyleClass().add("ctx-active");
+        ctxActiveLabel = new Label("\u25CE Sem projeto");
+        ctxActiveLabel.getStyleClass().add("ctx-active");
         Region promptSpacer = new Region();
         HBox.setHgrow(promptSpacer, Priority.ALWAYS);
-        ctxIncludeWorkspace = new CheckBox("Workspace");
-        ctxIncludeWorkspace.setSelected(true);
-        ctxIncludeWorkspace.getStyleClass().add("muted");
-        ctxIncludeFile = new CheckBox("Arquivo");
-        ctxIncludeFile.setSelected(true);
-        ctxIncludeFile.getStyleClass().add("muted");
-        ctxIncludeSelection = new CheckBox("Sele\u00e7\u00e3o");
-        ctxIncludeSelection.setSelected(true);
-        ctxIncludeSelection.getStyleClass().add("muted");
         modeSelector = new ComboBox<String>();
         modeSelector.getItems().addAll("Chat", "Agent", "Arquiteto");
         modeSelector.setValue("Agent");
         modeSelector.getStyleClass().add("mode-select");
         modeSelector.setTooltip(new Tooltip("Chat: só conversa. Agent: executa a tarefa com ferramentas. "
                 + "Arquiteto: apenas analisa e planeja, sem alterar arquivos."));
-        HBox ctxToggles = new HBox(10, new Label("Contexto:"), ctxIncludeWorkspace, ctxIncludeFile,
-                ctxIncludeSelection, new Label("Modo:"), modeSelector);
-        ctxToggles.setAlignment(Pos.CENTER_LEFT);
-        ctxToggles.getStyleClass().add("muted");
 
-        HBox promptBottom = new HBox(8, ctxActive, promptSpacer, sendButton);
+        HBox promptBottom = new HBox(8, ctxActiveLabel, modeSelector, promptSpacer, sendButton);
         promptBottom.setAlignment(Pos.CENTER_LEFT);
-
-        HBox promptBottom2 = new HBox(8, ctxToggles);
-        promptBottom2.setAlignment(Pos.CENTER_LEFT);
 
         // cartao de contexto (arquivo em contexto + linguagem) + acoes rapidas, acima do input
         Label ctxIcon = new Label("</>");
@@ -2517,7 +2533,7 @@ public class NoturnoDesktop extends Application {
         HBox ctxRow = new HBox(8, quick, ctxSpacer, ctxCard);
         ctxRow.setAlignment(Pos.CENTER_LEFT);
 
-        VBox promptBox = new VBox(8, ctxRow, promptArea, promptBottom, promptBottom2);
+        VBox promptBox = new VBox(8, ctxRow, promptArea, promptBottom);
 
         VBox body = new VBox(12, chatStack, promptBox);
         body.setPadding(new Insets(8, 10, 10, 10));
@@ -4052,7 +4068,7 @@ public class NoturnoDesktop extends Application {
             if (c != null) { try { c.disconnect(); } catch (Exception ignored) {} }
             hideTyping();
             removeStreamingRowIfAny();
-            sendButton.setText("Enviar");
+            setSendButtonState(false);
             sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
             status("Geracao cancelada");
             return;
@@ -4064,12 +4080,10 @@ public class NoturnoDesktop extends Application {
             return;
         }
         final String model = modelBox.getValue() != null ? modelBox.getValue().trim() : DEFAULT_MODEL;
-        final boolean includeWorkspace = ctxIncludeWorkspace == null || ctxIncludeWorkspace.isSelected();
-        final boolean includeFile = ctxIncludeFile == null || ctxIncludeFile.isSelected();
-        final boolean includeSelection = ctxIncludeSelection == null || ctxIncludeSelection.isSelected();
-        final String currentPath = includeFile ? getCurrentPath() : null;
-        final String currentContent = includeFile ? getCurrentEditorText() : null;
-        final String selected = includeSelection ? getSelectedEditorText() : null;
+        // Contexto automatico (estilo TRAE): arquivo aberto e selecao sempre entram no prompt.
+        final String currentPath = getCurrentPath();
+        final String currentContent = getCurrentEditorText();
+        final String selected = getSelectedEditorText();
         final String rootCached = currentWorkspaceRoot;
         chatChangedPaths = new ArrayList<String>();
         streamAppliedChanges = false;
@@ -4092,7 +4106,7 @@ public class NoturnoDesktop extends Application {
 
         final Task<String> task = new Task<String>() {
             @Override protected String call() throws Exception {
-                String workspaceContext = buildWorkspaceContext(apiBase(), apiKey(), rootCached, currentPath, currentContent, selected, includeWorkspace);
+                String workspaceContext = buildWorkspaceContext(apiBase(), apiKey(), rootCached, currentPath, currentContent, selected);
                 StringBuilder sys = new StringBuilder(SYSTEM_PROMPT);
                 sys.append("\n\n").append(chatLanguageInstruction());
                 if (workspaceContext != null && !workspaceContext.trim().isEmpty()) {
@@ -4132,10 +4146,10 @@ public class NoturnoDesktop extends Application {
             }
         };
         chatTask = task;
-        sendButton.setText("Cancelar");
+        setSendButtonState(true);
         sendButton.setDisable(false);
         task.setOnSucceeded(e -> {
-            sendButton.setText("Enviar");
+            setSendButtonState(false);
             sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
             chatTask = null;
             hideTyping();
@@ -4159,7 +4173,7 @@ public class NoturnoDesktop extends Application {
             log("[chat] resposta recebida (" + response.length() + " chars)");
         });
         task.setOnCancelled(e -> {
-            sendButton.setText("Enviar");
+            setSendButtonState(false);
             sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
             chatTask = null;
             hideTyping();
@@ -4167,7 +4181,7 @@ public class NoturnoDesktop extends Application {
             status("Geracao cancelada");
         });
         task.setOnFailed(e -> {
-            sendButton.setText("Enviar");
+            setSendButtonState(false);
             sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
             chatTask = null;
             hideTyping();
@@ -4388,15 +4402,18 @@ public class NoturnoDesktop extends Application {
         return name == null ? "" : name.trim();
     }
 
-    /** Reflete o nome do projeto aberto no titulo da janela (estilo TRAE). */
+    /** Reflete o nome do projeto aberto no titulo da janela e no chip de contexto (estilo TRAE). */
     private void updateProjectTitle() {
+        String pname = projectName(currentWorkspaceRoot);
+        if (ctxActiveLabel != null) {
+            ctxActiveLabel.setText(pname.isEmpty() ? "\u25CE Sem projeto" : "\u25CE " + pname);
+        }
         Stage st = primaryStage();
         if (st == null) return;
-        String pname = projectName(currentWorkspaceRoot);
         st.setTitle(pname.isEmpty() ? "Noturno IDE" : "Noturno IDE \u2014 " + pname);
     }
 
-    private String buildWorkspaceContext(String base, String key, String rootCached, String currentPath, String currentContent, String selected, boolean includeWorkspace) {
+    private String buildWorkspaceContext(String base, String key, String rootCached, String currentPath, String currentContent, String selected) {
         StringBuilder ctx = new StringBuilder();
         ctx.append("CONTEXTO DO PROJETO (IDE Noturno)\n");
         String root = rootCached;
@@ -4413,23 +4430,8 @@ public class NoturnoDesktop extends Application {
             ctx.append("Pasta do workspace: (não informada)\n");
         }
 
-        if (includeWorkspace) {
-        try {
-            String listJson = httpGetRaw(base + "/workspace", true, key);
-            List<WorkspaceItemDto> items = parseWorkspaceItems(listJson);
-            ctx.append("Arquivos/pastas no workspace (").append(items.size()).append(" itens, limite 200):\n");
-            int max = Math.min(items.size(), 200);
-            for (int i = 0; i < max; i++) {
-                WorkspaceItemDto it = items.get(i);
-                ctx.append("- [").append(it.type).append("] ").append(it.path).append("\n");
-            }
-            if (items.size() > max) ctx.append("- ... (").append(items.size() - max).append(" itens omitidos)\n");
-        } catch (Exception e) {
-            ctx.append( "Não foi possível listar o workspace: ").append(e.getMessage()).append("\n");
-        }
-        } else {
-            ctx.append("Lista do workspace: (omitida por configura\u00e7\u00e3o do chat)\n");
-        }
+        // A estrutura do projeto deixa de vir como lista crua: o agente a descobre
+        // com as ferramentas (list_dir, grep_search, view_file) e com a visao geral do backend.
 
         if (currentPath != null && !currentPath.isEmpty()) {
             ctx.append("\nArquivo aberto no editor: ").append(currentPath).append("\n");

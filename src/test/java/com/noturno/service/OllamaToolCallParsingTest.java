@@ -53,4 +53,36 @@ class OllamaToolCallParsingTest {
         assertEquals(0, calls.size(), "JSON comum sem arguments nao e chamada de ferramenta");
         assertTrue(cleaned.contains("\"name\":\"meu-app\""), "JSON comum deve permanecer na resposta");
     }
+
+    @Test
+    void shouldConvertShellStyleToolCallIntoExecutableCallAndHideBlock() {
+        // Comportamento observado no qwen2.5-coder:7b - a ferramenta vem como comando em bloco bash.
+        OllamaService service = new OllamaService(null);
+        String leaked = "```bash\nopen_file README.md\n```";
+
+        List<Map<String, Object>> calls = new ArrayList<Map<String, Object>>();
+        String cleaned = service.extractTextualToolCalls(leaked, calls);
+
+        assertEquals(1, calls.size(), "comando de ferramenta app-especifico deve virar chamada");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> fn = (Map<String, Object>) calls.get(0).get("function");
+        assertEquals("open_file", fn.get("name"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> args = (Map<String, Object>) fn.get("arguments");
+        assertEquals("README.md", args.get("path"));
+        assertTrue(cleaned.trim().isEmpty(), "o bloco bash nao deve permanecer no chat");
+    }
+
+    @Test
+    void shouldNotTreatRealShellCommandsAsTools() {
+        // Sugestoes de terminal legitimas (ls, cat) NAO podem ser executadas como ferramentas.
+        OllamaService service = new OllamaService(null);
+        String text = "Rode no terminal:\n```bash\nls -la\ncat README.md\n```";
+
+        List<Map<String, Object>> calls = new ArrayList<Map<String, Object>>();
+        String cleaned = service.extractTextualToolCalls(text, calls);
+
+        assertEquals(0, calls.size(), "comandos reais de shell nao sao ferramentas do app");
+        assertTrue(cleaned.contains("ls -la"), "a sugestao de terminal deve permanecer na resposta");
+    }
 }
