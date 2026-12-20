@@ -30,6 +30,14 @@ public class AgentService {
         void tool(String path);
         void done(String finalAnswer);
         void error(String message);
+
+        // Eventos ricos de execucao (Fase 7). Defaults vazios preservam implementadores existentes.
+        default void thinking(String text) {}
+        default void toolCall(String name, String arguments) {}
+        default void toolResult(String name, String result) {}
+        default void fileChanged(String path) {}
+        default void approvalRequired(String proposalId, String path) {}
+        default void testResult(String summary) {}
     }
 
     private final OllamaService ollamaService;
@@ -75,6 +83,17 @@ public class AgentService {
             exec.setSystem(buildAgentSystem(request.getSystem(), plan));
 
             final List<String> proposals = new ArrayList<String>();
+            AgentTrace trace = new AgentTrace() {
+                @Override public void status(String message) { sink.status(message); }
+                @Override public void thinking(String text) { sink.thinking(text); }
+                @Override public void toolCall(String name, String arguments) { sink.toolCall(name, arguments); }
+                @Override public void toolResult(String name, String result) { sink.toolResult(name, result); }
+                @Override public void fileChanged(String path) { sink.fileChanged(path); }
+                @Override public void approvalRequired(String proposalId, String path) {
+                    sink.approvalRequired(proposalId, path);
+                }
+                @Override public void testResult(String summary) { sink.testResult(summary); }
+            };
             String answer = ollamaService.runAgentTask(exec,
                     sink::token,
                     path -> {
@@ -83,6 +102,7 @@ public class AgentService {
                         }
                         sink.tool(path);
                     },
+                    trace,
                     cancelled::get);
 
             task.setResult(answer);

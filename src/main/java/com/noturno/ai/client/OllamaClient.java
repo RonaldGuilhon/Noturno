@@ -145,6 +145,18 @@ public class OllamaClient {
     public OllamaReply chatStream(String model, List<Map<String, Object>> messages,
                                   List<Map<String, Object>> tools, double temperature,
                                   Consumer<String> onToken, BooleanSupplier cancelled) throws IOException {
+        return chatStream(model, messages, tools, temperature, onToken, null, cancelled);
+    }
+
+    /**
+     * Chamada com stream=true. Entrega os tokens ao vivo (quando onToken != null),
+     * encaminha o raciocinio do modelo (campo "thinking", quando o modelo suporta)
+     * e acumula o conteudo e os tool_calls da resposta.
+     */
+    public OllamaReply chatStream(String model, List<Map<String, Object>> messages,
+                                  List<Map<String, Object>> tools, double temperature,
+                                  Consumer<String> onToken, Consumer<String> onThinking,
+                                  BooleanSupplier cancelled) throws IOException {
         Map<String, Object> body = new HashMap<String, Object>();
         body.put("model", model);
         body.put("messages", messages);
@@ -164,13 +176,14 @@ public class OllamaClient {
                     request.getHeaders().setAccept(Collections.<MediaType>singletonList(MediaType.APPLICATION_JSON));
                     request.getBody().write(payload);
                 },
-                response -> readStream(response, onToken, cancelled));
+                response -> readStream(response, onToken, onThinking, cancelled));
 
         return reply == null ? new OllamaReply() : reply;
     }
 
     /** Le o NDJSON do Ollama, encaminha tokens e acumula conteudo + tool_calls. */
     private OllamaReply readStream(ClientHttpResponse response, Consumer<String> onToken,
+                                   Consumer<String> onThinking,
                                    BooleanSupplier cancelled) throws IOException {
         OllamaReply reply = new OllamaReply();
         StringBuilder content = new StringBuilder();
@@ -196,6 +209,15 @@ public class OllamaClient {
                             if (onToken != null) onToken.accept(token);
                         }
                     }
+                    // Modelos com raciocinio (ex.: variantes "thinking") enviam este campo.
+                    JsonNode th = message.get("thinking");
+                    if (th != null && !th.isNull()) {
+                        String thought = th.asText();
+                        if (thought != null && !thought.isEmpty()) {
+                            reply.thinking.append(thought);
+                            if (onThinking != null) onThinking.accept(thought);
+                        }
+                    }
                     JsonNode tc = message.get("tool_calls");
                     if (tc != null && tc.isArray()) {
                         for (JsonNode x : tc) {
@@ -215,6 +237,7 @@ public class OllamaClient {
     /** Resposta bruta de uma chamada de chat ao Ollama. */
     public static class OllamaReply {
         public String content = "";
+        public StringBuilder thinking = new StringBuilder();
         public List<Map<String, Object>> toolCalls = new ArrayList<Map<String, Object>>();
     }
 }

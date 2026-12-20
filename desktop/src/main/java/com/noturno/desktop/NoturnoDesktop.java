@@ -145,6 +145,7 @@ public class NoturnoDesktop extends Application {
             "N\u00c3O inclua m\u00e9todos que apenas existem no Managed Bean mas n\u00e3o s\u00e3o chamados no arquivo aberto. " +
             "N\u00c3O invente nomes de m\u00e9todos. Bot\u00f5es que usam apenas outcome/f:param fazem navega\u00e7\u00e3o e N\u00c3O chamam m\u00e9todo: diga isso explicitamente. " +
             "Quando citar arquivos, classes, m\u00e9todos ou trechos do projeto, use links markdown clic\u00e1veis no formato [nome](caminho/arquivo.ext#Llinha) quando souber a linha, ou [nome](caminho/arquivo.ext) quando n\u00e3o souber. " +
+            "REGRA CR\u00cdTICA: NUNCA afirme ter criado, editado, implementado ou alterado algo sem ter executado de fato a ferramenta correspondente (criar_arquivo, editar_arquivo, substituir_trecho, etc.). Relate apenas o que foi realmente executado; se nada foi alterado, diga isso explicitamente. " +
             "Se o arquivo estiver vazio ou o contexto n\u00e3o contiver a informa\u00e7\u00e3o, diga isso explicitamente.";
 
     private TextField apiBaseField;
@@ -242,6 +243,15 @@ public class NoturnoDesktop extends Application {
     private VBox extensionsPanel;
     private VBox projectsPanel;
     private VBox settingsPanel;
+    private VBox activityPanel;
+    private VBox activityFeed;
+    private ScrollPane activityScroll;
+    private Label activityStatusLabel;
+    private int activityCount = 0;
+    private boolean activityAutoOpened = false;
+    private VBox activityThinkingEntry;
+    private Label activityThinkingLine;
+    private final StringBuilder activityThinkingBuffer = new StringBuilder();
     private Label contextChipLabel;
     private Label workspaceFooterLabel;
     private Label chatContextLabel;
@@ -586,6 +596,7 @@ public class NoturnoDesktop extends Application {
         Button navProj = railBtn(railIcon("M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"), "Projetos");
         Button navTerm = railBtn(railIcon("M7 6L5.6 7.4L9.2 11L5.6 14.6L7 16L12 11ZM13 15h7v2h-7z"), "Terminal");
         Button navIntel = railBtn(railIcon("M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"), "Intelig\u00eancia do Projeto");
+        Button navActivity = railBtn(railIcon("M23 8c0 1.1-.9 2-2 2-.18 0-.35-.02-.51-.07l-3.56 3.55c.05.16.07.37.07.52 0 1.1-.9 2-2 2s-2-.9-2-2c0-.15.02-.36.07-.52l-2.55-2.55c-.16.05-.37.07-.52.07s-.36-.02-.52-.07l-4.55 4.56c.05.16.07.36.07.51 0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2c.15 0 .36.02.51.07l4.56-4.55C8.02 9.36 8 9.15 8 9c0-1.1.9-2 2-2s2 .9 2 2c0 .15-.02.36-.07.52l2.55 2.55c.16-.05.37-.07.52-.07s.36.02.52.07l3.55-3.56C19.02 8.35 19 8.18 19 8c0-1.1.9-2 2-2s2 .9 2 2z"), "Atividade do agente");
         Button navKb = railBtn(railIcon("M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"), "Base de Conhecimento (NCI)");
         Region grow = new Region(); VBox.setVgrow(grow, Priority.ALWAYS);
         Button navSettings = railBtn(railIcon("M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"), "Configura\u00e7\u00f5es");
@@ -595,16 +606,18 @@ public class NoturnoDesktop extends Application {
         navProj.setOnAction(e -> toggleSidePanel("projects"));
         navTerm.setOnAction(e -> showBottomDock());
         navIntel.setOnAction(e -> showIntelligenceModal());
+        navActivity.setOnAction(e -> toggleSidePanel("activity"));
         navKb.setOnAction(e -> openKnowledgeBaseTab());
         navSettings.setOnAction(e -> toggleSidePanel("settings"));
 
-        rail.getChildren().addAll(navExplorer, navGit, navProj, navTerm, navIntel, navKb, grow, navSettings);
+        rail.getChildren().addAll(navExplorer, navGit, navProj, navTerm, navIntel, navActivity, navKb, grow, navSettings);
         // store refs by userData
         navExplorer.setUserData("explorer");
         navGit.setUserData("git");
         navProj.setUserData("projects");
+        navActivity.setUserData("activity");
         navSettings.setUserData("settings");
-        railButtons = new Button[]{navExplorer, navGit, navProj, navSettings};
+        railButtons = new Button[]{navExplorer, navGit, navProj, navActivity, navSettings};
         rail.setUserData(railButtons);
 
         explorerPanel = buildExplorerPanel();
@@ -613,14 +626,16 @@ public class NoturnoDesktop extends Application {
         extensionsPanel = buildPlaceholderPanel("EXTENS\u00d5ES", "Extens\u00f5es", "Gerenciador de extens\u00f5es planejado. A arquitetura atual foca no n\u00facleo IDE + Ollama local.", null, null);
         projectsPanel = buildProjectsPanel();
         settingsPanel = buildSettingsPanel();
+        activityPanel = buildActivityPanel();
 
         // Pain\u00e9is removidos da rail (Busca/Extens\u00f5es/IA) n\u00e3o aparecem no menu lateral.
-        sidePanelStack = new StackPane(explorerPanel, searchPanel, gitPanel, extensionsPanel, projectsPanel, settingsPanel);
+        sidePanelStack = new StackPane(explorerPanel, searchPanel, gitPanel, extensionsPanel, projectsPanel, settingsPanel, activityPanel);
         searchPanel.setVisible(false); searchPanel.setManaged(false);
         gitPanel.setVisible(false); gitPanel.setManaged(false);
         extensionsPanel.setVisible(false); extensionsPanel.setManaged(false);
         projectsPanel.setVisible(false); projectsPanel.setManaged(false);
         settingsPanel.setVisible(false); settingsPanel.setManaged(false);
+        activityPanel.setVisible(false); activityPanel.setManaged(false);
 
         HBox wrap = new HBox(rail, sidePanelStack);
         HBox.setHgrow(sidePanelStack, Priority.ALWAYS);
@@ -670,6 +685,7 @@ public class NoturnoDesktop extends Application {
         setPanelVisible(extensionsPanel, "extensions".equals(name));
         setPanelVisible(projectsPanel, "projects".equals(name));
         setPanelVisible(settingsPanel, "settings".equals(name));
+        setPanelVisible(activityPanel, "activity".equals(name));
         // update rail styles
         Button[] btns = railButtons;
         if (btns != null) {
@@ -2026,6 +2042,140 @@ public class NoturnoDesktop extends Application {
         box.setPrefWidth(320);
         box.setMinWidth(260);
         return box;
+    }
+
+    /**
+     * Painel da rail que acompanha, em tempo real, a execucao do agente:
+     * pensamento, chamadas de ferramenta, resultados, arquivos alterados,
+     * validacoes de teste/compilacao e pedidos de aprovacao.
+     */
+    private VBox buildActivityPanel() {
+        Label kicker = new Label("ATIVIDADE");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Atividade do agente");
+        title.getStyleClass().add("panel-title");
+        Label sub = new Label("Fluxo de execucao do agente: raciocinio, ferramentas, arquivos e validacoes.");
+        sub.getStyleClass().add("panel-sub");
+        sub.setWrapText(true);
+
+        activityStatusLabel = new Label("Aguardando execucao...");
+        activityStatusLabel.getStyleClass().add("muted");
+        activityStatusLabel.setWrapText(true);
+
+        Button clear = new Button("Limpar");
+        clear.getStyleClass().add("ghost-btn");
+        clear.setOnAction(e -> clearActivity());
+
+        HBox toolbar = new HBox(8, activityStatusLabel, clear);
+        toolbar.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(activityStatusLabel, Priority.ALWAYS);
+
+        activityFeed = new VBox(6);
+        activityFeed.setPadding(new Insets(4, 2, 4, 2));
+        activityScroll = new ScrollPane(activityFeed);
+        activityScroll.setFitToWidth(true);
+        activityScroll.getStyleClass().add("activity-scroll");
+        VBox.setVgrow(activityScroll, Priority.ALWAYS);
+
+        VBox content = new VBox(8, kicker, title, sub, new Separator(), toolbar, activityScroll);
+        content.setPadding(new Insets(18));
+        VBox box = new VBox(content);
+        box.getStyleClass().add("side-panel");
+        box.setPrefWidth(320);
+        box.setMinWidth(260);
+        return box;
+    }
+
+    private void clearActivity() {
+        if (activityFeed != null) activityFeed.getChildren().clear();
+        activityCount = 0;
+        activityThinkingEntry = null;
+        activityThinkingLine = null;
+        activityThinkingBuffer.setLength(0);
+        if (activityStatusLabel != null) activityStatusLabel.setText("Aguardando execucao...");
+    }
+
+    /** Atualiza, no lugar, a entrada de raciocinio do modelo (evita inundar o feed). */
+    private void recordThinking(String chunk) {
+        if (activityFeed == null || chunk == null) return;
+        final String piece = chunk;
+        if (piece.isEmpty()) return;
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater(() -> recordThinking(piece));
+            return;
+        }
+        activityThinkingBuffer.append(piece);
+        if (activityThinkingBuffer.length() > 4000) {
+            activityThinkingBuffer.delete(0, activityThinkingBuffer.length() - 4000);
+        }
+        if (activityThinkingEntry == null) {
+            Label chip = new Label("PENSANDO");
+            chip.getStyleClass().addAll("activity-chip", "activity-chip-pensando");
+            activityThinkingLine = new Label();
+            activityThinkingLine.getStyleClass().add("activity-line");
+            activityThinkingLine.setWrapText(true);
+            activityThinkingEntry = new VBox(2, chip, activityThinkingLine);
+            activityThinkingEntry.getStyleClass().add("activity-entry");
+            activityFeed.getChildren().add(activityThinkingEntry);
+        }
+        String txt = activityThinkingBuffer.toString().trim();
+        activityThinkingLine.setText(txt.length() > 600 ? "…" + txt.substring(txt.length() - 600) : txt);
+        if (activityStatusLabel != null) activityStatusLabel.setText("Raciocinando...");
+        if (activityScroll != null) Platform.runLater(() -> activityScroll.setVvalue(1.0));
+    }
+
+    /**
+     * Registra uma linha no painel de atividade. Seguro para chamar de
+     * qualquer thread (redireciona para a thread da UI JavaFX).
+     */
+    private void recordActivity(String kind, String text) {
+        if (activityFeed == null) return;
+        final String label = kind == null ? "" : kind;
+        final String body = text == null ? "" : text.trim();
+        if (body.isEmpty()) return;
+        if (!Platform.isFxApplicationThread()) {
+            Platform.runLater(() -> recordActivity(label, body));
+            return;
+        }
+        // Um novo evento encerra o bloco de raciocinio corrente.
+        activityThinkingEntry = null;
+        activityThinkingLine = null;
+        activityThinkingBuffer.setLength(0);
+        Label chip = new Label(label.toUpperCase());
+        chip.getStyleClass().addAll("activity-chip", "activity-chip-" + label.toLowerCase(Locale.ROOT));
+        Label line = new Label(body.length() > 600 ? body.substring(0, 600) + "…" : body);
+        line.getStyleClass().add("activity-line");
+        line.setWrapText(true);
+        VBox entry = new VBox(2, chip, line);
+        entry.getStyleClass().add("activity-entry");
+        activityFeed.getChildren().add(entry);
+        activityCount++;
+        // Limita o crescimento do feed em execucoes muito longas.
+        if (activityFeed.getChildren().size() > 300) {
+            activityFeed.getChildren().remove(0, activityFeed.getChildren().size() - 300);
+        }
+        if (activityStatusLabel != null) {
+            activityStatusLabel.setText(activityCount + " evento(s)");
+        }
+        if (activityScroll != null) {
+            Platform.runLater(() -> activityScroll.setVvalue(1.0));
+        }
+    }
+
+    /** Abre o painel de atividade automaticamente na primeira ferramenta da execucao. */
+    private void maybeAutoOpenActivity() {
+        if (activityAutoOpened) return;
+        activityAutoOpened = true;
+        if (!"activity".equals(activeNav) || sidePanelStack == null || !sidePanelStack.isVisible()) {
+            showSidePanel("activity");
+        }
+    }
+
+    private static String firstLineOf(String s) {
+        if (s == null) return "";
+        String t = s.replace("\r", "");
+        int nl = t.indexOf('\n');
+        return nl >= 0 ? t.substring(0, nl) : t;
     }
 
     private VBox buildSettingsPanel() {
@@ -3749,6 +3899,10 @@ public class NoturnoDesktop extends Application {
         final String rootCached = currentWorkspaceRoot;
         chatChangedPaths = new ArrayList<String>();
         streamAppliedChanges = false;
+        activityAutoOpened = false;
+        activityThinkingEntry = null;
+        activityThinkingLine = null;
+        activityThinkingBuffer.setLength(0);
         // mantem o tamanho do campo estavel (nao encolhe apos envio)
         addUserMessage(prompt);
         promptArea.clear();
@@ -3941,7 +4095,37 @@ public class NoturnoDesktop extends Application {
                         if (s != null && !s.isEmpty()) {
                             final String block = "\n\n> " + s.replace("\n", "\n> ") + "\n\n";
                             Platform.runLater(() -> appendStreamingToken(block));
+                            recordActivity("status", s);
                         }
+                    } else if ("thinking".equals(eventName)) {
+                        recordThinking(unescapeSseData(data));
+                    } else if ("tool_call".equals(eventName)) {
+                        final String toolName = extractJsonString(data, "tool");
+                        final String args = extractJsonString(data, "detail");
+                        maybeAutoOpenActivity();
+                        recordActivity("ferramenta",
+                                (toolName == null ? "?" : toolName) +
+                                        (args == null || args.trim().isEmpty() ? "" : "  " + args.trim()));
+                    } else if ("tool_result".equals(eventName)) {
+                        final String toolName = extractJsonString(data, "tool");
+                        final String result = extractJsonString(data, "detail");
+                        recordActivity("resultado",
+                                (toolName == null ? "?" : toolName) + " -> " + firstLineOf(result));
+                    } else if ("file_changed".equals(eventName)) {
+                        String path = unescapeSseData(data);
+                        if (path != null && !path.trim().isEmpty()) {
+                            recordActivity("arquivo", path.trim());
+                        }
+                    } else if ("test_result".equals(eventName)) {
+                        String summary = unescapeSseData(data);
+                        if (summary != null && !summary.trim().isEmpty()) {
+                            recordActivity("validacao", summary.trim());
+                        }
+                    } else if ("approval_required".equals(eventName)) {
+                        String proposalId = unescapeSseData(data);
+                        recordActivity("aprovacao",
+                                "Alteracao aguardando aprovacao" +
+                                        (proposalId == null || proposalId.trim().isEmpty() ? "" : " (" + proposalId.trim() + ")"));
                     } else if ("done".equals(eventName)) {
                         // O backend envia o texto final autoritativo: usa-o (corrige eventuais
                         // tokens parciais/JSON vazados ao longo do stream).

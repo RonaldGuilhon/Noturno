@@ -250,6 +250,37 @@
 .section-label { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; -fx-font-weight: 800; }
 .muted { -fx-text-fill: -c-fg-dim; -fx-font-size: 11px; }
 
+/* ---- Painel de atividade do agente ---- */
+.activity-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+    -fx-border-color: transparent;
+}
+.activity-scroll .viewport { -fx-background-color: transparent; }
+.activity-entry {
+    -fx-background-color: -c-surface;
+    -fx-background-radius: 8;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+    -fx-padding: 7 9 7 9;
+}
+.activity-chip {
+    -fx-font-size: 9px;
+    -fx-font-weight: 800;
+    -fx-text-fill: -c-fg-dim;
+}
+.activity-chip-ferramenta { -fx-text-fill: -c-accent; }
+.activity-chip-resultado { -fx-text-fill: -c-fg-faint; }
+.activity-chip-arquivo   { -fx-text-fill: -c-ok; }
+.activity-chip-validacao { -fx-text-fill: -c-accent-hi; }
+.activity-chip-aprovacao { -fx-text-fill: -c-accent-hi; }
+.activity-chip-pensando  { -fx-text-fill: -c-fg-faint; }
+.activity-line {
+    -fx-text-fill: -c-fg;
+    -fx-font-size: 11px;
+    -fx-line-spacing: 1px;
+}
+
 /* ---- Tree / explorer ---- */
 .tree-view, .explorer {
     -fx-background-color: -c-panel;

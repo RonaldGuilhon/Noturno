@@ -81,7 +81,7 @@ class AgentServiceTest {
     @Test
     void shouldPlanExecuteAndCompleteTask() throws Exception {
         planResponse("1. Ler o XHTML\n2. Corrigir o bean\n3. Validar");
-        when(ollamaService.runAgentTask(any(ChatRequest.class), any(), any(), any()))
+        when(ollamaService.runAgentTask(any(ChatRequest.class), any(), any(), any(), any()))
                 .thenReturn("Corrigi o cadastro.");
 
         AgentTask task = service.run(request(), events());
@@ -95,7 +95,7 @@ class AgentServiceTest {
     @Test
     void shouldWaitApprovalWhenProposalIsCreated() throws Exception {
         planResponse("1. Alterar o bean");
-        when(ollamaService.runAgentTask(any(ChatRequest.class), any(), any(), any()))
+        when(ollamaService.runAgentTask(any(ChatRequest.class), any(), any(), any(), any()))
                 .thenAnswer(inv -> {
                     @SuppressWarnings("unchecked")
                     Consumer<String> onTool = (Consumer<String>) inv.getArgument(2);
@@ -113,7 +113,7 @@ class AgentServiceTest {
     @Test
     void shouldMarkTaskFailedOnError() throws Exception {
         planResponse("1. Fazer algo");
-        when(ollamaService.runAgentTask(any(ChatRequest.class), any(), any(), any()))
+        when(ollamaService.runAgentTask(any(ChatRequest.class), any(), any(), any(), any()))
                 .thenThrow(new RuntimeException("falhou no modelo"));
 
         AgentTask task = service.run(request(), events());

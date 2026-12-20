@@ -237,6 +237,62 @@ public class ProjectIntelligenceService {
         return out;
     }
 
+    /** Análise completa de um arquivo (símbolos, imports, herança, chamadas) ou null. */
+    public FileAnalysis analysisForFile(String file) {
+        ProjectIndex index = loadIndex();
+        if (index == null || file == null) return null;
+        String needle = file.replace('\\', '/').trim();
+        for (FileAnalysis fa : index.files) {
+            if (fa == null || fa.file == null) continue;
+            String path = fa.file.replace('\\', '/');
+            if (path.equalsIgnoreCase(needle) || path.endsWith("/" + needle)) return fa;
+        }
+        return null;
+    }
+
+    /** Símbolos (classes, métodos, campos) cujo nome ou nome qualificado casa com a consulta. */
+    public List<CodeSymbol> findSymbols(String query, int limit) {
+        List<CodeSymbol> out = new ArrayList<CodeSymbol>();
+        ProjectIndex index = loadIndex();
+        if (index == null || query == null) return out;
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        if (q.isEmpty()) return out;
+        int max = limit <= 0 ? 50 : limit;
+        for (FileAnalysis fa : index.files) {
+            if (fa == null || fa.symbols == null) continue;
+            for (CodeSymbol s : fa.symbols) {
+                String name = s.name == null ? "" : s.name.toLowerCase(Locale.ROOT);
+                String qual = s.getQualifiedName() == null ? "" : s.getQualifiedName().toLowerCase(Locale.ROOT);
+                if (name.contains(q) || qual.contains(q)) {
+                    out.add(s);
+                    if (out.size() >= max) return out;
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Chamadas conhecidas para um método (quem chama o quê), como "origem -> destino (arquivo:linha)". */
+    public List<String> referencesTo(String methodName, int limit) {
+        List<String> out = new ArrayList<String>();
+        ProjectIndex index = loadIndex();
+        if (index == null || methodName == null) return out;
+        String m = methodName.trim().toLowerCase(Locale.ROOT);
+        if (m.isEmpty()) return out;
+        int max = limit <= 0 ? 50 : limit;
+        for (FileAnalysis fa : index.files) {
+            if (fa == null || fa.calls == null) continue;
+            for (FileAnalysis.CallRef c : fa.calls) {
+                if (c == null || c.to == null) continue;
+                if (c.to.toLowerCase(Locale.ROOT).contains(m)) {
+                    out.add(c.from + " -> " + c.to + " (" + fa.file + ":" + c.line + ")");
+                    if (out.size() >= max) return out;
+                }
+            }
+        }
+        return out;
+    }
+
     public Map<String, Object> dependencies() {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         ProjectIndex index = loadIndex();

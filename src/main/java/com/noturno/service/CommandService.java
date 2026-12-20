@@ -46,6 +46,12 @@ public class CommandService {
 
     private static final Pattern COMMAND_PATTERN = Pattern.compile("^[a-zA-Z0-9_\\-\\.\\/\\\\]+");
 
+    /** Tempo maximo (segundos) que um comando pode rodar quando o cliente pede um timeout maior. */
+    private static final int MAX_TIMEOUT_SECONDS = 600;
+
+    /** Tempo maximo (segundos) padrao de execucao de um comando. */
+    private static final int DEFAULT_TIMEOUT_SECONDS = 30;
+
     private final WorkspaceService workspaceService;
 
     public CommandService(WorkspaceService workspaceService) {
@@ -118,7 +124,7 @@ public class CommandService {
                 }
             }
 
-            boolean finished = process.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+            boolean finished = process.waitFor(resolveTimeout(request), java.util.concurrent.TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
                 return new ExecResult(output.toString().trim() + "\n[process timed out]", -1);
@@ -132,6 +138,13 @@ public class CommandService {
             Thread.currentThread().interrupt();
             return new ExecResult("Command interrupted: " + e.getMessage(), -1);
         }
+    }
+
+    /** Timeout respeitando o pedido do cliente, limitado a MAX_TIMEOUT_SECONDS. */
+    private int resolveTimeout(ExecRequest request) {
+        Integer requested = request.getTimeoutSeconds();
+        if (requested == null || requested <= 0) return DEFAULT_TIMEOUT_SECONDS;
+        return Math.min(requested, MAX_TIMEOUT_SECONDS);
     }
 
     private List<String> buildCommandArgs(String command, String cmdName) {

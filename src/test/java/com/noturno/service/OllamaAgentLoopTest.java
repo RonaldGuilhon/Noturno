@@ -71,7 +71,7 @@ class OllamaAgentLoopTest {
 
         // Rodadas 1 e 2: o modelo pede a MESMA ferramenta -> deve parar a repeticao e pedir texto.
         // Rodada 3: modelo responde em texto, encerrando o loop.
-        when(client.chatStream(anyString(), anyList(), anyList(), anyDouble(), any(), any()))
+        when(client.chatStream(anyString(), anyList(), anyList(), anyDouble(), any(), any(), any()))
                 .thenReturn(reply("", repeating))
                 .thenReturn(reply("", repeating))
                 .thenReturn(reply("Pronto, verifiquei os arquivos.", new ArrayList<Map<String, Object>>()));

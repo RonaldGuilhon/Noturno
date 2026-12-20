@@ -3,6 +3,7 @@ package com.noturno.controller;
 import com.noturno.config.OllamaConfig;
 import com.noturno.model.ChatRequest;
 import com.noturno.model.ChatResponse;
+import com.noturno.service.AgentTrace;
 import com.noturno.service.MetricsService;
 import com.noturno.service.OllamaService;
 import com.noturno.service.WorkspaceService;
@@ -104,6 +105,21 @@ public class ChatController {
                                 try { emitter.complete(); } catch (Exception ignored) {}
                             },
                             path -> send(emitter, "tool", path),
+                            new AgentTrace() {
+                                @Override public void status(String message) { send(emitter, "status", message); }
+                                @Override public void thinking(String text) { send(emitter, "thinking", text); }
+                                @Override public void toolCall(String name, String arguments) {
+                                    sendObject(emitter, "tool_call", toolPayload(name, arguments));
+                                }
+                                @Override public void toolResult(String name, String result) {
+                                    sendObject(emitter, "tool_result", toolPayload(name, result));
+                                }
+                                @Override public void fileChanged(String path) { send(emitter, "file_changed", path); }
+                                @Override public void approvalRequired(String proposalId, String path) {
+                                    send(emitter, "approval_required", proposalId);
+                                }
+                                @Override public void testResult(String summary) { send(emitter, "test_result", summary); }
+                            },
                             cancelled::get);
                 } catch (Exception e) {
                     try { emitter.completeWithError(e); } catch (Exception ignored) {}
@@ -126,6 +142,24 @@ public class ChatController {
         } catch (Exception e) {
             return false;
         }
+    }
+
+    /** Envia um evento SSE com payload estruturado (Jackson serializa o objeto). */
+    private boolean sendObject(SseEmitter emitter, String eventName, Object data) {
+        try {
+            emitter.send(SseEmitter.event().name(eventName).data(data));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Payload de tool_call/tool_result: nome da ferramenta + detalhe (argumentos ou resultado). */
+    private static Map<String, Object> toolPayload(String name, String detail) {
+        Map<String, Object> m = new HashMap<String, Object>();
+        m.put("tool", name == null ? "" : name);
+        m.put("detail", detail == null ? "" : detail);
+        return m;
     }
 
     @PostMapping("/apply")

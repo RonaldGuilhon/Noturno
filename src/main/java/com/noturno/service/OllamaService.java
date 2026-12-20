@@ -37,6 +37,9 @@ public class OllamaService {
     private static final Pattern EL_REF =
             Pattern.compile("#\\{\\s*([A-Za-z_][A-Za-z0-9_]*)\\.([A-Za-z_][A-Za-z0-9_]*)");
 
+    /** "exit code: N" nas saidas de comandos (validacao real de testes/compilacao). */
+    private static final Pattern EXIT_CODE = Pattern.compile("exit code:\\s*(-?\\d+)");
+
     private final OllamaConfig config;
     private final WorkspaceInvestigationService investigation;
     private final OllamaClient ollamaClient;
@@ -91,16 +94,23 @@ public class OllamaService {
         streamChat(request, onToken, onError, s -> onDone.run(), onToolPath, null);
     }
 
-    /**
-     * Streaming com a resposta final autoritativa (onFinal) e suporte a cancelamento.
-     * Os tokens sao entregues ao vivo conforme chegam do Ollama; a resposta final
-     * corresponde ao texto definitivo (ja sem JSON de ferramenta vazado, etc.).
-     */
+    /** Versao com a resposta final autoritativa (onFinal) e suporte a cancelamento. */
     public void streamChat(ChatRequest request, Consumer<String> onToken,
                            Consumer<String> onError, Consumer<String> onFinal,
                            Consumer<String> onToolPath, BooleanSupplier cancelled) {
+        streamChat(request, onToken, onError, onFinal, onToolPath, null, cancelled);
+    }
+
+    /**
+     * Streaming com eventos ricos de execucao (Fase 7): alem dos tokens, notifica
+     * status, thinking, tool_call, tool_result, file_changed, approval_required e test_result.
+     */
+    public void streamChat(ChatRequest request, Consumer<String> onToken,
+                           Consumer<String> onError, Consumer<String> onFinal,
+                           Consumer<String> onToolPath, AgentTrace trace,
+                           BooleanSupplier cancelled) {
         try {
-            String answer = runAgent(request, onToken, onToolPath, cancelled);
+            String answer = runAgent(request, onToken, onToolPath, trace, cancelled);
             onFinal.accept(answer);
         } catch (Exception e) {
             onError.accept("Erro ao comunicar com Ollama: " + e.getMessage());
@@ -110,7 +120,7 @@ public class OllamaService {
     /** Chamada nao-stream (usada pelo endpoint /chat e por testes). */
     public ChatResponse chat(ChatRequest request) {
         try {
-            String answer = runAgent(request, null, null, null);
+            String answer = runAgent(request, null, null, null, null);
             return new ChatResponse(answer, extractCommands(answer));
         } catch (Exception e) {
             return new ChatResponse("Erro ao comunicar com Ollama: " + e.getMessage()
@@ -123,7 +133,14 @@ public class OllamaService {
     /** Entrada publica do loop agentico, usada pelo modo Agent. */
     public String runAgentTask(ChatRequest request, Consumer<String> onToken,
                                Consumer<String> onToolPath, BooleanSupplier cancelled) throws Exception {
-        return runAgent(request, onToken, onToolPath, cancelled);
+        return runAgent(request, onToken, onToolPath, null, cancelled);
+    }
+
+    /** Entrada do loop agentico com eventos ricos de execucao. */
+    public String runAgentTask(ChatRequest request, Consumer<String> onToken,
+                               Consumer<String> onToolPath, AgentTrace trace,
+                               BooleanSupplier cancelled) throws Exception {
+        return runAgent(request, onToken, onToolPath, trace, cancelled);
     }
 
     private String resolveModel(ChatRequest request) {
@@ -137,7 +154,9 @@ public class OllamaService {
      * modelo responde sem tool_calls (ou no ultimo round, sem ferramentas).
      */
     private String runAgent(ChatRequest request, Consumer<String> onToken,
-                            Consumer<String> onToolPath, BooleanSupplier cancelled) throws Exception {
+                            Consumer<String> onToolPath, AgentTrace trace,
+                            BooleanSupplier cancelled) throws Exception {
+        final AgentTrace events = trace == null ? AgentTrace.NOOP : trace;
         String model = resolveModel(request);
         List<Map<String, Object>> messages = buildOllamaMessages(request);
         List<Map<String, Object>> tools = toolExecutor == null
@@ -149,6 +168,33 @@ public class OllamaService {
         boolean writeExecuted = false;
         String lastToolSignature = null;
 
+        // Registro real da execucao, usado no relatorio final e na correcao iterativa.
+        final List<String> activity = new ArrayList<String>();
+        final Set<String> toolsUsed = new LinkedHashSet<String>();
+        final List<String> changedFiles = new ArrayList<String>();
+        boolean testsRan = false, testsPassed = false, buildRan = false, buildPassed = false;
+        int correctionNudges = 0;
+        final int MAX_CORRECTION_NUDGES = 2;
+
+        // Alem do aviso de caminho ja usado pelo chat, alimenta o painel de atividades
+        // com file_changed / approval_required (toda notificacao = operacao real).
+        Consumer<String> tracePath = path -> {
+            if (onToolPath != null) onToolPath.accept(path);
+            if (path == null) return;
+            if (path.startsWith("proposal:")) {
+                events.approvalRequired(path.substring("proposal:".length()), null);
+            } else if (path.startsWith("open:")) {
+                String p = path.substring("open:".length());
+                if (!changedFiles.contains(p)) changedFiles.add(p);
+                events.fileChanged(p);
+            } else {
+                if (!changedFiles.contains(path)) changedFiles.add(path);
+                events.fileChanged(path);
+            }
+        };
+
+        events.status("Analisando a solicitacao...");
+
         for (int round = 0; round < MAX_TOOL_ROUNDS; round++) {
             if (cancelled != null && cancelled.getAsBoolean()) return "";
 
@@ -156,6 +202,7 @@ public class OllamaService {
             if (round == MAX_TOOL_ROUNDS - 1 && !forcedFinal) {
                 forcedFinal = true;
                 tools = new ArrayList<Map<String, Object>>();
+                events.status("Gerando a resposta final...");
                 messages.add(message("user",
                         "Agora responda a pergunta original em portugues, usando apenas texto e markdown. "
                         + "Nao use ferramentas e NAO escreva JSON de chamada de ferramenta."));
@@ -166,7 +213,7 @@ public class OllamaService {
             // o texto de TODAS as rodadas na mesma bolha - parecia um "loop", com a resposta
             // duplicada/repetida. Agora bufferizamos a rodada e so emitimos a resposta final, uma vez.
             OllamaClient.OllamaReply reply = ollamaClient.chatStream(
-                    model, messages, tools, 0.2, null, cancelled);
+                    model, messages, tools, 0.2, null, thought -> events.thinking(thought), cancelled);
             String content = reply.content;
             List<Map<String, Object>> toolCalls = reply.toolCalls;
             if (toolCalls == null) toolCalls = new ArrayList<Map<String, Object>>();
@@ -221,7 +268,8 @@ public class OllamaService {
                 // ANTES da resposta, injetando o inventario/arquivos no prompt (buildOllamaMessages),
                 // em vez de reescrever a resposta depois - reescrever via segunda chamada e fragil
                 // com modelos pequenos e fazia o modelo ecoar a instrucao.
-                String answer = stripToolJson(content);
+                String answer = withReport(stripToolJson(content), activity, toolsUsed, changedFiles,
+                        testsRan, testsPassed, buildRan, buildPassed);
                 emit(answer, onToken);
                 return answer;
             }
@@ -232,6 +280,8 @@ public class OllamaService {
                 if (clean.trim().isEmpty()) {
                     clean = "Conclui a investigacao, mas nao consegui gerar a resposta final. Tente novamente.";
                 }
+                clean = withReport(clean, activity, toolsUsed, changedFiles,
+                        testsRan, testsPassed, buildRan, buildPassed);
                 emit(clean, onToken);
                 return clean;
             }
@@ -261,16 +311,40 @@ public class OllamaService {
             assistant.put("tool_calls", toolCalls);
             messages.add(assistant);
 
+            String roundFailure = null;
             for (Map<String, Object> call : toolCalls) {
                 String id = asText(call.get("id"));
                 @SuppressWarnings("unchecked")
                 Map<String, Object> fn = (Map<String, Object>) call.get("function");
                 String name = fn == null ? "" : asText(fn.get("name"));
                 Object rawArgs = fn == null ? null : fn.get("arguments");
-                String result = executeTool(name, rawArgs, onToolPath);
+                if (name == null || name.trim().isEmpty()) continue;
+
+                toolsUsed.add(name);
+                events.status("Executando ferramenta: " + name);
+                events.toolCall(name, argsToText(rawArgs));
+
+                String result = executeTool(name, rawArgs, tracePath);
                 if (toolExecutor != null) {
                     AgentTool executed = toolExecutor.getRegistry().get(name);
                     if (executed != null && executed.requiresApproval()) writeExecuted = true;
+                }
+
+                events.toolResult(name, result);
+                activity.add(name + ": " + firstLine(result));
+
+                // Validacao por resultado REAL da ferramenta (nao pela afirmacao do modelo).
+                String failure = failureKind(name, result);
+                if ("test".equals(failure)) {
+                    testsRan = true;
+                    testsPassed = validationPassed(result);
+                    if (!testsPassed) roundFailure = name;
+                    events.testResult(summaryOfValidation(name, result));
+                } else if ("build".equals(failure)) {
+                    buildRan = true;
+                    buildPassed = validationPassed(result);
+                    if (!buildPassed) roundFailure = name;
+                    events.testResult(summaryOfValidation(name, result));
                 }
 
                 Map<String, Object> toolMsg = new HashMap<String, Object>();
@@ -279,8 +353,109 @@ public class OllamaService {
                 toolMsg.put("content", result);
                 messages.add(toolMsg);
             }
+
+            // Correcao iterativa dirigida por erro: apos uma validacao que falhou, orienta o
+            // modelo a corrigir os arquivos e validar de novo (limitado a MAX_CORRECTION_NUDGES).
+            if (roundFailure != null && correctionNudges < MAX_CORRECTION_NUDGES) {
+                correctionNudges++;
+                events.status("Analisando falhas e corrigindo...");
+                messages.add(message("user",
+                        "A ultima validacao (testes/compilacao) FALHOU. Analise a saida real mostrada acima, "
+                        + "localize os arquivos responsaveis, corrija com as ferramentas de edicao e "
+                        + "execute a validacao novamente para confirmar. "
+                        + "Se nao for possivel corrigir automaticamente, explique o motivo tecnico. "
+                        + "Responda em Portugues do Brasil."));
+            }
         }
         return "Nao foi possivel concluir a investigacao automatica do workspace.";
+    }
+
+    /** Junta ao texto final um relatorio compacto baseado nos resultados reais da execucao. */
+    private String withReport(String answer, List<String> activity, Set<String> toolsUsed,
+                              List<String> changedFiles, boolean testsRan, boolean testsPassed,
+                              boolean buildRan, boolean buildPassed) {
+        boolean producedWork = !changedFiles.isEmpty() || testsRan || buildRan;
+        if (!producedWork || activity.isEmpty()) return answer;
+        StringBuilder sb = new StringBuilder(answer == null ? "" : answer);
+        sb.append("\n\n---\n**Relatorio de execucao do agente**\n");
+        sb.append("- Ferramentas executadas: ").append(toolsUsed.size())
+                .append(join(toolsUsed)).append('\n');
+        sb.append("- Arquivos alterados: ");
+        if (changedFiles.isEmpty()) {
+            sb.append("nenhum");
+        } else {
+            sb.append(changedFiles.size()).append(" (").append(join(changedFiles)).append(")");
+        }
+        sb.append('\n');
+        if (testsRan) sb.append("- Testes: ").append(testsPassed ? "PASSARAM" : "FALHARAM").append('\n');
+        if (buildRan) sb.append("- Compilacao: ").append(buildPassed ? "OK" : "FALHOU").append('\n');
+        return sb.toString();
+    }
+
+    /** Classifica o resultado: retorna "test", "build" ou null quando nao e uma validacao que falhou. */
+    private String failureKind(String name, String result) {
+        if (name == null || result == null) return null;
+        String n = name.toLowerCase(Locale.ROOT);
+        boolean isTest = n.contains("teste") || n.contains("test");
+        boolean isBuild = n.contains("compil") || n.contains("build") || n.contains("package");
+        if (!isTest && !isBuild) return null;
+        if (validationPassed(result)) return null;
+        return isTest ? "test" : "build";
+    }
+
+    /** Resultado real de uma validacao: exit code 0 ou o marcador textual de sucesso dos testes. */
+    private boolean validationPassed(String result) {
+        if (result == null) return false;
+        if (result.contains("TODOS PASSARAM")) return true;
+        if (result.contains("FALHOU") || result.contains("BUILD FAILURE") || result.contains("COMPILATION ERROR")) {
+            return false;
+        }
+        Matcher m = EXIT_CODE.matcher(result);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1)) == 0;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private String summaryOfValidation(String name, String result) {
+        String line = firstLine(result);
+        return name + ": " + (validationPassed(result) ? "OK" : "FALHOU")
+                + (line.isEmpty() ? "" : " (" + line + ")");
+    }
+
+    /** Primeira linha nao vazia da saida, truncada, para resumos do painel de atividades. */
+    private String firstLine(String text) {
+        if (text == null) return "";
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (!line.isEmpty()) return line.length() > 160 ? line.substring(0, 160) + "..." : line;
+        }
+        return "";
+    }
+
+    private String argsToText(Object rawArgs) {
+        if (rawArgs == null) return "";
+        if (rawArgs instanceof Map) {
+            try {
+                return mapper.writeValueAsString(rawArgs);
+            } catch (Exception e) {
+                return String.valueOf(rawArgs);
+            }
+        }
+        return String.valueOf(rawArgs);
+    }
+
+    private static String join(java.util.Collection<String> items) {
+        StringBuilder sb = new StringBuilder();
+        int i = 0;
+        for (String s : items) {
+            sb.append(i++ == 0 ? "" : ", ").append(s);
+        }
+        return sb.length() == 0 ? "" : " (" + sb.toString() + ")";
     }
 
     /** Remove do texto chamadas de ferramenta escritas como JSON pelo modelo. */
@@ -487,12 +662,17 @@ public class OllamaService {
                 || p.contains("mova") || p.contains("mover")
                 || p.contains("exclua") || p.contains("excluir")
                 || p.contains("escreva") || p.contains("escrever")
-                || p.contains("gere") || p.contains("gerar");
+                || p.contains("gere") || p.contains("gerar")
+                // Verbos imperativos de implementacao: antes "implemente todas as melhorias"
+                // nao disparava o gatilho, e o modelo entregava so uma confirmacao sem executar
+                // nenhuma ferramenta de escrita.
+                || p.contains("implemente") || p.contains("desenvolva");
         boolean target = p.contains("readme") || p.contains("arquivo")
                 || p.contains(".md") || p.contains(".java") || p.contains(".xhtml")
                 || p.contains(".xml") || p.contains(".properties") || p.contains(".css")
                 || p.contains(".sql") || p.contains(".json") || p.contains(".yml")
-                || p.contains("pasta") || p.contains("diretorio");
+                || p.contains("pasta") || p.contains("diretorio")
+                || p.contains("melhoria") || p.contains("projeto") || p.contains("sistema");
         return verb && target;
     }
 

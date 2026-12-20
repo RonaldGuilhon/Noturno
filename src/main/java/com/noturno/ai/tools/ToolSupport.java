@@ -1,5 +1,7 @@
 package com.noturno.ai.tools;
 
+import com.noturno.intelligence.model.CodeSymbol;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -45,5 +47,17 @@ final class ToolSupport {
 
     static List<String> required(String... names) {
         return new ArrayList<String>(Arrays.asList(names));
+    }
+
+    /** Formata um simbolo do indice como "arquivo:linha [-fim] [kind/typeKind] Nome  assinatura". */
+    static String formatSymbol(CodeSymbol s) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(s.file).append(':').append(s.startLine);
+        if (s.endLine > 0) sb.append('-').append(s.endLine);
+        sb.append(" [").append(s.kind);
+        if (s.typeKind != null && !s.typeKind.isEmpty()) sb.append('/').append(s.typeKind);
+        sb.append("] ").append(s.getQualifiedName());
+        if (s.signature != null && !s.signature.isEmpty()) sb.append("  ").append(s.signature);
+        return sb.toString();
     }
 }
