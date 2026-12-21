@@ -599,8 +599,8 @@
         // ---- tooltip de documentacao
         var tip = document.createElement('div');
         tip.id = 'hoverTip';
-        tip.style.cssText = 'display:none;position:fixed;z-index:99;max-width:460px;padding:12px 14px;border-radius:12px;'
-            + 'background:#161d2b;border:1px solid rgba(90,120,170,.45);color:#d7deea;font:12px/1.45 Segoe UI,Arial;'
+        tip.style.cssText = 'display:none;position:fixed;z-index:99;max-width:760px;padding:14px 16px;border-radius:12px;'
+            + 'background:#161d2b;border:1px solid rgba(90,120,170,.45);color:#d7deea;font:12.5px/1.5 Segoe UI,Arial;'
             + 'pointer-events:auto;box-shadow:0 12px 32px rgba(0,0,0,.5)';
         document.body.appendChild(tip);
 
@@ -630,8 +630,32 @@
                 + '<button type="button" class="tip-btn" id="tipCopy">Copiar</button>'
                 + '<button type="button" class="tip-btn" id="tipClose">Fechar</button>'
                 + '</div>';
+            var body = document.getElementById('tipBody');
+            if (body) {
+                // Documenta\u00e7\u00e3o longa: rolagem interna, sem estourar a janela.
+                body.style.maxHeight = Math.max(220, Math.min(560, window.innerHeight - 170)) + 'px';
+                // Links da documenta\u00e7\u00e3o s\u00e3o informativos: n\u00e3o navegar para fora do editor.
+                body.onclick = function (ev) {
+                    var el = ev.target;
+                    while (el && el !== body) {
+                        if (el.tagName && el.tagName.toLowerCase() === 'a') {
+                            if (ev.preventDefault) ev.preventDefault();
+                            return false;
+                        }
+                        el = el.parentNode;
+                    }
+                    return true;
+                };
+            }
+            tip.style.width = '';
+            tip.style.maxWidth = Math.max(320, Math.min(760, window.innerWidth - 20)) + 'px';
+            // Largura m\u00ednima confort\u00e1vel para tabelas e exemplos de c\u00f3digo.
+            tip.style.minWidth = Math.min(460, window.innerWidth - 20) + 'px';
             tip.style.display = 'block';
-            var w = tip.offsetWidth || 460, h = tip.offsetHeight || 160;
+            if (tip.offsetWidth > window.innerWidth - 16) {
+                tip.style.width = (window.innerWidth - 16) + 'px';
+            }
+            var w = tip.offsetWidth || 760, h = tip.offsetHeight || 240;
             var left = x + 14;
             if (left + w > window.innerWidth - 8) left = Math.max(8, x - w - 16);
             var top = y + 14;

@@ -1170,6 +1170,8 @@ public class NoturnoDesktop extends Application {
                 continue;
             }
 
+            if (trimmed.startsWith("###### ")) { closeBlocks(body, inPara, inList, inOl); inPara=inList=inOl=false; body.append("<h4>").append(inlineMd(trimmed.substring(7))).append("</h4>"); continue; }
+            if (trimmed.startsWith("##### "))  { closeBlocks(body, inPara, inList, inOl); inPara=inList=inOl=false; body.append("<h4>").append(inlineMd(trimmed.substring(6))).append("</h4>"); continue; }
             if (trimmed.startsWith("#### ")) { closeBlocks(body, inPara, inList, inOl); inPara=inList=inOl=false; body.append("<h4>").append(inlineMd(trimmed.substring(5))).append("</h4>"); continue; }
             if (trimmed.startsWith("### "))  { closeBlocks(body, inPara, inList, inOl); inPara=inList=inOl=false; body.append("<h3>").append(inlineMd(trimmed.substring(4))).append("</h3>"); continue; }
             if (trimmed.startsWith("## "))   { closeBlocks(body, inPara, inList, inOl); inPara=inList=inOl=false; body.append("<h2>").append(inlineMd(trimmed.substring(3))).append("</h2>"); continue; }
@@ -1213,19 +1215,7 @@ public class NoturnoDesktop extends Application {
         if (inList) body.append("</ul>");
         if (inOl) body.append("</ol>");
 
-        String safeTitle = escapeHtml(title == null ? "Markdown" : title);
-        return "<!doctype html><html><head><meta charset='UTF-8'><style>"
-                + "body{font-family:Segoe UI,Arial,sans-serif;background:#0f1218;color:#e6e9ef;padding:24px;line-height:1.6;}"
-                + "h1,h2,h3,h4{color:#f3f5f8;margin:18px 0 10px 0;} h1{font-size:28px;} h2{font-size:22px;} h3{font-size:18px;}"
-                + "p{margin:8px 0;} ul,ol{margin:8px 0 12px 22px;} li{margin:4px 0;}"
-                + "code{background:#1a2030;padding:2px 5px;border-radius:4px;color:#d7deea;font-family:Consolas,monospace;}"
-                + "pre{background:#111722;border:1px solid #263044;padding:12px;border-radius:8px;overflow:auto;}"
-                + "pre code{background:transparent;padding:0;}"
-                + "a{color:#8ab4ff;} .path{color:#9aa6b2;font-size:12px;margin-bottom:16px;}"
-                + "blockquote{margin:8px 0;padding:8px 12px;border-left:3px solid #3a4a66;background:#151a24;color:#cfd7e6;}"
-                + "hr{border:0;border-top:1px solid #2a3446;margin:16px 0;}"
-                + "table{border-collapse:collapse;margin:10px 0;width:100%;} th,td{border:1px solid #2a3446;padding:6px 8px;text-align:left;} th{background:#182131;}"
-                + "</style></head><body><div class='path'>" + safeTitle + "</div>" + body.toString() + "</body></html>";
+        return body.toString();
     }
 
     private void closeBlocks(StringBuilder body, boolean inPara, boolean inList, boolean inOl) {
@@ -1277,8 +1267,10 @@ public class NoturnoDesktop extends Application {
         cm.appendTail(sb);
         String t = escapeHtml(sb.toString());
 
-        // links [text](url)
-        t = t.replaceAll("\\[([^\\]]+)\\]\\(([^)]+)\\)", "<a href='$2'>$1</a>");
+        // imagens ![alt](url): no tooltip viram link rotulado, sem carregar imagem remota.
+        t = t.replaceAll("!\\[([^\\]]*)\\]\\(([^)]+)\\)", "[Imagem: $1]($2)");
+        // links [text](url) — aspas duplas ja foram escapadas por escapeHtml().
+        t = t.replaceAll("\\[([^\\]]+)\\]\\(([^)]+)\\)", "<a href=\"$2\" title=\"$2\">$1</a>");
         // bold
         t = t.replaceAll("\\*\\*([^*]+)\\*\\*", "<strong>$1</strong>");
         // italic (simple)
@@ -1312,14 +1304,10 @@ public class NoturnoDesktop extends Application {
         }
         Task<String> t = new Task<String>() {
             @Override protected String call() throws Exception {
-                List<String> items = new ArrayList<String>();
-                try {
-                    String raw = httpGet(apiBase() + "/intelligence/search?q=" + urlEnc(key) + "&limit=3", true);
-                    List<String> got = extractJsonStringListItems(raw);
-                    if (got != null) items.addAll(got);
-                } catch (Exception ignored) { }
+                // O tooltip é estritamente didático: só documentação da linguagem.
+                // Nada mais de "No projeto", nem consulta ao índice de símbolos.
                 String docsHtml = docHoverSection(key, widgetPath);
-                return buildHoverHtml(key, hoverLang, items, docsHtml);
+                return buildHoverHtml(key, hoverLang, docsHtml);
             }
         };
         t.setOnSucceeded(e -> {
@@ -1334,12 +1322,11 @@ public class NoturnoDesktop extends Application {
     }
 
     /**
-     * Monta o HTML do tooltip do editor: titulo (simbolo) com selo da linguagem, secao de
-     * documentacao (Markdown limpo) e secao do indice do projeto. O conteudo dinamico e escapado.
+     * Monta o HTML do tooltip do editor: t\u00edtulo (s\u00edmbolo) com selo da linguagem e toda a
+     * documenta\u00e7\u00e3o dispon\u00edvel, renderizada em Markdown (tabelas, exemplos, listas e c\u00f3digo).
      */
-    private static String buildHoverHtml(String key, String lang, List<String> items, String docsHtml) {
+    private static String buildHoverHtml(String key, String lang, String docsHtml) {
         boolean hasDocs = docsHtml != null && !docsHtml.isEmpty();
-        boolean hasIdx = items != null && !items.isEmpty();
         StringBuilder sb = new StringBuilder();
         sb.append("<div class='hv-top'><span class='hv-symbol'>").append(htmlEscape(key)).append("</span>");
         if (hasDocs && lang != null && !lang.isEmpty()) {
@@ -1347,181 +1334,105 @@ public class NoturnoDesktop extends Application {
             sb.append("&nbsp;<span class='hv-pill'>").append(htmlEscape(lang)).append("</span>");
         }
         sb.append("</div>");
-        if (!hasDocs && !hasIdx) {
-            sb.append("<div class='hv-empty'>Sem informa\u00e7\u00f5es no \u00edndice nem na documenta\u00e7\u00e3o.</div>");
+        if (!hasDocs) {
+            sb.append("<div class='hv-empty'>Sem documenta\u00e7\u00e3o dispon\u00edvel para esta palavra.</div>");
             return sb.toString();
         }
-        if (hasDocs) {
-            sb.append("<div class='hv-sec'>Documenta\u00e7\u00e3o</div>")
-              .append("<div class='hv-docs'>").append(docsHtml).append("</div>");
-        }
-        if (hasIdx) {
-            sb.append("<div class='hv-sec'>No projeto</div>");
-            int shown = 0;
-            for (int i = 0; i < items.size() && shown < 3; i++) {
-                String it = items.get(i);
-                if (it == null || it.trim().isEmpty()) continue;
-                sb.append(formatProjectHit(it.trim()));
-                shown++;
-            }
-        }
+        int chunks = countSubstring(docsHtml, "class='hv-card'");
+        String label = chunks == 0 ? "Documenta\u00e7\u00e3o"
+                : "Documenta\u00e7\u00e3o \u00b7 " + chunks + (chunks == 1 ? " trecho" : " trechos");
+        sb.append("<div class='hv-sec'>").append(htmlEscape(label)).append("</div>");
+        sb.append("<div class='hv-docs'>").append(docsHtml).append("</div>");
         // O hint fica uma \u00fanica vez na barra de a\u00e7\u00f5es (montada no editor.js).
         return sb.toString();
     }
 
-    /** Renderiza um acerto do \u00edndice do projeto em duas linhas compactas. */
-    private static String formatProjectHit(String raw) {
-        // Formato esperado: caminho/arquivo.java:63 [field] Tbmaterial.classe
-        Matcher m = Pattern.compile("^(.*):(\\d+)\\s*\\[([^\\]]+)\\]\\s*(.+)$").matcher(raw);
-        if (!m.matches()) {
-            return "<div class='hv-line'>" + htmlEscape(raw) + "</div>";
+    private static int countSubstring(String s, String needle) {
+        if (s == null || needle == null || needle.isEmpty()) return 0;
+        int count = 0, idx = 0;
+        while ((idx = s.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
         }
-        String path = m.group(1).trim();
-        String line = m.group(2);
-        String kind = translateHitKind(m.group(3).trim());
-        String symbol = m.group(4).trim();
-        StringBuilder sb = new StringBuilder();
-        sb.append("<div class='hv-proj-item'>");
-        sb.append("<div class='hv-proj-sym'>").append(htmlEscape(symbol));
-        if (!kind.isEmpty()) {
-            sb.append("<span class='hv-kind'>").append(htmlEscape(kind)).append("</span>");
-        }
-        sb.append("</div>");
-        sb.append("<div class='hv-proj-path' title='").append(htmlEscape(path)).append("'>")
-          .append(htmlEscape(path)).append(":").append(htmlEscape(line)).append("</div>");
-        sb.append("</div>");
-        return sb.toString();
-    }
-
-    /** Traduz os tipos de s\u00edmbolo usados pelo \u00edndice para r\u00f3tulos em portugu\u00eas. */
-    private static String translateHitKind(String kind) {
-        String k = kind.toLowerCase(Locale.ROOT);
-        if ("field".equals(k)) return "campo";
-        if ("method".equals(k)) return "m\u00e9todo";
-        if ("class".equals(k) || "interface".equals(k) || "type".equals(k)) return "tipo";
-        if ("variable".equals(k) || "param".equals(k) || "parameter".equals(k)) return "vari\u00e1vel";
-        if ("constructor".equals(k)) return "construtor";
-        if ("enum".equals(k)) return "enum";
-        return kind;
+        return count;
     }
 
     /**
-     * Secao HTML com trechos de documentacao tecnica (repositorios GitHub cadastrados)
-     * relevantes para o simbolo sob o cursor. Retorna "" quando nao ha documentacao aplicavel.
+     * Se\u00e7\u00e3o HTML com TODA a documenta\u00e7\u00e3o dispon\u00edvel sobre a palavra sob o cursor.
+     * O Markdown \u00e9 renderizado de verdade: tabelas, exemplos, listas, c\u00f3digo e cita\u00e7\u00f5es.
      */
     private String docHoverSection(final String key, final String path) {
         String lang = docLangForPath(path);
         String raw;
         try {
             String url = apiBase() + "/docs/search?q=" + urlEnc(key)
-                    + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + "&limit=2";
+                    + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + "&limit=40";
             raw = httpGet(url, true);
         } catch (Exception e) {
             return "";
         }
         List<String> objs = extractJsonObjectArray(raw, "chunks");
         if (objs.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        int shown = 0;
+
+        // Prioriza trechos que citam a palavra (aceitando plural simples).
+        // Se nenhum casar, usa o que a busca já retornou para não perder informação.
+        List<String> chosen = new ArrayList<String>();
         for (String o : objs) {
-            if (shown >= 2) break;
+            if (isKeywordDocChunk(key, extractJsonString(o, "heading"), extractJsonString(o, "text"))) {
+                chosen.add(o);
+            }
+        }
+        if (chosen.isEmpty()) chosen.addAll(objs);
+
+        StringBuilder sb = new StringBuilder();
+        String lastHead = "";
+        java.util.Set<String> seen = new java.util.HashSet<String>();
+        for (String o : chosen) {
             String heading = nz(extractJsonString(o, "heading"));
             String file = nz(extractJsonString(o, "file"));
-            String text = cleanMarkdownSnippet(nz(extractJsonString(o, "text")));
-            if (text.isEmpty()) continue;
-            text = clipSnippet(text, 260, 3);
+            String rawText = nz(extractJsonString(o, "text"));
             String head = !heading.isEmpty() ? heading : file;
+            // A indexa\u00e7\u00e3o pode dividir uma se\u00e7\u00e3o longa em v\u00e1rios trechos:
+            // n\u00e3o repetir o mesmo cart\u00e3o/cabe\u00e7alho id\u00eanticos.
+            if (!seen.add(head + "\u0000" + rawText)) continue;
+            String text = stripDuplicateHeading(rawText, heading);
+            if (text.trim().isEmpty()) continue;
+            String body = markdownToHtmlFragment(text);
+            if (body.trim().isEmpty()) continue;
+            boolean continuation = head.equals(lastHead);
             sb.append("<div class='hv-card'>");
-            sb.append("<div class='hv-card-head'>").append(htmlEscape(head)).append("</div>");
-            if (!file.isEmpty() && !file.equals(head)) {
+            sb.append("<div class='hv-card-head'>").append(htmlEscape(head));
+            if (continuation) sb.append(" <span class='hv-cont'>continua\u00e7\u00e3o</span>");
+            sb.append("</div>");
+            if (!continuation && !file.isEmpty() && !file.equals(head)) {
                 sb.append("<div class='hv-card-src'>Fonte: ").append(htmlEscape(file)).append("</div>");
             }
-            sb.append("<div class='hv-card-text'>").append(htmlEscape(text)).append("</div>");
+            sb.append("<div class='hv-doc'>").append(body).append("</div>");
             sb.append("</div>");
-            shown++;
+            lastHead = head;
         }
-        return shown == 0 ? "" : sb.toString();
+        return sb.toString();
     }
 
-    /** Converte Markdown em texto curto e leg\u00edvel, preservando quebras, listas e tabelas simples. */
-    private static String cleanMarkdownSnippet(String md) {
-        if (md == null) return "";
-        String s = md.replace("\r\n", "\n").replace('\r', '\n');
-
-        // Blocos de c\u00f3digo e imagens n\u00e3o ajudam no tooltip.
-        s = s.replaceAll("(?sm)^[ \\t]*(```|~~~)[^\\n]*\\n.*?^[ \\t]*\\1[^\\n]*$", " ");
-        s = s.replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", " ");
-        s = s.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
-        s = s.replaceAll("`([^`]*)`", "$1");
-        s = s.replaceAll("\\*\\*([^*]+)\\*\\*", "$1");
-        s = s.replaceAll("__([^_]+)__", "$1");
-        s = s.replaceAll("\\*([^*\\n]+)\\*", "$1");
-        // O t\u00edtulo j\u00e1 aparece no cart\u00e3o; linhas horizontais e cita\u00e7\u00f5es saem.
-        s = s.replaceAll("(?m)^[ \\t]{0,3}#{1,6}[ \\t]+.*$", "");
-        s = s.replaceAll("(?m)^[ \\t]{0,3}([-*_])(?:[ \\t]*\\1){2,}[ \\t]*$", "");
-        s = s.replaceAll("(?m)^[ \\t]*>[ \\t]?", "");
-
-        String[] lines = s.split("\n");
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < lines.length; i++) {
-            String ln = lines[i].trim();
-            if (ln.isEmpty() || isMarkdownTableDivider(ln)) continue;
-            boolean tableRow = ln.startsWith("|") && ln.endsWith("|") && ln.length() > 2;
-            // A linha imediatamente antes do separador é o cabecalho da tabela;
-            // o titulo do cartao ja fornece esse contexto.
-            if (tableRow && i + 1 < lines.length && isMarkdownTableDivider(lines[i + 1])) continue;
-            if (tableRow) {
-                String[] cells = ln.substring(1, ln.length() - 1).split("\\|", -1);
-                StringBuilder row = new StringBuilder();
-                for (String cell : cells) {
-                    String c = cell.trim();
-                    if (c.isEmpty()) continue;
-                    if (row.length() > 0) row.append(" \u00b7 ");
-                    row.append(c);
-                }
-                ln = row.length() > 0 ? "\u2022 " + row.toString() : "";
-            } else if (ln.matches("^[-*+][ \\t]+.*$")) {
-                ln = "\u2022 " + ln.replaceFirst("^[-*+][ \\t]+", "");
-            } else if (ln.matches("^\\d+\\.[ \\t]+.*$")) {
-                ln = ln.replaceFirst("^(\\d+\\.)[ \\t]+", "$1 ");
-            }
-            ln = ln.replaceAll("[ \\t]+", " ").trim();
-            if (ln.isEmpty()) continue;
-            if (out.length() > 0) out.append('\n');
-            out.append(ln);
-        }
-        return out.toString();
+    /** Verdadeiro quando o trecho fala da palavra, inclusive no plural simples. */
+    private static boolean isKeywordDocChunk(String key, String heading, String text) {
+        String k = key == null ? "" : key.trim();
+        if (k.isEmpty()) return false;
+        Pattern p = Pattern.compile("(?i)(?<![A-Za-z0-9_])"
+                + Pattern.quote(k) + "(?:s|es)?(?![A-Za-z0-9_])");
+        return p.matcher(heading == null ? "" : heading).find()
+                || p.matcher(text == null ? "" : text).find();
     }
 
-    /** Verdadeiro para separadores de tabela Markdown (|---|---:|---|) e linhas horizontais. */
-    private static boolean isMarkdownTableDivider(String line) {
-        String s = line.trim();
-        if (s.length() < 3) return false;
-        boolean pipe = s.charAt(0) == '|';
-        String body = (pipe && s.charAt(s.length() - 1) == '|')
-                ? s.substring(1, s.length() - 1) : s;
-        body = body.replace(":", "").replace("-", "").replace("|", "").replace(" ", "");
-        return body.isEmpty() && (s.indexOf('-') >= 0 || s.indexOf('|') >= 0);
-    }
-
-    /** Corta o trecho para no m\u00e1ximo maxChars/maxLines, sem cortar no meio de uma palavra. */
-    private static String clipSnippet(String text, int maxChars, int maxLines) {
+    /** Remove o t\u00edtulo repetido no in\u00edcio do texto quando ele j\u00e1 \u00e9 o cabe\u00e7alho do cart\u00e3o. */
+    private static String stripDuplicateHeading(String text, String heading) {
         if (text == null) return "";
-        String[] lines = text.split("\n");
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < lines.length && i < maxLines; i++) {
-            if (i > 0) sb.append('\n');
-            sb.append(lines[i]);
-        }
-        boolean clipped = lines.length > maxLines;
-        String out = sb.toString();
-        if (out.length() > maxChars) {
-            out = out.substring(0, maxChars);
-            int cut = out.lastIndexOf(' ');
-            if (cut > maxChars / 2) out = out.substring(0, cut);
-            clipped = true;
-        }
-        return clipped ? out.replaceAll("\\s+$", "") + "\u2026" : out;
+        String s = text.replace("\r\n", "\n").replace('\r', '\n');
+        if (heading == null || heading.trim().isEmpty()) return s;
+        String[] parts = s.split("\n", 2);
+        String plain = parts[0].trim().replaceFirst("^#{1,6}\\s+", "").trim();
+        if (plain.equals(heading.trim())) return parts.length > 1 ? parts[1] : "";
+        return s;
     }
 
     /** Mapeia a extensao do arquivo para o slug de linguagem das documentacoes. */
@@ -8311,17 +8222,26 @@ public class NoturnoDesktop extends Application {
                 + ".hv-pill{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;font:600 9.5px 'Segoe UI',Arial;letter-spacing:.6px;text-transform:uppercase;color:#a9c8ff;background:rgba(96,150,235,.16);border:1px solid rgba(120,170,240,.38);vertical-align:middle;}"
                 + ".hv-sec{font:600 10px 'Segoe UI',Arial;color:#8fb4ff;text-transform:uppercase;letter-spacing:.7px;margin:11px 0 6px 0;padding-bottom:3px;border-bottom:1px solid rgba(120,150,200,.18);}"
                 + ".hv-docs{display:block;}"
-                + ".hv-card{margin:0 0 7px 0;padding:7px 9px;border-radius:8px;background:rgba(255,255,255,.035);border:1px solid rgba(120,150,200,.14);}"
-                + ".hv-card-head{font:600 12.5px 'Segoe UI',Arial;color:#eef3fc;line-height:1.35;word-break:break-word;}"
-                + ".hv-card-src{font:10px Consolas,'JetBrains Mono',monospace;color:#77839a;margin:2px 0 4px 0;}"
-                + ".hv-card-text{font:12px/1.5 'Segoe UI',Arial;color:#c7d2e4;white-space:pre-line;word-break:break-word;}"
-                + ".hv-proj-item{margin:0 0 7px 0;padding:5px 0 5px 9px;border-left:2px solid rgba(130,170,255,.5);}"
-                + ".hv-proj-sym{font:600 12px Consolas,'JetBrains Mono',monospace;color:#dce7ff;word-break:break-word;}"
-                + ".hv-kind{display:inline-block;margin-left:7px;padding:0 6px;border-radius:999px;font:600 9px 'Segoe UI',Arial;color:#9fb6d8;background:rgba(120,150,200,.14);vertical-align:middle;}"
-                + ".hv-proj-path{font:10px/1.4 Consolas,'JetBrains Mono',monospace;color:#79839a;margin-top:3px;max-width:392px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}"
-                + ".hv-line{font:12px/1.5 Consolas,'JetBrains Mono',monospace;color:#aeb9cc;margin:2px 0;padding-left:9px;border-left:2px solid rgba(110,120,140,.4);word-break:break-word;}"
+                + ".hv-card{margin:0 0 9px 0;padding:9px 11px;border-radius:8px;background:rgba(255,255,255,.035);border:1px solid rgba(120,150,200,.14);}"
+                + ".hv-card-head{font:600 12.5px 'Segoe UI',Arial;color:#eef3fc;line-height:1.35;margin-bottom:2px;word-break:break-word;}"
+                + ".hv-cont{display:inline-block;margin-left:4px;padding:0 6px;border-radius:999px;font:600 9px 'Segoe UI',Arial;color:#9fb6d8;background:rgba(120,150,200,.14);vertical-align:middle;text-transform:none;letter-spacing:0;}"
+                + ".hv-card-src{font:10px Consolas,'JetBrains Mono',monospace;color:#77839a;margin:1px 0 7px 0;}"
+                + ".hv-doc{font:12.5px/1.55 'Segoe UI',Arial;color:#c7d2e4;word-break:break-word;}"
+                + ".hv-doc p{margin:5px 0;}"
+                + ".hv-doc h1,.hv-doc h2,.hv-doc h3,.hv-doc h4{font:600 12.5px 'Segoe UI',Arial;color:#eaf1ff;margin:10px 0 5px 0;}"
+                + ".hv-doc ul,.hv-doc ol{margin:5px 0 9px 22px;padding:0;}"
+                + ".hv-doc li{margin:3px 0;}"
+                + ".hv-doc blockquote{margin:6px 0;padding:6px 10px;border-left:3px solid rgba(120,170,240,.5);background:rgba(255,255,255,.03);color:#c3d0e4;}"
+                + ".hv-doc hr{border:0;border-top:1px solid rgba(120,150,200,.18);margin:8px 0;}"
+                + ".hv-doc a{color:#8ab4ff;text-decoration:underline;}"
+                + ".hv-doc code{background:rgba(120,150,200,.14);padding:1px 4px;border-radius:4px;font:11.5px Consolas,'JetBrains Mono',monospace;color:#ffd48a;}"
+                + ".hv-doc pre{background:rgba(6,10,18,.62);border:1px solid rgba(120,150,200,.18);border-radius:6px;padding:8px 10px;margin:7px 0 10px 0;overflow:auto;}"
+                + ".hv-doc pre code{background:transparent;padding:0;color:#c8e6ff;font:11.5px/1.45 Consolas,'JetBrains Mono',monospace;white-space:pre;}"
+                + ".hv-doc table{border-collapse:collapse;width:100%;margin:7px 0 10px 0;font-size:11.5px;}"
+                + ".hv-doc th,.hv-doc td{border:1px solid rgba(120,150,200,.24);padding:5px 7px;text-align:left;vertical-align:top;}"
+                + ".hv-doc th{background:rgba(120,150,200,.12);color:#dce8ff;font-weight:600;}"
                 + ".hv-empty{font:12px 'Segoe UI',Arial;color:#8b96a8;}"
-                + "#hoverTip .tip-body{max-height:320px;overflow:auto;word-break:break-word;-webkit-user-select:text;user-select:text;}"
+                + "#hoverTip .tip-body{max-height:520px;overflow:auto;word-break:break-word;-webkit-user-select:text;user-select:text;}"
                 + "#hoverTip .tip-actions{text-align:right;margin-top:9px;padding-top:8px;border-top:1px solid rgba(120,150,200,.18);min-height:24px;}"
                 + "#hoverTip .tip-hint{float:left;font:10px/22px 'Segoe UI',Arial;color:#5f6b7d;}"
                 + "#hoverTip .tip-btn{display:inline-block;margin-left:6px;padding:3px 10px;border-radius:6px;border:1px solid rgba(120,170,240,.35);background:rgba(120,170,240,.14);color:#cfe0ff;font:600 10.5px 'Segoe UI',Arial;cursor:pointer;}"
