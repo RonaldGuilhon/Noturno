@@ -118,6 +118,24 @@ public class DocsController {
         return resp;
     }
 
+    /** Palavras reservadas que possuem documentacao: devolve quais de `words` existem no indice. */
+    @GetMapping("/keywords")
+    public Map<String, Object> keywords(@RequestParam("lang") String lang,
+                                        @RequestParam(value = "words", required = false) String words) {
+        java.util.Set<String> vocab = service.vocabulary(lang);
+        List<String> documented = new ArrayList<String>();
+        if (words != null) {
+            for (String w : words.split(",")) {
+                String t = w.trim();
+                if (!t.isEmpty() && vocab.contains(t.toLowerCase(java.util.Locale.ROOT))) documented.add(t);
+            }
+        }
+        Map<String, Object> resp = new LinkedHashMap<String, Object>();
+        resp.put("language", lang);
+        resp.put("documented", documented);
+        return resp;
+    }
+
     @GetMapping("/status")
     public Map<String, Object> status() {
         return service.status();

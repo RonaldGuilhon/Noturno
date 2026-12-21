@@ -41,6 +41,7 @@ public class DocumentationIndex {
     private static final Pattern INLINE_CODE = Pattern.compile("`([A-Za-z_][A-Za-z0-9_.]{1,})`");
     private static final Pattern CAMEL = Pattern.compile("[A-Z][A-Za-z0-9_]{2,}");
     private static final Pattern TOKEN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{2,}");
+    private static final Pattern WORD = Pattern.compile("[a-z_][a-z0-9_]*");
     /** Titulos de sumario/indice: sao listas de links, casam com quase tudo e nao sao conteudo util. */
     private static final Pattern TOC_HEADING = Pattern.compile(
             "^\\s*(sum[aá]rio|[ií]ndice|table of contents|contents|toc)\\s*$",
@@ -152,6 +153,22 @@ public class DocumentationIndex {
         List<DocChunk> out = new ArrayList<DocChunk>();
         for (int i = 0; i < scored.size() && out.size() < limit; i++) {
             out.add(scored.get(i).chunk);
+        }
+        return out;
+    }
+
+    /** Vocabulario (palavras em minusculo) presente na documentacao de uma linguagem. */
+    public Set<String> vocabulary(String language) {
+        IndexData d = data();
+        Set<String> out = new HashSet<String>();
+        String lang = DocumentationStore.sanitizeSlug(language);
+        List<DocChunk> chunks = d.chunks.get(lang);
+        if (chunks == null) return out;
+        for (DocChunk c : chunks) {
+            String text = ((c.heading == null ? "" : c.heading) + " " + (c.text == null ? "" : c.text))
+                    .toLowerCase(Locale.ROOT);
+            Matcher m = WORD.matcher(text);
+            while (m.find()) out.add(m.group());
         }
         return out;
     }

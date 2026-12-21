@@ -1277,15 +1277,16 @@ public class NoturnoDesktop extends Application {
     private void showHoverInsight(final EditorWidget widget, final String token, final int x, final int y) {
         if (widget == null || token == null || token.trim().isEmpty()) return;
         final String key = token.trim();
-        if (hoverInsightCache.containsKey(key)) {
-            final String cached = hoverInsightCache.get(key);
+        final String widgetPath = widget.path;
+        final String hoverLang = docLangForPath(widgetPath);
+        final String cacheKey = hoverLang + "|" + key;
+        if (hoverInsightCache.containsKey(cacheKey)) {
+            final String cached = hoverInsightCache.get(cacheKey);
             Platform.runLater(() -> {
                 try { widget.engine.executeScript("window.__showHover(" + jsString(key) + "," + jsString(cached) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
             });
             return;
         }
-        final String widgetPath = widget.path;
-        final String hoverLang = docLangForPath(widgetPath);
         Task<String> t = new Task<String>() {
             @Override protected String call() throws Exception {
                 List<String> items = new ArrayList<String>();
@@ -1301,7 +1302,7 @@ public class NoturnoDesktop extends Application {
         t.setOnSucceeded(e -> {
             String msg = t.getValue();
             if (msg == null) msg = "";
-            hoverInsightCache.put(key, msg);
+            hoverInsightCache.put(cacheKey, msg);
             try { widget.engine.executeScript("window.__showHover(" + jsString(key) + "," + jsString(msg) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
         });
         Thread th = new Thread(t, "hover-insight");
@@ -1448,6 +1449,26 @@ public class NoturnoDesktop extends Application {
             }
         }
         return sb.append("]").toString();
+    }
+
+    /** Busca quais palavras reservadas da linguagem possuem documentacao e atualiza o editor. */
+    private void requestKeywordDocs(final EditorWidget widget, final String keywords) {
+        if (widget == null || keywords == null || keywords.trim().isEmpty()) return;
+        final String lang = docLangForPath(widget.path);
+        if (lang.isEmpty()) return;
+        final String csv = keywords.replace('|', ',');
+        Task<String> t = new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/docs/keywords?lang=" + urlEnc(lang) + "&words=" + urlEnc(csv), true);
+            }
+        };
+        t.setOnSucceeded(e -> {
+            List<String> documented = extractJsonStringArray(t.getValue(), "documented");
+            try { widget.engine.executeScript("window.__setDocKeywords(" + jsArray(documented) + ");"); } catch (Exception ignored) { }
+        });
+        Thread th = new Thread(t, "docs-keywords");
+        th.setDaemon(true);
+        th.start();
     }
 
     /**
@@ -2556,7 +2577,18 @@ public class NoturnoDesktop extends Application {
         docLangBtn.setOnAction(e -> openDocsManager());
         VBox docSection = new VBox(10, new Separator(), docTitle, docSub, new HBox(8, docLangBtn));
 
-        VBox content = new VBox(12, kicker, title, sub, new Separator(), grid, langHint, new HBox(8, test, refreshModels), hint, docSection);
+        // Sessao Sintaxe: cores das categorias do editor por linguagem.
+        Label synTitle = new Label("Sintaxe");
+        synTitle.getStyleClass().add("panel-title");
+        Label synSub = new Label("Cores das categorias do editor, por linguagem.");
+        synSub.getStyleClass().add("panel-sub");
+        synSub.setWrapText(true);
+        Button synBtn = new Button("Personalizar cores");
+        synBtn.getStyleClass().add("ghost-btn");
+        synBtn.setOnAction(e -> openSyntaxSettings());
+        VBox synSection = new VBox(10, new Separator(), synTitle, synSub, new HBox(8, synBtn));
+
+        VBox content = new VBox(12, kicker, title, sub, new Separator(), grid, langHint, new HBox(8, test, refreshModels), hint, docSection, synSection);
         content.setPadding(new Insets(18));
         VBox box = new VBox(content);
         box.getStyleClass().add("side-panel");
@@ -3093,6 +3125,14 @@ public class NoturnoDesktop extends Application {
             try { if (in != null) in.close(); } catch (Exception ignored) {}
         }
         if (uiPrefs.getProperty("chat.language") == null) uiPrefs.setProperty("chat.language", "pt-BR");
+        // Migracao: paleta antiga (tema anterior) nao deve sobrescrever o novo padrao Nocturne.
+        if (!"2".equals(uiPrefs.getProperty("syntax.themeVersion"))) {
+            for (String k : uiPrefs.stringPropertyNames()) {
+                if (k.startsWith("syntax.")) uiPrefs.remove(k);
+            }
+            uiPrefs.setProperty("syntax.themeVersion", "2");
+            saveUiPrefs();
+        }
     }
 
     private void saveUiPrefs() {
@@ -3108,6 +3148,243 @@ public class NoturnoDesktop extends Application {
         } finally {
             try { if (out != null) out.close(); } catch (Exception ignored) {}
         }
+    }
+
+    // --------------------- Sintaxe do editor (cores por categoria) ---------------------
+
+    /** Tema Nocturne: paleta padrao compartilhada com resources/editor/editor.js. */
+    private static final String[][] SYNTAX_CATEGORIES = {
+            {"kw", "Palavra reservada", "#C792EA"},
+            {"prim", "Tipo primitivo", "#F78C6C"},
+            {"ctrl", "Controle de fluxo", "#C792EA"},
+            {"mod", "Modificador", "#FFCB6B"},
+            {"lit", "Literal (true/false/null)", "#C792EA"},
+            {"ann", "Anota\u00e7\u00e3o", "#FFCB6B"},
+            {"str", "String", "#C3E88D"},
+            {"chr", "Caractere", "#C3E88D"},
+            {"num", "N\u00famero", "#F78C6C"},
+            {"com", "Coment\u00e1rio", "#697098"},
+            {"doc", "JavaDoc", "#697098"},
+            {"type", "Classe / Tipo", "#82AAFF"},
+            {"fn", "M\u00e9todo / Fun\u00e7\u00e3o", "#82AAFF"},
+            {"v", "Vari\u00e1vel / Par\u00e2metro", "#A6ACCD"},
+            {"cnst", "Constante", "#F07178"},
+            {"op", "Operador", "#89DDFF"},
+            {"sep", "Separador / Delimitador", "#A6ACCD"}
+    };
+
+    private static final String[][] SYNTAX_LANGUAGES = {
+            {"java", "Java"}, {"python", "Python"}, {"javascript", "JavaScript"},
+            {"typescript", "TypeScript"}, {"sql", "SQL"}, {"shell", "Shell"},
+            {"json", "JSON"}, {"xml", "XML/HTML"}, {"css", "CSS"}, {"yaml", "YAML"},
+            {"markdown", "Markdown"}, {"properties", "Properties"}, {"plain", "Texto"}
+    };
+
+    private static String syntaxDefault(String cat) {
+        for (String[] d : SYNTAX_CATEGORIES) if (d[0].equals(cat)) return d[2];
+        return "#d7dbe3";
+    }
+
+    private String syntaxColor(String lang, String cat) {
+        String v = uiPrefs.getProperty("syntax." + lang + "." + cat, syntaxDefault(cat));
+        return v != null && v.matches("#[0-9a-fA-F]{6}") ? v : syntaxDefault(cat);
+    }
+
+    private boolean syntaxEnabled(String lang, String cat) {
+        return !"false".equalsIgnoreCase(uiPrefs.getProperty("syntax." + lang + "." + cat + ".on", "true"));
+    }
+
+    /** Tema (JSON) consumido pelo editor.js: categoria -> cor ("" quando desabilitada). */
+    private String syntaxThemeJson(String lang) {
+        StringBuilder sb = new StringBuilder("{");
+        for (int i = 0; i < SYNTAX_CATEGORIES.length; i++) {
+            String cat = SYNTAX_CATEGORIES[i][0];
+            if (i > 0) sb.append(',');
+            sb.append(jsonQuote(cat)).append(':')
+                    .append(jsonQuote(syntaxEnabled(lang, cat) ? syntaxColor(lang, cat) : ""));
+        }
+        return sb.append('}').toString();
+    }
+
+    /** Reaplica o tema em todos os editores abertos. */
+    private void pushSyntaxTheme() {
+        if (editorTabs == null) return;
+        for (Tab tab : editorTabs.getTabs()) {
+            EditorWidget w = findEditorWidget(tab);
+            if (w == null || !w.ready) continue;
+            try {
+                w.engine.executeScript("window.__setTheme(" + syntaxThemeJson(editorLangForPath(w.path)) + ");");
+            } catch (Exception ignored) { }
+        }
+    }
+
+    private static String colorToHex(Color c) {
+        if (c == null) return "#d7dbe3";
+        return String.format("#%02x%02x%02x",
+                (int) Math.round(c.getRed() * 255),
+                (int) Math.round(c.getGreen() * 255),
+                (int) Math.round(c.getBlue() * 255));
+    }
+
+    private static String syntaxLangId(ComboBox<String> box) {
+        if (box == null || box.getValue() == null) return SYNTAX_LANGUAGES[0][0];
+        for (String[] l : SYNTAX_LANGUAGES) if (l[1].equals(box.getValue())) return l[0];
+        return SYNTAX_LANGUAGES[0][0];
+    }
+
+    private void openSyntaxSettings() {
+        final Stage modal = new Stage();
+        modal.initOwner(primaryStage());
+        modal.initModality(Modality.NONE);
+        modal.setTitle("Cores da sintaxe");
+
+        Label title = new Label("Cores da sintaxe");
+        title.getStyleClass().add("panel-title");
+        Region sp = new Region();
+        HBox.setHgrow(sp, Priority.ALWAYS);
+        Button closeBtn = new Button("Fechar");
+        closeBtn.getStyleClass().add("ghost-btn");
+        closeBtn.setOnAction(e -> modal.close());
+        HBox header = new HBox(10, title, sp, closeBtn);
+        header.setAlignment(Pos.CENTER_LEFT);
+
+        final ComboBox<String> langBox = new ComboBox<String>();
+        for (String[] l : SYNTAX_LANGUAGES) langBox.getItems().add(l[1]);
+        langBox.setValue(SYNTAX_LANGUAGES[0][1]);
+        langBox.setMaxWidth(Double.MAX_VALUE);
+
+        final VBox rows = new VBox(8);
+        ScrollPane rowsScroll = new ScrollPane(rows);
+        rowsScroll.setFitToWidth(true);
+        rowsScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        rowsScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        rowsScroll.setPrefViewportHeight(320);
+        rowsScroll.getStyleClass().add("chat-scroll");
+
+        final VBox preview = new VBox(2);
+        preview.setPadding(new Insets(10, 12, 10, 12));
+        preview.setStyle("-fx-background-color: #101114; -fx-background-radius: 8; -fx-border-color: #262b35; -fx-border-radius: 8;");
+
+        final List<CheckBox> checks = new ArrayList<CheckBox>();
+        final List<ColorPicker> pickers = new ArrayList<ColorPicker>();
+
+        final Runnable refreshPreview = () -> {
+            Map<String, String> colors = new LinkedHashMap<String, String>();
+            for (int i = 0; i < pickers.size() && i < SYNTAX_CATEGORIES.length; i++) {
+                ColorPicker cp = pickers.get(i);
+                colors.put(SYNTAX_CATEGORIES[i][0],
+                        cp.getValue() == null ? syntaxDefault(SYNTAX_CATEGORIES[i][0]) : colorToHex(cp.getValue()));
+            }
+            renderSyntaxPreview(preview, colors);
+        };
+
+        final Runnable reloadRows = () -> {
+            String lang = syntaxLangId(langBox);
+            rows.getChildren().clear();
+            checks.clear();
+            pickers.clear();
+            for (final String[] cat : SYNTAX_CATEGORIES) {
+                CheckBox on = new CheckBox();
+                on.setSelected(syntaxEnabled(lang, cat[0]));
+                Label name = new Label(cat[1]);
+                name.setMinWidth(180);
+                name.setMaxWidth(Double.MAX_VALUE);
+                HBox.setHgrow(name, Priority.ALWAYS);
+                final ColorPicker picker = new ColorPicker(Color.web(syntaxColor(lang, cat[0])));
+                picker.setPrefWidth(110);
+                Button reset = new Button("\u21ba");
+                reset.getStyleClass().add("ghost-btn");
+                reset.setTooltip(new Tooltip("Restaurar cor padr\u00e3o"));
+                reset.setOnAction(e -> picker.setValue(Color.web(syntaxDefault(cat[0]))));
+                picker.valueProperty().addListener((obs, o, n) -> refreshPreview.run());
+                on.selectedProperty().addListener((obs, o, n) -> refreshPreview.run());
+                HBox row = new HBox(8, on, name, picker, reset);
+                row.setAlignment(Pos.CENTER_LEFT);
+                rows.getChildren().add(row);
+                checks.add(on);
+                pickers.add(picker);
+            }
+            refreshPreview.run();
+        };
+
+        langBox.valueProperty().addListener((obs, o, n) -> reloadRows.run());
+        reloadRows.run();
+
+        Button resetAll = new Button("Restaurar padr\u00e3o");
+        resetAll.getStyleClass().add("ghost-btn");
+        resetAll.setOnAction(e -> {
+            String lang = syntaxLangId(langBox);
+            for (String[] cat : SYNTAX_CATEGORIES) {
+                uiPrefs.remove("syntax." + lang + "." + cat[0]);
+                uiPrefs.remove("syntax." + lang + "." + cat[0] + ".on");
+            }
+            reloadRows.run();
+            status("Cores restauradas na tela (clique em Salvar)");
+        });
+
+        Button save = new Button("Salvar");
+        save.getStyleClass().add("primary-cta");
+        save.setOnAction(e -> {
+            String lang = syntaxLangId(langBox);
+            for (int i = 0; i < SYNTAX_CATEGORIES.length; i++) {
+                String cat = SYNTAX_CATEGORIES[i][0];
+                uiPrefs.setProperty("syntax." + lang + "." + cat, colorToHex(pickers.get(i).getValue()));
+                uiPrefs.setProperty("syntax." + lang + "." + cat + ".on", String.valueOf(checks.get(i).isSelected()));
+            }
+            saveUiPrefs();
+            pushSyntaxTheme();
+            status("Cores da sintaxe salvas");
+        });
+
+        Region sp2 = new Region();
+        HBox.setHgrow(sp2, Priority.ALWAYS);
+        HBox footer = new HBox(8, resetAll, sp2, save);
+        footer.setAlignment(Pos.CENTER_RIGHT);
+
+        Label langLbl = new Label("Linguagem");
+        langLbl.getStyleClass().add("section-label");
+        Label prevLbl = new Label("Pr\u00e9via");
+        prevLbl.getStyleClass().add("section-label");
+
+        VBox body = new VBox(8, langLbl, langBox, rowsScroll, prevLbl, preview);
+        body.setPadding(new Insets(14));
+        VBox.setVgrow(rowsScroll, Priority.ALWAYS);
+
+        VBox root = new VBox(10, header, new Separator(), body, footer);
+        root.setPadding(new Insets(14));
+        root.setStyle("-fx-background-color: -c-bg;");
+
+        Scene scene = new Scene(root, 620, 660);
+        java.net.URL css = NoturnoDesktop.class.getResource("/style.css");
+        if (css != null) scene.getStylesheets().add(css.toExternalForm());
+        modal.setScene(scene);
+        modal.show();
+    }
+
+    private void renderSyntaxPreview(VBox box, Map<String, String> colors) {
+        if (box == null) return;
+        box.getChildren().clear();
+        addPreviewLine(box, colors, new String[][]{{"public ", "mod"}, {"class ", "kw"}, {"Exemplo", "type"}, {" {", "sep"}});
+        addPreviewLine(box, colors, new String[][]{{"    @Override", "ann"}});
+        addPreviewLine(box, colors, new String[][]{{"    private ", "mod"}, {"static ", "mod"}, {"final ", "mod"}, {"int ", "prim"}, {"MAX", "cnst"}, {" = ", "op"}, {"42", "num"}, {";", "sep"}});
+        addPreviewLine(box, colors, new String[][]{{"    if ", "ctrl"}, {"(", "sep"}, {"x ", "v"}, {"== ", "op"}, {"true", "lit"}, {") ", "sep"}, {"{", "sep"}});
+        addPreviewLine(box, colors, new String[][]{{"        String ", "type"}, {"nome", "v"}, {" = ", "op"}, {"\"texto\"", "str"}, {";", "sep"}});
+        addPreviewLine(box, colors, new String[][]{{"    }", "sep"}});
+        addPreviewLine(box, colors, new String[][]{{"    // coment\u00e1rio", "com"}});
+        addPreviewLine(box, colors, new String[][]{{"    return ", "ctrl"}, {"metodo", "fn"}, {"();", "sep"}});
+        addPreviewLine(box, colors, new String[][]{{"}", "sep"}});
+    }
+
+    private void addPreviewLine(VBox box, Map<String, String> colors, String[][] tokens) {
+        HBox row = new HBox(0);
+        for (String[] t : tokens) {
+            Text tx = new Text(t[0]);
+            tx.setFont(javafx.scene.text.Font.font("Consolas", 12));
+            String col = colors == null ? null : colors.get(t[1]);
+            tx.setFill(Color.web(col == null || col.trim().isEmpty() ? "#d7dbe3" : col));
+            row.getChildren().add(tx);
+        }
+        box.getChildren().add(row);
     }
 
     private String chatLanguage() {
@@ -7682,6 +7959,7 @@ public class NoturnoDesktop extends Application {
                     JSObject win = (JSObject) engine.executeScript("window");
                     win.setMember("javaBridge", new EditorBridge(widget, NoturnoDesktop.this));
                     engine.executeScript("window.__setText(" + jsString(widget.lastText) + ");");
+                    engine.executeScript("window.__setTheme(" + syntaxThemeJson(editorLangForPath(path)) + ");");
                     engine.executeScript("window.__setLang(" + jsString(editorLangForPath(path)) + ");");
                     widget.ready = true;
                     if (widget.pendingLine > 0) {
@@ -7785,6 +8063,23 @@ public class NoturnoDesktop extends Application {
             if (o == null || p.length() < 2) return;
             o.requestDocCompletion(widget, p);
         }
+
+        public void onKeywordDocs(String keywords) {
+            final NoturnoDesktop o = owner;
+            if (o != null) o.requestKeywordDocs(widget, keywords);
+        }
+
+        public void onKeywordClick(String token, int x, int y) {
+            final NoturnoDesktop o = owner;
+            final String t = token == null ? "" : token.trim();
+            if (o == null || t.isEmpty()) return;
+            o.showHoverInsight(widget, t, x, y);
+        }
+
+        public void copyText(String text) {
+            final NoturnoDesktop o = owner;
+            if (o != null && text != null) o.copyToClipboard(text);
+        }
     }
 
     private static String jsString(String s) {
@@ -7860,9 +8155,10 @@ public class NoturnoDesktop extends Application {
         String raw = content == null ? "" : content;
         String codeEsc = htmlEscape(raw);
         String taEsc = htmlEscape(raw);
-        String langJs = jsString(editorLangForPath(lang == null ? "" : lang));
-        // Editor robusto: textarea vis?vel (sempre mostra conte?do) + gutter.
-        // O highlight ? aplicado no pr?prio conte?do via overlay; se falhar, o texto do textarea continua vis?vel.
+        String langJs = jsString(lang == null || lang.trim().isEmpty() ? "plain" : lang);
+        String editorJs = loadEditorJs();
+        // Editor: textarea transparente sobre a camada de highlight (#hl).
+        // O comportamento (realce, autocomplete, tooltip) fica em resources/editor/editor.js.
         return "<!doctype html><html><head><meta charset='UTF-8'/>"
                 + "<style>"
                 + "html,body{margin:0;padding:0;height:100%;width:100%;overflow:hidden;background:#101114;color:#e8eaf0;}"
@@ -7879,13 +8175,8 @@ public class NoturnoDesktop extends Application {
                 + "#ta.plain{color:#e8eaf0;-webkit-text-fill-color:#e8eaf0;}"
                 + "#ta::selection{background:rgba(250,204,21,0.28);}"
                 + "#code{display:block;font-family:inherit;white-space:pre;min-height:100%;}"
-                + ".tok-keyword{color:#f5c84c;font-weight:600;text-decoration:dotted underline rgba(245,200,76,.55);}"
-                + ".tok-string{color:#9be28f;}"
-                + ".tok-comment{color:#7f8a99;font-style:italic;}"
-                + ".tok-number{color:#7dd3fc;}"
-                + ".tok-type{color:#d8b4fe;}"
-                + ".tok-annotation{color:#fda4af;}"
-                + ".tok-fn{color:#93c5fd;}"
+                + ".tok-chip{padding:0 3px;margin:0 -3px;border-radius:4px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);}"
+                + ".tok-chip-off{opacity:.4;}"
                 + ".hv-title{font:600 13.5px 'Segoe UI',Arial;color:#eaf1ff;margin:0 0 6px 0;word-break:break-word;}"
                 + ".hv-pill{display:inline-block;margin-left:7px;padding:1px 8px;border-radius:999px;font:600 9.5px 'Segoe UI',Arial;letter-spacing:.6px;text-transform:uppercase;color:#a9c8ff;background:rgba(96,150,235,.16);border:1px solid rgba(120,170,240,.38);vertical-align:middle;}"
                 + ".hv-sec{font:600 10px 'Segoe UI',Arial;color:#8fb4ff;text-transform:uppercase;letter-spacing:.7px;margin:10px 0 5px 0;padding-bottom:3px;border-bottom:1px solid rgba(120,150,200,.18);}"
@@ -7896,6 +8187,10 @@ public class NoturnoDesktop extends Application {
                 + ".hv-empty{font:12px 'Segoe UI',Arial;color:#8b96a8;}"
                 + ".hv-foot{font:10px 'Segoe UI',Arial;color:#5f6b7d;margin-top:10px;}"
                 + ".hv-kbd{display:inline-block;padding:0 5px;border-radius:4px;border:1px solid rgba(140,155,180,.35);background:rgba(140,155,180,.12);color:#9aa6ba;font:10px 'Segoe UI',Arial;}"
+                + "#hoverTip .tip-body{max-height:300px;overflow:auto;word-break:break-word;-webkit-user-select:text;user-select:text;}"
+                + "#hoverTip .tip-actions{text-align:right;margin-top:9px;padding-top:8px;border-top:1px solid rgba(120,150,200,.18);}"
+                + "#hoverTip .tip-btn{display:inline-block;margin-left:6px;padding:3px 10px;border-radius:6px;border:1px solid rgba(120,170,240,.35);background:rgba(120,170,240,.14);color:#cfe0ff;font:600 10.5px 'Segoe UI',Arial;cursor:pointer;}"
+                + "#hoverTip .tip-btn:hover{background:rgba(120,170,240,.26);}"
                 + "</style></head><body>"
                 + "<div class='wrap'>"
                 + "<div id='gutter' class='gutter'>1</div>"
@@ -7903,104 +8198,27 @@ public class NoturnoDesktop extends Application {
                 + "<pre id='hl' aria-hidden='true'><code id='code'>" + codeEsc + "</code></pre>"
                 + "<textarea id='ta' class='plain' spellcheck='false' wrap='off'>" + taEsc + "</textarea>"
                 + "</div></div>"
-                + "<script>(function(){"
-                + "var ta=document.getElementById('ta');"
-                + "var code=document.getElementById('code');"
-                + "var gutter=document.getElementById('gutter');"
-                + "var hl=document.getElementById('hl');"
-                + "var lang=" + langJs + ";"
-                + "function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}"
-                + "function nums(t){var n=String(t||'').split('\\n').length; if(n<1) n=1; var out=''; for(var i=1;i<=n;i++){out+=String(i)+(i<n?'\\n':'');} gutter.textContent=out;}"
-                + "function syncScroll(){ gutter.scrollTop=ta.scrollTop; hl.scrollTop=ta.scrollTop; hl.scrollLeft=ta.scrollLeft; }"
-                + "function kw(){"
-                + " if(lang==='java') return 'abstract|assert|boolean|break|byte|case|catch|char|class|const|continue|default|do|double|else|enum|extends|final|finally|float|for|if|implements|import|instanceof|int|interface|long|native|new|package|private|protected|public|return|short|static|strictfp|super|switch|synchronized|this|throw|throws|transient|try|void|volatile|while|true|false|null|var|record|sealed|permits|yield';"
-                + " if(lang==='python') return 'def|class|import|from|as|return|if|elif|else|for|while|try|except|finally|with|lambda|True|False|None|and|or|not|in|is|pass|break|continue|raise|yield|async|await|global|nonlocal';"
-                + " if(lang==='sql') return 'select|from|where|join|left|right|inner|outer|on|group|by|order|insert|into|values|update|set|delete|create|table|alter|drop|and|or|not|null|as|distinct|limit|offset|having|union|all|primary|key|foreign|references|index|case|when|then|end|desc|asc';"
-                + " if(lang==='json') return 'true|false|null';"
-                + " if(lang==='xml' || lang==='markdown' || lang==='plain' || lang==='properties' || lang==='yaml') return 'true|false|null';"
-                + " return 'function|const|let|var|return|if|else|for|while|do|switch|case|break|continue|try|catch|finally|throw|new|class|extends|import|from|export|default|async|await|true|false|null|undefined|this|super|typeof|instanceof|void|delete';"
-                + "}"
-                + "function highlight(t){"
-                + " try{"
-                + "  var s=esc(t||'');"
-                + "  if(lang==='xml'){"
-                + "    s=s.replace(/(&lt;\\/?)([A-Za-z0-9_:\\-]+)([^&]*?)(\\/?&gt;)/g,function(m,a,b,c,d){"
-                + "      c=c.replace(/([A-Za-z_:\\-]+)(=)/g,'<span class=\"tok-fn\">$1</span>$2');"
-                + "      c=c.replace(/(&quot;[^&]*?&quot;)/g,'<span class=\"tok-string\">$1</span>');"
-                + "      return '<span class=\"tok-keyword\">'+a+b+'</span>'+c+'<span class=\"tok-keyword\">'+d+'</span>';"
-                + "    });"
-                + "    s=s.replace(/(&lt;!--[\\s\\S]*?--&gt;)/g,'<span class=\"tok-comment\">$1</span>');"
-                + "    return s;"
-                + "  }"
-                + "  var ph=[]; function hold(x){ph.push(x); return '___PH'+(ph.length-1)+'___';}"
-                + "  s=s.replace(/(\\/\\*[\\s\\S]*?\\*\\/)/g,function(m){return hold('<span class=\"tok-comment\">'+m+'</span>');});"
-                + "  s=s.replace(/(\\/\\/[^\\n]*)/g,function(m){return hold('<span class=\"tok-comment\">'+m+'</span>');});"
-                + "  if(lang==='python' || lang==='shell' || lang==='yaml' || lang==='properties'){"
-                + "    s=s.replace(/(^|\\n)(#[^\\n]*)/g,function(m,a,b){return a+hold('<span class=\"tok-comment\">'+b+'</span>');});"
-                + "  }"
-                + "  s=s.replace(/(&quot;(?:\\\\.|[^&])*?&quot;|&#39;(?:\\\\.|[^&])*?&#39;)/g,function(m){return hold('<span class=\"tok-string\">'+m+'</span>');});"
-                + "  if(lang==='java'){ s=s.replace(/(@[A-Za-z_][A-Za-z0-9_]*)/g,'<span class=\"tok-annotation\">$1</span>'); }"
-                + "  var kws=kw();"
-                + "  if(kws){ s=s.replace(new RegExp('\\\\b('+kws+')\\\\b','g'),'<span class=\"tok-keyword\">$1</span>'); }"
-                + "  s=s.replace(/\\b([A-Z][A-Za-z0-9_]{1,})\\b/g,'<span class=\"tok-type\">$1</span>');"
-                + "  s=s.replace(/\\b(\\d+(?:\\.\\d+)?)\\b/g,'<span class=\"tok-number\">$1</span>');"
-                + "  s=s.replace(/\\b([a-zA-Z_][A-Za-z0-9_]*)(?=\\s*\\()/g,'<span class=\"tok-fn\">$1</span>');"
-                + "  for(var i=0;i<ph.length;i++){ s=s.replace('___PH'+i+'___', ph[i]); }"
-                + "  return s;"
-                + " }catch(e){ return esc(t||''); }"
-                + "}"
-                + "function caretPos(){var v=ta.value||''; var p=ta.selectionStart||0; var before=v.substring(0,p); var lines=before.split('\\n'); return {line:lines.length,col:lines[lines.length-1].length+1}; }"
-                + "function notify(){ try{ if(window.javaBridge){ var p=caretPos(); window.javaBridge.onTextChanged(ta.value||'', p.line, p.col); var sel=(ta.value||'').substring(ta.selectionStart||0, ta.selectionEnd||0); window.javaBridge.onSelectionChanged(sel, p.line, p.col); } }catch(e){} }"
-                + "function render(){ try{ var t=ta.value||''; nums(t); code.innerHTML = highlight(t) + '\\n'; ta.className=''; syncScroll(); notify(); }catch(e){ try{ var t2=ta.value||''; nums(t2); code.textContent=t2; ta.className='plain'; syncScroll(); notify(); }catch(_e){} } }"
-                + "window.__setText=function(t){ try{ ta.value = (t==null ? '' : String(t)); render(); ta.scrollTop=0; ta.scrollLeft=0; syncScroll(); }catch(e){ ta.value=(t==null?'':String(t)); ta.className='plain'; nums(ta.value); code.textContent=ta.value; } };"
-                + "window.__getText=function(){ return ta.value||''; };"
-                + "window.__getSelection=function(){ try{return (ta.value||'').substring(ta.selectionStart||0, ta.selectionEnd||0);}catch(e){return '';} };"
-                + "window.__setLang=function(l){ lang=l||'plain'; render(); };"
-                + "window.__gotoLine=function(n){ try{ n=Math.max(1,parseInt(n,10)||1); var v=ta.value||''; var lines=v.split('\\n'); var pos=0; for(var i=0;i<n-1 && i<lines.length;i++){ pos+=lines[i].length+1; } var end=pos+(lines[n-1]?lines[n-1].length:0); ta.focus(); try{ ta.setSelectionRange(pos,end); }catch(e){} var lh=20; var h=ta.clientHeight||400; ta.scrollTop=Math.max(0,(n-1)*lh - h/2 + lh); syncScroll(); notify(); }catch(e){} };"
-                + "window.__insertText=function(t){ var s=ta.selectionStart||0; var e=ta.selectionEnd||0; var v=ta.value||''; var ins=(t==null?'':String(t)); ta.value=v.substring(0,s)+ins+v.substring(e); ta.selectionStart=ta.selectionEnd=s+ins.length; render(); };"
-                + "ta.addEventListener('input', function(){ render(); acSchedule(); });"
-                + "ta.addEventListener('scroll', syncScroll);"
-                + "ta.addEventListener('keyup', notify);"
-                + "ta.addEventListener('click', notify);"
-                + "ta.addEventListener('mouseup', notify);"
-                + "ta.addEventListener('select', notify);"
-                + "ta.addEventListener('keydown', function(e){"
-                + " if(acBox.style.display==='block'){"
-                + "  if(e.key==='ArrowDown'){ e.preventDefault(); acIndex=Math.min(acItems.length-1,acIndex+1); acHighlight(); return; }"
-                + "  if(e.key==='ArrowUp'){ e.preventDefault(); acIndex=Math.max(0,acIndex-1); acHighlight(); return; }"
-                + "  if(e.key==='Enter'||e.key==='Tab'){ e.preventDefault(); acAccept(acIndex); return; }"
-                + "  if(e.key==='Escape'){ e.preventDefault(); acHide(); return; }"
-                + " }"
-                + " if(e.ctrlKey && (e.key===' '||e.code==='Space')){ e.preventDefault(); acRequest(); return; }"
-                + " if(e.key==='Tab'){ e.preventDefault(); var s=ta.selectionStart||0; var en=ta.selectionEnd||0; var v=ta.value||''; ta.value=v.substring(0,s)+'    '+v.substring(en); ta.selectionStart=ta.selectionEnd=s+4; render(); } });"
-                + "var tip=document.createElement('div'); tip.id='hoverTip'; tip.style.cssText='display:none;position:fixed;z-index:99;max-width:460px;padding:12px 14px;border-radius:12px;background:#161d2b;border:1px solid rgba(90,120,170,.45);color:#d7deea;font:12px/1.45 Segoe UI,Arial;pointer-events:none;box-shadow:0 12px 32px rgba(0,0,0,.5)'; document.body.appendChild(tip);"
-                + "window.__curHoverToken='';"
-                + "window.__hideHover=function(){ tip.style.display='none'; wordMark.style.display='none'; };"
-                + "window.__showHover=function(token,html,x,y){ if(!token || token!==window.__curHoverToken) return; if(!html){ tip.style.display='none'; return;} tip.innerHTML=String(html); var w=tip.offsetWidth||460; var left=x+14; if(left+w>window.innerWidth-8) left=Math.max(8, x-w-16); var top=y+14; if(top+120>window.innerHeight) top=Math.max(8, window.innerHeight-140); tip.style.left=left+'px'; tip.style.top=top+'px'; tip.style.display='block'; };"
-                + "var wordMark=document.createElement('div'); wordMark.style.cssText='display:none;position:fixed;z-index:90;background:rgba(250,204,21,.18);border-bottom:1px solid rgba(250,204,21,.6);border-radius:2px;pointer-events:none;'; document.body.appendChild(wordMark);"
-                + "function indexFromPoint(cx,cy){ try{ var r=ta.getBoundingClientRect(); var lh=20,pl=14,pt=12,w=acCharW(); var x=cx-r.left-pl+ta.scrollLeft; var y=cy-r.top-pt+ta.scrollTop; if(x<-2||y<-2) return -1; var line=Math.floor(y/lh); var col=Math.floor(x/w); var lines=(ta.value||'').split('\\n'); if(line<0||line>=lines.length) return -1; if(col<0) col=0; if(col>lines[line].length) col=lines[line].length; var idx=0; for(var i=0;i<line;i++) idx+=(lines[i].length+1); return idx+col; }catch(e){ return -1; } }"
-                + "function tokenAtPoint(cx,cy){ var v=ta.value||''; var idx=indexFromPoint(cx,cy); if(idx<0) return null; var s=idx,e=idx; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; while(e<v.length && /[A-Za-z0-9_.$]/.test(v.charAt(e))) e++; var t=v.substring(s,e); return (t&&t.length>1)?{t:t,s:s,e:e}:null; }"
-                + "function rectForIndex(idx){ try{ var r=ta.getBoundingClientRect(); var lh=20,pl=14,pt=12,w=acCharW(); var before=(ta.value||'').substring(0,idx); var lines=before.split('\\n'); var line=lines.length-1; var col=lines[line].length; return {x:r.left+pl+col*w-ta.scrollLeft, y:r.top+pt+line*lh-ta.scrollTop, w:w, h:lh}; }catch(e){ return null; } }"
-                + "function markWord(s,e){ var a=rectForIndex(s); if(!a){ wordMark.style.display='none'; return; } var ww=(e-s)*a.w; if(ww<=0){ wordMark.style.display='none'; return; } wordMark.style.left=a.x+'px'; wordMark.style.top=a.y+'px'; wordMark.style.width=ww+'px'; wordMark.style.height=a.h+'px'; wordMark.style.display='block'; }"
-                + "var hoverTimer=null,lastHover='';"
-                + "ta.addEventListener('mousemove', function(ev){ if(hoverTimer) clearTimeout(hoverTimer); var cx=ev.clientX,cy=ev.clientY; hoverTimer=setTimeout(function(){ var tk=tokenAtPoint(cx,cy); if(!tk){ window.__curHoverToken=''; lastHover=''; window.__hideHover(); return; } if(tk.t===lastHover) return; lastHover=tk.t; window.__curHoverToken=tk.t; window.__hideHover(); markWord(tk.s,tk.e); try{ if(window.javaBridge && window.javaBridge.onHover){ window.javaBridge.onHover(tk.t, cx, cy); } }catch(err){} }, 160); });"
-                + "ta.addEventListener('scroll', function(){ if(hoverTimer) clearTimeout(hoverTimer); window.__curHoverToken=''; lastHover=''; window.__hideHover(); });"
-                + "ta.addEventListener('mouseleave', function(){ if(hoverTimer) clearTimeout(hoverTimer); window.__curHoverToken=''; lastHover=''; window.__hideHover(); });"
-                // --- Autocomplete: sugestoes de simbolos vindas da documentacao tecnica ---
-                + "var acBox=document.createElement('div'); acBox.id='acBox'; acBox.style.cssText='display:none;position:fixed;z-index:120;min-width:180px;max-width:360px;max-height:220px;overflow:auto;background:#1b2230;border:1px solid #3a4a66;border-radius:8px;color:#d7deea;font:12px/1.5 Consolas,monospace;box-shadow:0 8px 22px rgba(0,0,0,.4);padding:4px 0;'; document.body.appendChild(acBox);"
-                + "var acItems=[],acIndex=-1,acW=0;"
-                + "function acCharW(){ if(acW) return acW; try{ var s=document.createElement('span'); s.style.cssText='position:absolute;visibility:hidden;white-space:pre;font:13px Consolas,monospace;'; s.textContent='MMMMMMMMMM'; document.body.appendChild(s); acW=(s.getBoundingClientRect().width||65)/10; document.body.removeChild(s); }catch(e){} return acW||6.5; }"
-                + "function acXY(){ try{ var r=ta.getBoundingClientRect(); var lh=20,pl=14,pt=12; var p=ta.selectionStart||0; var before=(ta.value||'').substring(0,p); var lines=before.split('\\n'); var line=lines.length-1; var col=lines[line].length; var w=acCharW(); var x=r.left+pl+col*w-ta.scrollLeft; var y=r.top+pt+(line+1)*lh-ta.scrollTop; return {x:Math.max(r.left+4,x),y:y}; }catch(e){ return {x:80,y:80}; } }"
-                + "function acHide(){ acBox.style.display='none'; acBox.innerHTML=''; acItems=[]; acIndex=-1; }"
-                + "function acPrefixNow(){ try{ var p=ta.selectionStart||0; if(p!==(ta.selectionEnd||0)) return ''; var v=ta.value||''; var s=p; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; var pre=v.substring(s,p); return pre.length>=2?pre:''; }catch(e){ return ''; } }"
-                + "function acHighlight(){ for(var i=0;i<acBox.children.length;i++){ acBox.children[i].style.background=(i===acIndex?'#2a3550':'transparent'); } }"
-                + "function acAccept(i){ if(i<0||i>=acItems.length){ acHide(); return; } var t=acItems[i]; var p=ta.selectionStart||0; var e=ta.selectionEnd||0; var v=ta.value||''; var s=p; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; ta.value=v.substring(0,s)+t+v.substring(e); ta.selectionStart=ta.selectionEnd=s+t.length; acHide(); render(); }"
-                + "window.__completeResult=function(prefix,items){ try{ if(!items||!items.length) return; if(prefix!==acPrefixNow()) return; acItems=items; acIndex=0; acBox.innerHTML=''; for(var i=0;i<items.length;i++){ (function(idx){ var d=document.createElement('div'); d.textContent=items[idx]; d.style.cssText='padding:3px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;'; d.addEventListener('mousedown',function(ev){ ev.preventDefault(); acAccept(idx); }); acBox.appendChild(d); })(i); } acHighlight(); var xy=acXY(); acBox.style.left=xy.x+'px'; acBox.style.top=xy.y+'px'; acBox.style.display='block'; }catch(e){} };"
-                + "function acRequest(){ var pre=acPrefixNow(); if(!pre){ acHide(); return; } try{ if(window.javaBridge && window.javaBridge.onComplete){ window.javaBridge.onComplete(pre); } }catch(e){} }"
-                + "var acTimer=null; function acSchedule(){ if(acTimer) clearTimeout(acTimer); acTimer=setTimeout(acRequest,160); }"
-                + "ta.addEventListener('blur', function(){ setTimeout(acHide,150); });"
-                + "try{ render(); }catch(e){ ta.className='plain'; nums(ta.value||''); code.textContent=ta.value||''; }"
-                + "})();</script></body></html>";
+                + "<script>window.__initialLang=" + langJs + ";</script>"
+                + "<script>" + editorJs + "</script>"
+                + "</body></html>";
+    }
+
+    /** Le o script do editor empacotado em resources/editor/editor.js. */
+    private String loadEditorJs() {
+        InputStream in = null;
+        try {
+            in = getClass().getResourceAsStream("/editor/editor.js");
+            if (in == null) return "";
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = in.read(buf)) > 0) out.write(buf, 0, r);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        } finally {
+            try { if (in != null) in.close(); } catch (Exception ignored) { }
+        }
     }
 
 

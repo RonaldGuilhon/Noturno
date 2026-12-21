@@ -154,6 +154,12 @@ public class DocumentationService {
         return index.complete(prefix, language, limit);
     }
 
+    /** Vocabulario documentado de uma linguagem (para marcar palavras reservadas sem doc). */
+    public java.util.Set<String> vocabulary(String language) {
+        bootstrapIndexIfNeeded();
+        return index.vocabulary(language);
+    }
+
     public Map<String, Object> status() {
         List<DocRepo> repos = store.loadCatalog();
         int ok = 0, error = 0, never = 0;
