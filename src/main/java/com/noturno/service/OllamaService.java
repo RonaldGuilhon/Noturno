@@ -8,6 +8,7 @@ import com.noturno.ai.tools.AgentTool;
 import com.noturno.ai.tools.TodoWriteTool;
 import com.noturno.ai.tools.ToolExecutor;
 import com.noturno.config.OllamaConfig;
+import com.noturno.docs.DocumentationService;
 import com.noturno.model.ChatMessage;
 import com.noturno.model.ChatRequest;
 import com.noturno.model.ChatResponse;
@@ -54,7 +55,7 @@ public class OllamaService {
             "list_dir", "view_file", "grep_search", "find_symbol", "open_file",
             "index_project", "search_symbols", "get_class_structure", "get_method_details",
             "get_method_references", "get_class_dependencies", "read_lints",
-            "web_search", "web_fetch", "todo_write", "attempt_completion"));
+            "web_search", "web_fetch", "search_documentation", "todo_write", "attempt_completion"));
 
     /** Nomes da ferramenta de plano/tarefas (todo_write e aliases). */
     private static final Set<String> TODO_TOOL_NAMES = new LinkedHashSet<String>(java.util.Arrays.asList(
@@ -78,6 +79,9 @@ public class OllamaService {
     private final ProjectRulesService projectRulesService;
     private final ObjectMapper mapper = new ObjectMapper();
 
+    /** Documentacao tecnica externa (injeccao opcional via setter para nao quebrar testes). */
+    private DocumentationService documentationService;
+
     /** Construtor usado por testes (sem investigacao automatica nem Spring). */
     public OllamaService(OllamaConfig config) {
         this(config, null, new OllamaClient(config), null, new ContextWindowManager(), null, null);
@@ -96,6 +100,11 @@ public class OllamaService {
         this.contextWindowManager = contextWindowManager;
         this.projectMemoryService = projectMemoryService;
         this.projectRulesService = projectRulesService;
+    }
+
+    @Autowired(required = false)
+    public void setDocumentationService(DocumentationService documentationService) {
+        this.documentationService = documentationService;
     }
 
     public boolean isAvailable() {
@@ -1102,6 +1111,18 @@ public class OllamaService {
             String rules = projectRulesService.buildRulesContext();
             if (rules != null && !rules.trim().isEmpty()) {
                 system = system + "\n\n" + rules;
+            }
+        }
+
+        // Documentacao tecnica externa cadastrada na IDE: trechos relevantes como contexto.
+        if (documentationService != null) {
+            try {
+                String docs = documentationService.buildContextBlock(request.getCurrentPath(), request.getPrompt());
+                if (docs != null && !docs.trim().isEmpty()) {
+                    system = system + "\n\n" + docs;
+                }
+            } catch (Exception ignored) {
+                // documentacao e um enriquecimento opcional: nunca deve quebrar o chat.
             }
         }
 

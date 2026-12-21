@@ -1284,16 +1284,18 @@ public class NoturnoDesktop extends Application {
             });
             return;
         }
+        final String widgetPath = widget.path;
+        final String hoverLang = docLangForPath(widgetPath);
         Task<String> t = new Task<String>() {
             @Override protected String call() throws Exception {
-                String raw = httpGet(apiBase() + "/intelligence/search?q=" + urlEnc(key) + "&limit=3", true);
-                List<String> items = extractJsonStringListItems(raw);
-                if (items == null || items.isEmpty()) return "Simbolo: " + key + "\n(sem correspondencia no indice)";
-                StringBuilder sb = new StringBuilder();
-                sb.append("Simbolo: ").append(key).append("\n");
-                for (int i = 0; i < items.size() && i < 3; i++) sb.append("- ").append(items.get(i)).append("\n");
-                sb.append("(Ctrl+I para insight profundo)");
-                return sb.toString();
+                List<String> items = new ArrayList<String>();
+                try {
+                    String raw = httpGet(apiBase() + "/intelligence/search?q=" + urlEnc(key) + "&limit=3", true);
+                    List<String> got = extractJsonStringListItems(raw);
+                    if (got != null) items.addAll(got);
+                } catch (Exception ignored) { }
+                String docsHtml = docHoverSection(key, widgetPath);
+                return buildHoverHtml(key, hoverLang, items, docsHtml);
             }
         };
         t.setOnSucceeded(e -> {
@@ -1303,6 +1305,174 @@ public class NoturnoDesktop extends Application {
             try { widget.engine.executeScript("window.__showHover(" + jsString(msg) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
         });
         Thread th = new Thread(t, "hover-insight");
+        th.setDaemon(true);
+        th.start();
+    }
+
+    /**
+     * Monta o HTML do tooltip do editor: titulo (simbolo) com selo da linguagem, secao de
+     * documentacao (Markdown limpo) e secao do indice do projeto. O conteudo dinamico e escapado.
+     */
+    private static String buildHoverHtml(String key, String lang, List<String> items, String docsHtml) {
+        boolean hasDocs = docsHtml != null && !docsHtml.isEmpty();
+        boolean hasIdx = items != null && !items.isEmpty();
+        StringBuilder sb = new StringBuilder();
+        sb.append("<div class='hv-title'>").append(htmlEscape(key));
+        if (hasDocs && lang != null && !lang.isEmpty()) {
+            sb.append("<span class='hv-pill'>").append(htmlEscape(lang)).append("</span>");
+        }
+        sb.append("</div>");
+        if (!hasDocs && !hasIdx) {
+            sb.append("<div class='hv-empty'>Sem informa\u00e7\u00f5es no \u00edndice nem na documenta\u00e7\u00e3o.</div>");
+            return sb.toString();
+        }
+        if (hasDocs) {
+            sb.append("<div class='hv-sec'>Documenta\u00e7\u00e3o</div>").append(docsHtml);
+        }
+        if (hasIdx) {
+            sb.append("<div class='hv-sec'>No projeto</div>");
+            for (int i = 0; i < items.size() && i < 3; i++) {
+                String it = items.get(i);
+                if (it == null || it.trim().isEmpty()) continue;
+                sb.append("<div class='hv-line'>").append(htmlEscape(it.trim())).append("</div>");
+            }
+        }
+        sb.append("<div class='hv-foot'><span class='hv-kbd'>Ctrl</span> + <span class='hv-kbd'>I</span> para detalhes</div>");
+        return sb.toString();
+    }
+
+    /**
+     * Secao HTML com trechos de documentacao tecnica (repositorios GitHub cadastrados)
+     * relevantes para o simbolo sob o cursor. Retorna "" quando nao ha documentacao aplicavel.
+     */
+    private String docHoverSection(final String key, final String path) {
+        String lang = docLangForPath(path);
+        String raw;
+        try {
+            String url = apiBase() + "/docs/search?q=" + urlEnc(key)
+                    + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + "&limit=2";
+            raw = httpGet(url, true);
+        } catch (Exception e) {
+            return "";
+        }
+        List<String> objs = extractJsonObjectArray(raw, "chunks");
+        if (objs.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (String o : objs) {
+            if (shown >= 2) break;
+            String heading = nz(extractJsonString(o, "heading"));
+            String file = nz(extractJsonString(o, "file"));
+            String text = cleanMarkdownSnippet(nz(extractJsonString(o, "text")));
+            if (text.isEmpty()) continue;
+            String head = !heading.isEmpty() ? heading : file;
+            if (text.length() > 300) text = text.substring(0, 300) + "\u2026";
+            sb.append("<div class='hv-head'>").append(htmlEscape(head));
+            if (!file.isEmpty() && !file.equals(head)) {
+                sb.append("<span class='hv-file'>").append(htmlEscape(file)).append("</span>");
+            }
+            sb.append("</div>");
+            sb.append("<div class='hv-doc'>").append(htmlEscape(text)).append("</div>");
+            shown++;
+        }
+        return shown == 0 ? "" : sb.toString();
+    }
+
+    /** Remove a sintaxe Markdown (titulos, blocos/`code`, links, enfase, bullets) para exibir texto limpo. */
+    private static String cleanMarkdownSnippet(String md) {
+        if (md == null) return "";
+        String s = md;
+        s = s.replaceAll("(?s)```.*?```", " ");
+        s = s.replaceAll("(?m)^\\s{0,3}#{1,6}\\s+.*$", " ");
+        s = s.replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", " ");
+        s = s.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
+        s = s.replaceAll("`([^`]*)`", "$1");
+        s = s.replaceAll("\\*\\*([^*]+)\\*\\*", "$1");
+        s = s.replaceAll("__([^_]+)__", "$1");
+        s = s.replaceAll("\\*([^*\\n]+)\\*", "$1");
+        s = s.replaceAll("(?m)^\\s*[-*+]\\s+", "");
+        s = s.replaceAll("(?m)^\\s*>\\s?", "");
+        s = s.replaceAll("\\s+", " ").trim();
+        return s;
+    }
+
+    /** Mapeia a extensao do arquivo para o slug de linguagem das documentacoes. */
+    private static String docLangForPath(String path) {
+        if (path == null) return "";
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".java")) return "java";
+        if (p.endsWith(".py")) return "python";
+        if (p.endsWith(".js") || p.endsWith(".mjs") || p.endsWith(".cjs")) return "javascript";
+        if (p.endsWith(".ts") || p.endsWith(".tsx")) return "typescript";
+        if (p.endsWith(".sql")) return "sql";
+        if (p.endsWith(".kt") || p.endsWith(".kts")) return "kotlin";
+        if (p.endsWith(".rb")) return "ruby";
+        if (p.endsWith(".go")) return "go";
+        if (p.endsWith(".rs")) return "rust";
+        return "";
+    }
+
+    /**
+     * Extrai os objetos top-level de um array JSON de objetos (string-aware), a partir de uma chave.
+     * Ex.: {"chunks":[{"a":"{"},{"b":1}]} retorna os dois objetos.
+     */
+    private static List<String> extractJsonObjectArray(String json, String key) {
+        List<String> out = new ArrayList<String>();
+        if (json == null) return out;
+        Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\\[").matcher(json);
+        if (!m.find()) return out;
+        int depth = 0, start = -1;
+        boolean inString = false, esc = false;
+        for (int i = m.end(); i < json.length(); i++) {
+            char c = json.charAt(i);
+            if (inString) {
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') inString = false;
+                continue;
+            }
+            if (c == '"') inString = true;
+            else if (c == '{') { if (depth == 0) start = i; depth++; }
+            else if (c == '}') { depth--; if (depth == 0 && start >= 0) { out.add(json.substring(start, i + 1)); start = -1; } }
+            else if (c == ']' && depth == 0) break;
+        }
+        return out;
+    }
+
+    private static String jsArray(List<String> items) {
+        StringBuilder sb = new StringBuilder("[");
+        if (items != null) {
+            for (int i = 0; i < items.size(); i++) {
+                if (i > 0) sb.append(",");
+                sb.append(jsString(items.get(i)));
+            }
+        }
+        return sb.append("]").toString();
+    }
+
+    /**
+     * Consulta sugestoes de autocomplete na documentacao (prefixo) e devolve ao editor WebView.
+     * Executa em segundo plano para nao bloquear a digitacao.
+     */
+    private void requestDocCompletion(final EditorWidget widget, final String prefix) {
+        if (widget == null || prefix == null || prefix.length() < 2) return;
+        final String pfx = prefix;
+        final String lang = docLangForPath(widget.path);
+        Task<String> t = new Task<String>() {
+            @Override protected String call() throws Exception {
+                String url = apiBase() + "/docs/complete?prefix=" + urlEnc(pfx)
+                        + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + "&limit=12";
+                return httpGet(url, true);
+            }
+        };
+        t.setOnSucceeded(e -> {
+            List<String> items = extractJsonStringListItems(t.getValue());
+            if (items == null || items.isEmpty()) return;
+            try {
+                widget.engine.executeScript("window.__completeResult(" + jsString(pfx) + "," + jsArray(items) + ");");
+            } catch (Exception ignored) { }
+        });
+        Thread th = new Thread(t, "docs-complete");
         th.setDaemon(true);
         th.start();
     }
@@ -2375,7 +2545,18 @@ public class NoturnoDesktop extends Application {
         hint.getStyleClass().add("muted");
         hint.setWrapText(true);
 
-        VBox content = new VBox(12, kicker, title, sub, new Separator(), grid, langHint, new HBox(8, test, refreshModels), hint);
+        // Sessao Documentacao: gerencia repositorios GitHub de documentacao tecnica (Markdown).
+        Label docTitle = new Label("Documenta\u00e7\u00e3o");
+        docTitle.getStyleClass().add("panel-title");
+        Label docSub = new Label("Reposit\u00f3rios GitHub com documenta\u00e7\u00e3o t\u00e9cnica (Markdown) usados por Tooltip, Autocomplete e pela IA.");
+        docSub.getStyleClass().add("panel-sub");
+        docSub.setWrapText(true);
+        Button docLangBtn = new Button("Linguagens");
+        docLangBtn.getStyleClass().add("ghost-btn");
+        docLangBtn.setOnAction(e -> openDocsManager());
+        VBox docSection = new VBox(10, new Separator(), docTitle, docSub, new HBox(8, docLangBtn));
+
+        VBox content = new VBox(12, kicker, title, sub, new Separator(), grid, langHint, new HBox(8, test, refreshModels), hint, docSection);
         content.setPadding(new Insets(18));
         VBox box = new VBox(content);
         box.getStyleClass().add("side-panel");
@@ -2383,6 +2564,239 @@ public class NoturnoDesktop extends Application {
         box.setMinWidth(300);
         return box;
     }
+
+    // ---------------- Documentacao (repositorios GitHub de docs) ----------------
+
+    private static final class DocRepoUi {
+        String id = "";
+        String name = "";
+        String url = "";
+        String language = "";
+        String lastSync = "";
+        String status = "";
+        String message = "";
+        int fileCount = 0;
+    }
+
+    private void openDocsManager() {
+        final Stage modal = new Stage();
+        modal.initOwner(primaryStage());
+        modal.initModality(Modality.NONE);
+        modal.setTitle("Gerenciar documenta\u00e7\u00f5es");
+
+        Label title = new Label("Gerenciar documenta\u00e7\u00f5es");
+        title.getStyleClass().add("panel-title");
+        Region sp = new Region();
+        HBox.setHgrow(sp, Priority.ALWAYS);
+        Button closeBtn = new Button("Fechar");
+        closeBtn.getStyleClass().add("ghost-btn");
+        closeBtn.setOnAction(e -> modal.close());
+        HBox header = new HBox(10, title, sp, closeBtn);
+        header.setAlignment(Pos.CENTER_LEFT);
+
+        Label hint = new Label("Informe a URL de um reposit\u00f3rio GitHub com arquivos .md (ex.: https://github.com/usuario/documentacao-java). "
+                + "Salvar guarda as URLs; Sincronizar baixa/atualiza os arquivos Markdown.");
+        hint.getStyleClass().add("muted");
+        hint.setWrapText(true);
+
+        final VBox rows = new VBox(8);
+        Button addBtn = new Button("+");
+        addBtn.getStyleClass().add("ghost-btn");
+        addBtn.setTooltip(new Tooltip("Adicionar campo de URL"));
+        addBtn.setOnAction(e -> rows.getChildren().add(buildDocUrlRow(rows, "")));
+        HBox urlHeader = new HBox(8, new Label("URLs dos reposit\u00f3rios"), addBtn);
+        urlHeader.setAlignment(Pos.CENTER_LEFT);
+
+        final ListView<DocRepoUi> list = new ListView<DocRepoUi>();
+        list.setPlaceholder(new Label("Nenhuma documenta\u00e7\u00e3o cadastrada."));
+        VBox.setVgrow(list, Priority.ALWAYS);
+        list.setCellFactory(lv -> new ListCell<DocRepoUi>() {
+            @Override protected void updateItem(DocRepoUi item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) { setText(null); setGraphic(null); return; }
+                Label info = new Label(docDisplay(item));
+                info.setWrapText(true);
+                info.setMaxWidth(Double.MAX_VALUE);
+                HBox.setHgrow(info, Priority.ALWAYS);
+                Button upd = new Button("Atualizar");
+                upd.getStyleClass().addAll("ghost-btn", "small-btn");
+                upd.setOnAction(e -> syncDocs(list, rows, item.id));
+                Button del = new Button("Excluir");
+                del.getStyleClass().addAll("ghost-btn", "small-btn");
+                del.setOnAction(e -> deleteDoc(list, rows, item));
+                HBox cellBox = new HBox(8, info, upd, del);
+                cellBox.setAlignment(Pos.CENTER_LEFT);
+                setGraphic(cellBox);
+            }
+        });
+
+        Button saveBtn = new Button("Salvar");
+        saveBtn.getStyleClass().add("ghost-btn");
+        saveBtn.setOnAction(e -> saveDocs(list, rows));
+        Button syncBtn = new Button("Sincronizar");
+        syncBtn.getStyleClass().add("primary-cta");
+        syncBtn.setOnAction(e -> syncDocs(list, rows, null));
+        HBox actions = new HBox(8, saveBtn, syncBtn);
+
+        VBox root = new VBox(12, header, hint, urlHeader, rows, actions, new Separator(), list);
+        root.setPadding(new Insets(16));
+        root.getStyleClass().add("side-panel");
+
+        loadDocs(list, rows);
+
+        Scene scene = new Scene(root, 760, 640);
+        try {
+            java.net.URL css = getClass().getResource("/style.css");
+            if (css != null) scene.getStylesheets().add(css.toExternalForm());
+        } catch (Exception ignored) { }
+        modal.setScene(scene);
+        modal.show();
+    }
+
+    private HBox buildDocUrlRow(final VBox rows, String url) {
+        final TextField tf = new TextField(url == null ? "" : url);
+        tf.setPromptText("https://github.com/usuario/documentacao-java");
+        tf.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(tf, Priority.ALWAYS);
+        Button rm = new Button("\u00d7");
+        rm.getStyleClass().add("ghost-btn");
+        rm.setOnAction(e -> rows.getChildren().remove(tf.getParent()));
+        HBox row = new HBox(8, tf, rm);
+        row.setAlignment(Pos.CENTER_LEFT);
+        return row;
+    }
+
+    private static List<String> collectDocUrls(VBox rows) {
+        List<String> urls = new ArrayList<String>();
+        for (Node n : rows.getChildren()) {
+            if (n instanceof HBox) {
+                for (Node c : ((HBox) n).getChildren()) {
+                    if (c instanceof TextField) {
+                        String v = ((TextField) c).getText();
+                        if (v != null && !v.trim().isEmpty()) urls.add(v.trim());
+                        break;
+                    }
+                }
+            }
+        }
+        return urls;
+    }
+
+    private void fillDocRows(VBox rows, List<DocRepoUi> repos) {
+        rows.getChildren().clear();
+        boolean any = false;
+        if (repos != null) {
+            for (DocRepoUi r : repos) {
+                if (r.url != null && !r.url.trim().isEmpty()) {
+                    rows.getChildren().add(buildDocUrlRow(rows, r.url));
+                    any = true;
+                }
+            }
+        }
+        if (!any) rows.getChildren().add(buildDocUrlRow(rows, ""));
+    }
+
+    private void loadDocs(final ListView<DocRepoUi> list, final VBox rows) {
+        runAsync(null, new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/docs/repos", true);
+            }
+        }, result -> {
+            List<DocRepoUi> repos = parseDocRepos(result);
+            list.getItems().setAll(repos);
+            fillDocRows(rows, repos);
+        }, err -> status("Falha ao carregar documenta\u00e7\u00f5es: " + err.getMessage()));
+    }
+
+    private void saveDocs(final ListView<DocRepoUi> list, final VBox rows) {
+        final List<String> urls = collectDocUrls(rows);
+        runAsync("Salvando documenta\u00e7\u00f5es...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/docs/repos/save", "POST", docUrlsJson(urls), true);
+            }
+        }, result -> { status("Documenta\u00e7\u00f5es salvas"); loadDocs(list, rows); },
+           err -> showError("Documenta\u00e7\u00e3o", err.getMessage()));
+    }
+
+    private void syncDocs(final ListView<DocRepoUi> list, final VBox rows, final String id) {
+        final List<String> urls = collectDocUrls(rows);
+        runAsync("Sincronizando documenta\u00e7\u00e3o...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                httpSend(apiBase() + "/docs/repos/save", "POST", docUrlsJson(urls), true);
+                String body = (id == null || id.isEmpty()) ? "{}" : "{\"id\":" + jsonQuote(id) + "}";
+                return httpSend(apiBase() + "/docs/sync", "POST", body, true);
+            }
+        }, result -> {
+            String e = extractJsonString(result, "error");
+            if (e != null && !e.isEmpty() && !"null".equals(e)) status("Sincroniza\u00e7\u00e3o: " + e);
+            else status("Documenta\u00e7\u00e3o sincronizada");
+            loadDocs(list, rows);
+        }, err -> showError("Sincroniza\u00e7\u00e3o", err.getMessage()));
+    }
+
+    private void deleteDoc(final ListView<DocRepoUi> list, final VBox rows, final DocRepoUi repo) {
+        String label = (repo.name == null || repo.name.isEmpty()) ? repo.language : repo.name;
+        Alert a = new Alert(Alert.AlertType.CONFIRMATION,
+                "Excluir a documenta\u00e7\u00e3o '" + label + "'?\n\nOK remove tamb\u00e9m os arquivos baixados localmente.",
+                ButtonType.OK, ButtonType.CANCEL);
+        a.setHeaderText("Excluir documenta\u00e7\u00e3o");
+        Optional<ButtonType> r = a.showAndWait();
+        if (!r.isPresent() || r.get() != ButtonType.OK) return;
+        runAsync("Removendo documenta\u00e7\u00e3o...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/docs/repos/" + urlEnc(repo.id) + "?files=true", "DELETE", "", true);
+            }
+        }, result -> { status("Documenta\u00e7\u00e3o removida"); loadDocs(list, rows); },
+           err -> showError("Remo\u00e7\u00e3o", err.getMessage()));
+    }
+
+    private static String docUrlsJson(List<String> urls) {
+        StringBuilder json = new StringBuilder("{\"repos\":[");
+        if (urls != null) {
+            for (int i = 0; i < urls.size(); i++) {
+                if (i > 0) json.append(",");
+                json.append("{\"url\":").append(jsonQuote(urls.get(i))).append("}");
+            }
+        }
+        json.append("]}");
+        return json.toString();
+    }
+
+    private static String docDisplay(DocRepoUi o) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(o.name == null || o.name.isEmpty() ? o.language : o.name);
+        sb.append("  [").append(o.status == null || o.status.isEmpty() ? "?" : o.status).append("]");
+        if (o.url != null && !o.url.isEmpty()) sb.append("\n").append(o.url);
+        String sync = (o.lastSync == null || o.lastSync.isEmpty()) ? "nunca" : o.lastSync;
+        sb.append("\n\u00daltima sincroniza\u00e7\u00e3o: ").append(sync).append("  \u2022  ").append(o.fileCount).append(" arquivo(s)");
+        if (o.message != null && !o.message.isEmpty()) sb.append("\n").append(o.message);
+        return sb.toString();
+    }
+
+    private static List<DocRepoUi> parseDocRepos(String json) {
+        List<DocRepoUi> out = new ArrayList<DocRepoUi>();
+        if (json == null) return out;
+        Pattern obj = Pattern.compile("\\{([^{}]*)\\}", Pattern.DOTALL);
+        Matcher m = obj.matcher(json);
+        while (m.find()) {
+            String o = "{" + m.group(1) + "}";
+            String url = extractJsonString(o, "url");
+            if (url == null || url.isEmpty()) continue;
+            DocRepoUi r = new DocRepoUi();
+            r.id = nz(extractJsonString(o, "id"));
+            r.name = nz(extractJsonString(o, "name"));
+            r.url = url;
+            r.language = nz(extractJsonString(o, "language"));
+            r.lastSync = nz(extractJsonString(o, "lastSync"));
+            r.status = nz(extractJsonString(o, "status"));
+            r.message = nz(extractJsonString(o, "message"));
+            try { r.fileCount = Integer.parseInt(nz(extractJsonString(o, "fileCount"))); } catch (Exception ignored) { }
+            out.add(r);
+        }
+        return out;
+    }
+
+    private static String nz(String s) { return (s == null || "null".equals(s)) ? "" : s; }
 
     private Node buildEditorShell() {
         editorTabs = new TabPane();
@@ -7364,6 +7778,13 @@ public class NoturnoDesktop extends Application {
             if (o == null || t.length() < 2) return;
             o.showHoverInsight(widget, t, x, y);
         }
+
+        public void onComplete(String prefix) {
+            final NoturnoDesktop o = owner;
+            final String p = prefix == null ? "" : prefix.trim();
+            if (o == null || p.length() < 2) return;
+            o.requestDocCompletion(widget, p);
+        }
     }
 
     private static String jsString(String s) {
@@ -7458,13 +7879,23 @@ public class NoturnoDesktop extends Application {
                 + "#ta.plain{color:#e8eaf0;-webkit-text-fill-color:#e8eaf0;}"
                 + "#ta::selection{background:rgba(250,204,21,0.28);}"
                 + "#code{display:block;font-family:inherit;white-space:pre;min-height:100%;}"
-                + ".tok-keyword{color:#f5c84c;font-weight:600;}"
+                + ".tok-keyword{color:#f5c84c;font-weight:600;text-decoration:dotted underline rgba(245,200,76,.55);}"
                 + ".tok-string{color:#9be28f;}"
                 + ".tok-comment{color:#7f8a99;font-style:italic;}"
                 + ".tok-number{color:#7dd3fc;}"
                 + ".tok-type{color:#d8b4fe;}"
                 + ".tok-annotation{color:#fda4af;}"
                 + ".tok-fn{color:#93c5fd;}"
+                + ".hv-title{font:600 13.5px 'Segoe UI',Arial;color:#eaf1ff;margin:0 0 6px 0;word-break:break-word;}"
+                + ".hv-pill{display:inline-block;margin-left:7px;padding:1px 8px;border-radius:999px;font:600 9.5px 'Segoe UI',Arial;letter-spacing:.6px;text-transform:uppercase;color:#a9c8ff;background:rgba(96,150,235,.16);border:1px solid rgba(120,170,240,.38);vertical-align:middle;}"
+                + ".hv-sec{font:600 10px 'Segoe UI',Arial;color:#8fb4ff;text-transform:uppercase;letter-spacing:.7px;margin:10px 0 5px 0;padding-bottom:3px;border-bottom:1px solid rgba(120,150,200,.18);}"
+                + ".hv-head{font:600 12.5px 'Segoe UI',Arial;color:#eef3fc;margin:7px 0 2px 0;padding-left:9px;border-left:2px solid rgba(120,170,240,.6);word-break:break-word;}"
+                + ".hv-file{font:10px 'Segoe UI',Arial;font-weight:400;color:#79839a;margin-left:7px;}"
+                + ".hv-doc{font:12px/1.55 'Segoe UI',Arial;color:#c7d2e4;margin:2px 0 6px 0;word-break:break-word;}"
+                + ".hv-line{font:12px/1.5 Consolas,'JetBrains Mono',monospace;color:#aeb9cc;margin:2px 0;padding-left:9px;border-left:2px solid rgba(110,120,140,.4);word-break:break-word;}"
+                + ".hv-empty{font:12px 'Segoe UI',Arial;color:#8b96a8;}"
+                + ".hv-foot{font:10px 'Segoe UI',Arial;color:#5f6b7d;margin-top:10px;}"
+                + ".hv-kbd{display:inline-block;padding:0 5px;border-radius:4px;border:1px solid rgba(140,155,180,.35);background:rgba(140,155,180,.12);color:#9aa6ba;font:10px 'Segoe UI',Arial;}"
                 + "</style></head><body>"
                 + "<div class='wrap'>"
                 + "<div id='gutter' class='gutter'>1</div>"
@@ -7527,19 +7958,45 @@ public class NoturnoDesktop extends Application {
                 + "window.__setLang=function(l){ lang=l||'plain'; render(); };"
                 + "window.__gotoLine=function(n){ try{ n=Math.max(1,parseInt(n,10)||1); var v=ta.value||''; var lines=v.split('\\n'); var pos=0; for(var i=0;i<n-1 && i<lines.length;i++){ pos+=lines[i].length+1; } var end=pos+(lines[n-1]?lines[n-1].length:0); ta.focus(); try{ ta.setSelectionRange(pos,end); }catch(e){} var lh=20; var h=ta.clientHeight||400; ta.scrollTop=Math.max(0,(n-1)*lh - h/2 + lh); syncScroll(); notify(); }catch(e){} };"
                 + "window.__insertText=function(t){ var s=ta.selectionStart||0; var e=ta.selectionEnd||0; var v=ta.value||''; var ins=(t==null?'':String(t)); ta.value=v.substring(0,s)+ins+v.substring(e); ta.selectionStart=ta.selectionEnd=s+ins.length; render(); };"
-                + "ta.addEventListener('input', render);"
+                + "ta.addEventListener('input', function(){ render(); acSchedule(); });"
                 + "ta.addEventListener('scroll', syncScroll);"
                 + "ta.addEventListener('keyup', notify);"
                 + "ta.addEventListener('click', notify);"
                 + "ta.addEventListener('mouseup', notify);"
                 + "ta.addEventListener('select', notify);"
-                + "ta.addEventListener('keydown', function(e){ if(e.key==='Tab'){ e.preventDefault(); var s=ta.selectionStart||0; var en=ta.selectionEnd||0; var v=ta.value||''; ta.value=v.substring(0,s)+'    '+v.substring(en); ta.selectionStart=ta.selectionEnd=s+4; render(); } });"
-                + "var tip=document.createElement('div'); tip.id='hoverTip'; tip.style.cssText='display:none;position:fixed;z-index:99;max-width:520px;padding:8px 10px;border-radius:8px;background:#1b2230;border:1px solid #3a4a66;color:#d7deea;font:12px/1.4 Segoe UI,Arial;white-space:pre-wrap;pointer-events:none;box-shadow:0 6px 18px rgba(0,0,0,.35)'; document.body.appendChild(tip);"
-                + "window.__showHover=function(txt,x,y){ if(!txt){ tip.style.display='none'; return;} tip.textContent=String(txt); tip.style.left=(x+12)+'px'; tip.style.top=(y+12)+'px'; tip.style.display='block'; };"
-                + "function tokenAtCaret(ev){ try{ var p=ta.selectionStart||0; var v=ta.value||''; var s=p; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; var e=p; while(e<v.length && /[A-Za-z0-9_.$]/.test(v.charAt(e))) e++; var t=v.substring(s,e); return t && t.length>1 ? t : ''; }catch(err){ return ''; } }"
+                + "ta.addEventListener('keydown', function(e){"
+                + " if(acBox.style.display==='block'){"
+                + "  if(e.key==='ArrowDown'){ e.preventDefault(); acIndex=Math.min(acItems.length-1,acIndex+1); acHighlight(); return; }"
+                + "  if(e.key==='ArrowUp'){ e.preventDefault(); acIndex=Math.max(0,acIndex-1); acHighlight(); return; }"
+                + "  if(e.key==='Enter'||e.key==='Tab'){ e.preventDefault(); acAccept(acIndex); return; }"
+                + "  if(e.key==='Escape'){ e.preventDefault(); acHide(); return; }"
+                + " }"
+                + " if(e.ctrlKey && (e.key===' '||e.code==='Space')){ e.preventDefault(); acRequest(); return; }"
+                + " if(e.key==='Tab'){ e.preventDefault(); var s=ta.selectionStart||0; var en=ta.selectionEnd||0; var v=ta.value||''; ta.value=v.substring(0,s)+'    '+v.substring(en); ta.selectionStart=ta.selectionEnd=s+4; render(); } });"
+                + "var tip=document.createElement('div'); tip.id='hoverTip'; tip.style.cssText='display:none;position:fixed;z-index:99;max-width:460px;padding:12px 14px;border-radius:12px;background:#161d2b;border:1px solid rgba(90,120,170,.45);color:#d7deea;font:12px/1.45 Segoe UI,Arial;pointer-events:none;box-shadow:0 12px 32px rgba(0,0,0,.5)'; document.body.appendChild(tip);"
+                + "window.__showHover=function(html,x,y){ if(!html){ tip.style.display='none'; return;} tip.innerHTML=String(html); var w=tip.offsetWidth||440; var left=x+14; if(left+w>window.innerWidth-8) left=Math.max(8, x-w-16); var top=y+14; if(top+120>window.innerHeight) top=Math.max(8, window.innerHeight-140); tip.style.left=left+'px'; tip.style.top=top+'px'; tip.style.display='block'; };"
+                + "var wordMark=document.createElement('div'); wordMark.style.cssText='display:none;position:fixed;z-index:90;background:rgba(250,204,21,.18);border-bottom:1px solid rgba(250,204,21,.6);border-radius:2px;pointer-events:none;'; document.body.appendChild(wordMark);"
+                + "function indexFromPoint(cx,cy){ try{ var r=ta.getBoundingClientRect(); var lh=20,pl=14,pt=12,w=acCharW(); var x=cx-r.left-pl+ta.scrollLeft; var y=cy-r.top-pt+ta.scrollTop; if(x<-2||y<-2) return -1; var line=Math.floor(y/lh); var col=Math.floor(x/w); var lines=(ta.value||'').split('\\n'); if(line<0||line>=lines.length) return -1; if(col<0) col=0; if(col>lines[line].length) col=lines[line].length; var idx=0; for(var i=0;i<line;i++) idx+=(lines[i].length+1); return idx+col; }catch(e){ return -1; } }"
+                + "function tokenAtPoint(cx,cy){ var v=ta.value||''; var idx=indexFromPoint(cx,cy); if(idx<0) return null; var s=idx,e=idx; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; while(e<v.length && /[A-Za-z0-9_.$]/.test(v.charAt(e))) e++; var t=v.substring(s,e); return (t&&t.length>1)?{t:t,s:s,e:e}:null; }"
+                + "function rectForIndex(idx){ try{ var r=ta.getBoundingClientRect(); var lh=20,pl=14,pt=12,w=acCharW(); var before=(ta.value||'').substring(0,idx); var lines=before.split('\\n'); var line=lines.length-1; var col=lines[line].length; return {x:r.left+pl+col*w-ta.scrollLeft, y:r.top+pt+line*lh-ta.scrollTop, w:w, h:lh}; }catch(e){ return null; } }"
+                + "function markWord(s,e){ var a=rectForIndex(s); if(!a){ wordMark.style.display='none'; return; } var ww=(e-s)*a.w; if(ww<=0){ wordMark.style.display='none'; return; } wordMark.style.left=a.x+'px'; wordMark.style.top=a.y+'px'; wordMark.style.width=ww+'px'; wordMark.style.height=a.h+'px'; wordMark.style.display='block'; }"
                 + "var hoverTimer=null,lastHover='';"
-                + "ta.addEventListener('mousemove', function(ev){ if(hoverTimer) clearTimeout(hoverTimer); var x=ev.clientX,y=ev.clientY; hoverTimer=setTimeout(function(){ var t=tokenAtCaret(ev); if(!t||t===lastHover){ if(!t){ window.__showHover('',x,y); lastHover=''; } return;} lastHover=t; try{ if(window.javaBridge && window.javaBridge.onHover){ window.javaBridge.onHover(t, x, y); } }catch(err){} }, 450); });"
-                + "ta.addEventListener('mouseleave', function(){ lastHover=''; window.__showHover('',0,0); });"
+                + "ta.addEventListener('mousemove', function(ev){ if(hoverTimer) clearTimeout(hoverTimer); var cx=ev.clientX,cy=ev.clientY; hoverTimer=setTimeout(function(){ var tk=tokenAtPoint(cx,cy); if(!tk){ window.__showHover('',cx,cy); lastHover=''; wordMark.style.display='none'; return; } if(tk.t===lastHover) return; lastHover=tk.t; markWord(tk.s,tk.e); try{ if(window.javaBridge && window.javaBridge.onHover){ window.javaBridge.onHover(tk.t, cx, cy); } }catch(err){} }, 280); });"
+                + "ta.addEventListener('scroll', function(){ wordMark.style.display='none'; });"
+                + "ta.addEventListener('mouseleave', function(){ lastHover=''; wordMark.style.display='none'; window.__showHover('',0,0); });"
+                // --- Autocomplete: sugestoes de simbolos vindas da documentacao tecnica ---
+                + "var acBox=document.createElement('div'); acBox.id='acBox'; acBox.style.cssText='display:none;position:fixed;z-index:120;min-width:180px;max-width:360px;max-height:220px;overflow:auto;background:#1b2230;border:1px solid #3a4a66;border-radius:8px;color:#d7deea;font:12px/1.5 Consolas,monospace;box-shadow:0 8px 22px rgba(0,0,0,.4);padding:4px 0;'; document.body.appendChild(acBox);"
+                + "var acItems=[],acIndex=-1,acW=0;"
+                + "function acCharW(){ if(acW) return acW; try{ var s=document.createElement('span'); s.style.cssText='position:absolute;visibility:hidden;white-space:pre;font:13px Consolas,monospace;'; s.textContent='MMMMMMMMMM'; document.body.appendChild(s); acW=(s.getBoundingClientRect().width||65)/10; document.body.removeChild(s); }catch(e){} return acW||6.5; }"
+                + "function acXY(){ try{ var r=ta.getBoundingClientRect(); var lh=20,pl=14,pt=12; var p=ta.selectionStart||0; var before=(ta.value||'').substring(0,p); var lines=before.split('\\n'); var line=lines.length-1; var col=lines[line].length; var w=acCharW(); var x=r.left+pl+col*w-ta.scrollLeft; var y=r.top+pt+(line+1)*lh-ta.scrollTop; return {x:Math.max(r.left+4,x),y:y}; }catch(e){ return {x:80,y:80}; } }"
+                + "function acHide(){ acBox.style.display='none'; acBox.innerHTML=''; acItems=[]; acIndex=-1; }"
+                + "function acPrefixNow(){ try{ var p=ta.selectionStart||0; if(p!==(ta.selectionEnd||0)) return ''; var v=ta.value||''; var s=p; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; var pre=v.substring(s,p); return pre.length>=2?pre:''; }catch(e){ return ''; } }"
+                + "function acHighlight(){ for(var i=0;i<acBox.children.length;i++){ acBox.children[i].style.background=(i===acIndex?'#2a3550':'transparent'); } }"
+                + "function acAccept(i){ if(i<0||i>=acItems.length){ acHide(); return; } var t=acItems[i]; var p=ta.selectionStart||0; var e=ta.selectionEnd||0; var v=ta.value||''; var s=p; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; ta.value=v.substring(0,s)+t+v.substring(e); ta.selectionStart=ta.selectionEnd=s+t.length; acHide(); render(); }"
+                + "window.__completeResult=function(prefix,items){ try{ if(!items||!items.length) return; if(prefix!==acPrefixNow()) return; acItems=items; acIndex=0; acBox.innerHTML=''; for(var i=0;i<items.length;i++){ (function(idx){ var d=document.createElement('div'); d.textContent=items[idx]; d.style.cssText='padding:3px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;'; d.addEventListener('mousedown',function(ev){ ev.preventDefault(); acAccept(idx); }); acBox.appendChild(d); })(i); } acHighlight(); var xy=acXY(); acBox.style.left=xy.x+'px'; acBox.style.top=xy.y+'px'; acBox.style.display='block'; }catch(e){} };"
+                + "function acRequest(){ var pre=acPrefixNow(); if(!pre){ acHide(); return; } try{ if(window.javaBridge && window.javaBridge.onComplete){ window.javaBridge.onComplete(pre); } }catch(e){} }"
+                + "var acTimer=null; function acSchedule(){ if(acTimer) clearTimeout(acTimer); acTimer=setTimeout(acRequest,160); }"
+                + "ta.addEventListener('blur', function(){ setTimeout(acHide,150); });"
                 + "try{ render(); }catch(e){ ta.className='plain'; nums(ta.value||''); code.textContent=ta.value||''; }"
                 + "})();</script></body></html>";
     }
