@@ -1280,7 +1280,7 @@ public class NoturnoDesktop extends Application {
         if (hoverInsightCache.containsKey(key)) {
             final String cached = hoverInsightCache.get(key);
             Platform.runLater(() -> {
-                try { widget.engine.executeScript("window.__showHover(" + jsString(cached) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
+                try { widget.engine.executeScript("window.__showHover(" + jsString(key) + "," + jsString(cached) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
             });
             return;
         }
@@ -1302,7 +1302,7 @@ public class NoturnoDesktop extends Application {
             String msg = t.getValue();
             if (msg == null) msg = "";
             hoverInsightCache.put(key, msg);
-            try { widget.engine.executeScript("window.__showHover(" + jsString(msg) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
+            try { widget.engine.executeScript("window.__showHover(" + jsString(key) + "," + jsString(msg) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
         });
         Thread th = new Thread(t, "hover-insight");
         th.setDaemon(true);
@@ -7974,16 +7974,18 @@ public class NoturnoDesktop extends Application {
                 + " if(e.ctrlKey && (e.key===' '||e.code==='Space')){ e.preventDefault(); acRequest(); return; }"
                 + " if(e.key==='Tab'){ e.preventDefault(); var s=ta.selectionStart||0; var en=ta.selectionEnd||0; var v=ta.value||''; ta.value=v.substring(0,s)+'    '+v.substring(en); ta.selectionStart=ta.selectionEnd=s+4; render(); } });"
                 + "var tip=document.createElement('div'); tip.id='hoverTip'; tip.style.cssText='display:none;position:fixed;z-index:99;max-width:460px;padding:12px 14px;border-radius:12px;background:#161d2b;border:1px solid rgba(90,120,170,.45);color:#d7deea;font:12px/1.45 Segoe UI,Arial;pointer-events:none;box-shadow:0 12px 32px rgba(0,0,0,.5)'; document.body.appendChild(tip);"
-                + "window.__showHover=function(html,x,y){ if(!html){ tip.style.display='none'; return;} tip.innerHTML=String(html); var w=tip.offsetWidth||440; var left=x+14; if(left+w>window.innerWidth-8) left=Math.max(8, x-w-16); var top=y+14; if(top+120>window.innerHeight) top=Math.max(8, window.innerHeight-140); tip.style.left=left+'px'; tip.style.top=top+'px'; tip.style.display='block'; };"
+                + "window.__curHoverToken='';"
+                + "window.__hideHover=function(){ tip.style.display='none'; wordMark.style.display='none'; };"
+                + "window.__showHover=function(token,html,x,y){ if(!token || token!==window.__curHoverToken) return; if(!html){ tip.style.display='none'; return;} tip.innerHTML=String(html); var w=tip.offsetWidth||460; var left=x+14; if(left+w>window.innerWidth-8) left=Math.max(8, x-w-16); var top=y+14; if(top+120>window.innerHeight) top=Math.max(8, window.innerHeight-140); tip.style.left=left+'px'; tip.style.top=top+'px'; tip.style.display='block'; };"
                 + "var wordMark=document.createElement('div'); wordMark.style.cssText='display:none;position:fixed;z-index:90;background:rgba(250,204,21,.18);border-bottom:1px solid rgba(250,204,21,.6);border-radius:2px;pointer-events:none;'; document.body.appendChild(wordMark);"
                 + "function indexFromPoint(cx,cy){ try{ var r=ta.getBoundingClientRect(); var lh=20,pl=14,pt=12,w=acCharW(); var x=cx-r.left-pl+ta.scrollLeft; var y=cy-r.top-pt+ta.scrollTop; if(x<-2||y<-2) return -1; var line=Math.floor(y/lh); var col=Math.floor(x/w); var lines=(ta.value||'').split('\\n'); if(line<0||line>=lines.length) return -1; if(col<0) col=0; if(col>lines[line].length) col=lines[line].length; var idx=0; for(var i=0;i<line;i++) idx+=(lines[i].length+1); return idx+col; }catch(e){ return -1; } }"
                 + "function tokenAtPoint(cx,cy){ var v=ta.value||''; var idx=indexFromPoint(cx,cy); if(idx<0) return null; var s=idx,e=idx; while(s>0 && /[A-Za-z0-9_.$]/.test(v.charAt(s-1))) s--; while(e<v.length && /[A-Za-z0-9_.$]/.test(v.charAt(e))) e++; var t=v.substring(s,e); return (t&&t.length>1)?{t:t,s:s,e:e}:null; }"
                 + "function rectForIndex(idx){ try{ var r=ta.getBoundingClientRect(); var lh=20,pl=14,pt=12,w=acCharW(); var before=(ta.value||'').substring(0,idx); var lines=before.split('\\n'); var line=lines.length-1; var col=lines[line].length; return {x:r.left+pl+col*w-ta.scrollLeft, y:r.top+pt+line*lh-ta.scrollTop, w:w, h:lh}; }catch(e){ return null; } }"
                 + "function markWord(s,e){ var a=rectForIndex(s); if(!a){ wordMark.style.display='none'; return; } var ww=(e-s)*a.w; if(ww<=0){ wordMark.style.display='none'; return; } wordMark.style.left=a.x+'px'; wordMark.style.top=a.y+'px'; wordMark.style.width=ww+'px'; wordMark.style.height=a.h+'px'; wordMark.style.display='block'; }"
                 + "var hoverTimer=null,lastHover='';"
-                + "ta.addEventListener('mousemove', function(ev){ if(hoverTimer) clearTimeout(hoverTimer); var cx=ev.clientX,cy=ev.clientY; hoverTimer=setTimeout(function(){ var tk=tokenAtPoint(cx,cy); if(!tk){ window.__showHover('',cx,cy); lastHover=''; wordMark.style.display='none'; return; } if(tk.t===lastHover) return; lastHover=tk.t; markWord(tk.s,tk.e); try{ if(window.javaBridge && window.javaBridge.onHover){ window.javaBridge.onHover(tk.t, cx, cy); } }catch(err){} }, 280); });"
-                + "ta.addEventListener('scroll', function(){ wordMark.style.display='none'; });"
-                + "ta.addEventListener('mouseleave', function(){ lastHover=''; wordMark.style.display='none'; window.__showHover('',0,0); });"
+                + "ta.addEventListener('mousemove', function(ev){ if(hoverTimer) clearTimeout(hoverTimer); var cx=ev.clientX,cy=ev.clientY; hoverTimer=setTimeout(function(){ var tk=tokenAtPoint(cx,cy); if(!tk){ window.__curHoverToken=''; lastHover=''; window.__hideHover(); return; } if(tk.t===lastHover) return; lastHover=tk.t; window.__curHoverToken=tk.t; window.__hideHover(); markWord(tk.s,tk.e); try{ if(window.javaBridge && window.javaBridge.onHover){ window.javaBridge.onHover(tk.t, cx, cy); } }catch(err){} }, 160); });"
+                + "ta.addEventListener('scroll', function(){ if(hoverTimer) clearTimeout(hoverTimer); window.__curHoverToken=''; lastHover=''; window.__hideHover(); });"
+                + "ta.addEventListener('mouseleave', function(){ if(hoverTimer) clearTimeout(hoverTimer); window.__curHoverToken=''; lastHover=''; window.__hideHover(); });"
                 // --- Autocomplete: sugestoes de simbolos vindas da documentacao tecnica ---
                 + "var acBox=document.createElement('div'); acBox.id='acBox'; acBox.style.cssText='display:none;position:fixed;z-index:120;min-width:180px;max-width:360px;max-height:220px;overflow:auto;background:#1b2230;border:1px solid #3a4a66;border-radius:8px;color:#d7deea;font:12px/1.5 Consolas,monospace;box-shadow:0 8px 22px rgba(0,0,0,.4);padding:4px 0;'; document.body.appendChild(acBox);"
                 + "var acItems=[],acIndex=-1,acW=0;"
