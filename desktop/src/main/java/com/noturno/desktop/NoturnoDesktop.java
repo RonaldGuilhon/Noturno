@@ -72,6 +72,11 @@ public class NoturnoDesktop extends Application {
         volatile boolean dirty = false;
         volatile int pendingLine = 0;
         volatile boolean markdownPreviewMode = false;
+        // Referencia FORTE ao bridge Java->JS. O WebKit so mantem uma referencia
+        // fraca ao objeto passado em setMember; sem guardar aqui, o bridge e
+        // coletado pelo GC e as chamadas javaBridge.onHover(...) param de
+        // funcionar (o tooltip so abria na primeira vez).
+        volatile EditorBridge bridge;
 
         EditorWidget(WebView webView, WebEngine engine, String path, boolean markdown,
                      StackPane stack, ScrollPane mdScroll, VBox mdBox, ToggleButton viewModeBtn) {
@@ -1096,6 +1101,24 @@ public class NoturnoDesktop extends Application {
     }
 
     private String markdownToSimpleHtml(String md, String title) {
+        String body = markdownToHtmlFragment(md);
+        String safeTitle = escapeHtml(title == null ? "Markdown" : title);
+        return "<!doctype html><html><head><meta charset='UTF-8'><style>"
+                + "body{font-family:Segoe UI,Arial,sans-serif;background:#0f1218;color:#e6e9ef;padding:24px;line-height:1.6;}"
+                + "h1,h2,h3,h4{color:#f3f5f8;margin:18px 0 10px 0;} h1{font-size:28px;} h2{font-size:22px;} h3{font-size:18px;}"
+                + "p{margin:8px 0;} ul,ol{margin:8px 0 12px 22px;} li{margin:4px 0;}"
+                + "code{background:#1a2030;padding:2px 5px;border-radius:4px;color:#d7deea;font-family:Consolas,monospace;}"
+                + "pre{background:#111722;border:1px solid #263044;padding:12px;border-radius:8px;overflow:auto;}"
+                + "pre code{background:transparent;padding:0;}"
+                + "a{color:#8ab4ff;} .path{color:#9aa6b2;font-size:12px;margin-bottom:16px;}"
+                + "blockquote{margin:8px 0;padding:8px 12px;border-left:3px solid #3a4a66;background:#151a24;color:#cfd7e6;}"
+                + "hr{border:0;border-top:1px solid #2a3446;margin:16px 0;}"
+                + "table{border-collapse:collapse;margin:10px 0;width:100%;} th,td{border:1px solid #2a3446;padding:6px 8px;text-align:left;} th{background:#182131;}"
+                + "</style></head><body><div class='path'>" + safeTitle + "</div>" + body + "</body></html>";
+    }
+
+    /** Converte Markdown em fragmento HTML: usado no preview e no tooltip didático. */
+    private String markdownToHtmlFragment(String md) {
         if (md == null) md = "";
         StringBuilder body = new StringBuilder();
         String[] lines = md.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
@@ -1318,9 +1341,10 @@ public class NoturnoDesktop extends Application {
         boolean hasDocs = docsHtml != null && !docsHtml.isEmpty();
         boolean hasIdx = items != null && !items.isEmpty();
         StringBuilder sb = new StringBuilder();
-        sb.append("<div class='hv-title'>").append(htmlEscape(key));
+        sb.append("<div class='hv-top'><span class='hv-symbol'>").append(htmlEscape(key)).append("</span>");
         if (hasDocs && lang != null && !lang.isEmpty()) {
-            sb.append("<span class='hv-pill'>").append(htmlEscape(lang)).append("</span>");
+            // Espa\u00e7o real: sem ele o texto copiado sai como "classJAVA".
+            sb.append("&nbsp;<span class='hv-pill'>").append(htmlEscape(lang)).append("</span>");
         }
         sb.append("</div>");
         if (!hasDocs && !hasIdx) {
@@ -1328,18 +1352,57 @@ public class NoturnoDesktop extends Application {
             return sb.toString();
         }
         if (hasDocs) {
-            sb.append("<div class='hv-sec'>Documenta\u00e7\u00e3o</div>").append(docsHtml);
+            sb.append("<div class='hv-sec'>Documenta\u00e7\u00e3o</div>")
+              .append("<div class='hv-docs'>").append(docsHtml).append("</div>");
         }
         if (hasIdx) {
             sb.append("<div class='hv-sec'>No projeto</div>");
-            for (int i = 0; i < items.size() && i < 3; i++) {
+            int shown = 0;
+            for (int i = 0; i < items.size() && shown < 3; i++) {
                 String it = items.get(i);
                 if (it == null || it.trim().isEmpty()) continue;
-                sb.append("<div class='hv-line'>").append(htmlEscape(it.trim())).append("</div>");
+                sb.append(formatProjectHit(it.trim()));
+                shown++;
             }
         }
-        sb.append("<div class='hv-foot'><span class='hv-kbd'>Ctrl</span> + <span class='hv-kbd'>I</span> para detalhes</div>");
+        // O hint fica uma \u00fanica vez na barra de a\u00e7\u00f5es (montada no editor.js).
         return sb.toString();
+    }
+
+    /** Renderiza um acerto do \u00edndice do projeto em duas linhas compactas. */
+    private static String formatProjectHit(String raw) {
+        // Formato esperado: caminho/arquivo.java:63 [field] Tbmaterial.classe
+        Matcher m = Pattern.compile("^(.*):(\\d+)\\s*\\[([^\\]]+)\\]\\s*(.+)$").matcher(raw);
+        if (!m.matches()) {
+            return "<div class='hv-line'>" + htmlEscape(raw) + "</div>";
+        }
+        String path = m.group(1).trim();
+        String line = m.group(2);
+        String kind = translateHitKind(m.group(3).trim());
+        String symbol = m.group(4).trim();
+        StringBuilder sb = new StringBuilder();
+        sb.append("<div class='hv-proj-item'>");
+        sb.append("<div class='hv-proj-sym'>").append(htmlEscape(symbol));
+        if (!kind.isEmpty()) {
+            sb.append("<span class='hv-kind'>").append(htmlEscape(kind)).append("</span>");
+        }
+        sb.append("</div>");
+        sb.append("<div class='hv-proj-path' title='").append(htmlEscape(path)).append("'>")
+          .append(htmlEscape(path)).append(":").append(htmlEscape(line)).append("</div>");
+        sb.append("</div>");
+        return sb.toString();
+    }
+
+    /** Traduz os tipos de s\u00edmbolo usados pelo \u00edndice para r\u00f3tulos em portugu\u00eas. */
+    private static String translateHitKind(String kind) {
+        String k = kind.toLowerCase(Locale.ROOT);
+        if ("field".equals(k)) return "campo";
+        if ("method".equals(k)) return "m\u00e9todo";
+        if ("class".equals(k) || "interface".equals(k) || "type".equals(k)) return "tipo";
+        if ("variable".equals(k) || "param".equals(k) || "parameter".equals(k)) return "vari\u00e1vel";
+        if ("constructor".equals(k)) return "construtor";
+        if ("enum".equals(k)) return "enum";
+        return kind;
     }
 
     /**
@@ -1366,35 +1429,99 @@ public class NoturnoDesktop extends Application {
             String file = nz(extractJsonString(o, "file"));
             String text = cleanMarkdownSnippet(nz(extractJsonString(o, "text")));
             if (text.isEmpty()) continue;
+            text = clipSnippet(text, 260, 3);
             String head = !heading.isEmpty() ? heading : file;
-            if (text.length() > 300) text = text.substring(0, 300) + "\u2026";
-            sb.append("<div class='hv-head'>").append(htmlEscape(head));
+            sb.append("<div class='hv-card'>");
+            sb.append("<div class='hv-card-head'>").append(htmlEscape(head)).append("</div>");
             if (!file.isEmpty() && !file.equals(head)) {
-                sb.append("<span class='hv-file'>").append(htmlEscape(file)).append("</span>");
+                sb.append("<div class='hv-card-src'>Fonte: ").append(htmlEscape(file)).append("</div>");
             }
+            sb.append("<div class='hv-card-text'>").append(htmlEscape(text)).append("</div>");
             sb.append("</div>");
-            sb.append("<div class='hv-doc'>").append(htmlEscape(text)).append("</div>");
             shown++;
         }
         return shown == 0 ? "" : sb.toString();
     }
 
-    /** Remove a sintaxe Markdown (titulos, blocos/`code`, links, enfase, bullets) para exibir texto limpo. */
+    /** Converte Markdown em texto curto e leg\u00edvel, preservando quebras, listas e tabelas simples. */
     private static String cleanMarkdownSnippet(String md) {
         if (md == null) return "";
-        String s = md;
-        s = s.replaceAll("(?s)```.*?```", " ");
-        s = s.replaceAll("(?m)^\\s{0,3}#{1,6}\\s+.*$", " ");
+        String s = md.replace("\r\n", "\n").replace('\r', '\n');
+
+        // Blocos de c\u00f3digo e imagens n\u00e3o ajudam no tooltip.
+        s = s.replaceAll("(?sm)^[ \\t]*(```|~~~)[^\\n]*\\n.*?^[ \\t]*\\1[^\\n]*$", " ");
         s = s.replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", " ");
         s = s.replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1");
         s = s.replaceAll("`([^`]*)`", "$1");
         s = s.replaceAll("\\*\\*([^*]+)\\*\\*", "$1");
         s = s.replaceAll("__([^_]+)__", "$1");
         s = s.replaceAll("\\*([^*\\n]+)\\*", "$1");
-        s = s.replaceAll("(?m)^\\s*[-*+]\\s+", "");
-        s = s.replaceAll("(?m)^\\s*>\\s?", "");
-        s = s.replaceAll("\\s+", " ").trim();
-        return s;
+        // O t\u00edtulo j\u00e1 aparece no cart\u00e3o; linhas horizontais e cita\u00e7\u00f5es saem.
+        s = s.replaceAll("(?m)^[ \\t]{0,3}#{1,6}[ \\t]+.*$", "");
+        s = s.replaceAll("(?m)^[ \\t]{0,3}([-*_])(?:[ \\t]*\\1){2,}[ \\t]*$", "");
+        s = s.replaceAll("(?m)^[ \\t]*>[ \\t]?", "");
+
+        String[] lines = s.split("\n");
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            String ln = lines[i].trim();
+            if (ln.isEmpty() || isMarkdownTableDivider(ln)) continue;
+            boolean tableRow = ln.startsWith("|") && ln.endsWith("|") && ln.length() > 2;
+            // A linha imediatamente antes do separador é o cabecalho da tabela;
+            // o titulo do cartao ja fornece esse contexto.
+            if (tableRow && i + 1 < lines.length && isMarkdownTableDivider(lines[i + 1])) continue;
+            if (tableRow) {
+                String[] cells = ln.substring(1, ln.length() - 1).split("\\|", -1);
+                StringBuilder row = new StringBuilder();
+                for (String cell : cells) {
+                    String c = cell.trim();
+                    if (c.isEmpty()) continue;
+                    if (row.length() > 0) row.append(" \u00b7 ");
+                    row.append(c);
+                }
+                ln = row.length() > 0 ? "\u2022 " + row.toString() : "";
+            } else if (ln.matches("^[-*+][ \\t]+.*$")) {
+                ln = "\u2022 " + ln.replaceFirst("^[-*+][ \\t]+", "");
+            } else if (ln.matches("^\\d+\\.[ \\t]+.*$")) {
+                ln = ln.replaceFirst("^(\\d+\\.)[ \\t]+", "$1 ");
+            }
+            ln = ln.replaceAll("[ \\t]+", " ").trim();
+            if (ln.isEmpty()) continue;
+            if (out.length() > 0) out.append('\n');
+            out.append(ln);
+        }
+        return out.toString();
+    }
+
+    /** Verdadeiro para separadores de tabela Markdown (|---|---:|---|) e linhas horizontais. */
+    private static boolean isMarkdownTableDivider(String line) {
+        String s = line.trim();
+        if (s.length() < 3) return false;
+        boolean pipe = s.charAt(0) == '|';
+        String body = (pipe && s.charAt(s.length() - 1) == '|')
+                ? s.substring(1, s.length() - 1) : s;
+        body = body.replace(":", "").replace("-", "").replace("|", "").replace(" ", "");
+        return body.isEmpty() && (s.indexOf('-') >= 0 || s.indexOf('|') >= 0);
+    }
+
+    /** Corta o trecho para no m\u00e1ximo maxChars/maxLines, sem cortar no meio de uma palavra. */
+    private static String clipSnippet(String text, int maxChars, int maxLines) {
+        if (text == null) return "";
+        String[] lines = text.split("\n");
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.length && i < maxLines; i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(lines[i]);
+        }
+        boolean clipped = lines.length > maxLines;
+        String out = sb.toString();
+        if (out.length() > maxChars) {
+            out = out.substring(0, maxChars);
+            int cut = out.lastIndexOf(' ');
+            if (cut > maxChars / 2) out = out.substring(0, cut);
+            clipped = true;
+        }
+        return clipped ? out.replaceAll("\\s+$", "") + "\u2026" : out;
     }
 
     /** Mapeia a extensao do arquivo para o slug de linguagem das documentacoes. */
@@ -7957,7 +8084,8 @@ public class NoturnoDesktop extends Application {
             if (n == Worker.State.SUCCEEDED) {
                 try {
                     JSObject win = (JSObject) engine.executeScript("window");
-                    win.setMember("javaBridge", new EditorBridge(widget, NoturnoDesktop.this));
+                    widget.bridge = new EditorBridge(widget, NoturnoDesktop.this);
+                    win.setMember("javaBridge", widget.bridge);
                     engine.executeScript("window.__setText(" + jsString(widget.lastText) + ");");
                     engine.executeScript("window.__setTheme(" + syntaxThemeJson(editorLangForPath(path)) + ");");
                     engine.executeScript("window.__setLang(" + jsString(editorLangForPath(path)) + ");");
@@ -8125,6 +8253,7 @@ public class NoturnoDesktop extends Application {
                 case '<': sb.append("&lt;"); break;
                 case '>': sb.append("&gt;"); break;
                 case '"': sb.append("&quot;"); break;
+                case '\'': sb.append("&#39;"); break;
                 default: sb.append(c);
             }
         }
@@ -8177,18 +8306,24 @@ public class NoturnoDesktop extends Application {
                 + "#code{display:block;font-family:inherit;white-space:pre;min-height:100%;}"
                 + ".tok-chip{padding:0 3px;margin:0 -3px;border-radius:4px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 1px rgba(255,255,255,.08);}"
                 + ".tok-chip-off{opacity:.4;}"
-                + ".hv-title{font:600 13.5px 'Segoe UI',Arial;color:#eaf1ff;margin:0 0 6px 0;word-break:break-word;}"
-                + ".hv-pill{display:inline-block;margin-left:7px;padding:1px 8px;border-radius:999px;font:600 9.5px 'Segoe UI',Arial;letter-spacing:.6px;text-transform:uppercase;color:#a9c8ff;background:rgba(96,150,235,.16);border:1px solid rgba(120,170,240,.38);vertical-align:middle;}"
-                + ".hv-sec{font:600 10px 'Segoe UI',Arial;color:#8fb4ff;text-transform:uppercase;letter-spacing:.7px;margin:10px 0 5px 0;padding-bottom:3px;border-bottom:1px solid rgba(120,150,200,.18);}"
-                + ".hv-head{font:600 12.5px 'Segoe UI',Arial;color:#eef3fc;margin:7px 0 2px 0;padding-left:9px;border-left:2px solid rgba(120,170,240,.6);word-break:break-word;}"
-                + ".hv-file{font:10px 'Segoe UI',Arial;font-weight:400;color:#79839a;margin-left:7px;}"
-                + ".hv-doc{font:12px/1.55 'Segoe UI',Arial;color:#c7d2e4;margin:2px 0 6px 0;word-break:break-word;}"
+                + ".hv-top{display:block;margin:0 0 6px 0;}"
+                + ".hv-symbol{font:600 15px 'Segoe UI',Arial;color:#f2f6ff;word-break:break-word;}"
+                + ".hv-pill{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;font:600 9.5px 'Segoe UI',Arial;letter-spacing:.6px;text-transform:uppercase;color:#a9c8ff;background:rgba(96,150,235,.16);border:1px solid rgba(120,170,240,.38);vertical-align:middle;}"
+                + ".hv-sec{font:600 10px 'Segoe UI',Arial;color:#8fb4ff;text-transform:uppercase;letter-spacing:.7px;margin:11px 0 6px 0;padding-bottom:3px;border-bottom:1px solid rgba(120,150,200,.18);}"
+                + ".hv-docs{display:block;}"
+                + ".hv-card{margin:0 0 7px 0;padding:7px 9px;border-radius:8px;background:rgba(255,255,255,.035);border:1px solid rgba(120,150,200,.14);}"
+                + ".hv-card-head{font:600 12.5px 'Segoe UI',Arial;color:#eef3fc;line-height:1.35;word-break:break-word;}"
+                + ".hv-card-src{font:10px Consolas,'JetBrains Mono',monospace;color:#77839a;margin:2px 0 4px 0;}"
+                + ".hv-card-text{font:12px/1.5 'Segoe UI',Arial;color:#c7d2e4;white-space:pre-line;word-break:break-word;}"
+                + ".hv-proj-item{margin:0 0 7px 0;padding:5px 0 5px 9px;border-left:2px solid rgba(130,170,255,.5);}"
+                + ".hv-proj-sym{font:600 12px Consolas,'JetBrains Mono',monospace;color:#dce7ff;word-break:break-word;}"
+                + ".hv-kind{display:inline-block;margin-left:7px;padding:0 6px;border-radius:999px;font:600 9px 'Segoe UI',Arial;color:#9fb6d8;background:rgba(120,150,200,.14);vertical-align:middle;}"
+                + ".hv-proj-path{font:10px/1.4 Consolas,'JetBrains Mono',monospace;color:#79839a;margin-top:3px;max-width:392px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}"
                 + ".hv-line{font:12px/1.5 Consolas,'JetBrains Mono',monospace;color:#aeb9cc;margin:2px 0;padding-left:9px;border-left:2px solid rgba(110,120,140,.4);word-break:break-word;}"
                 + ".hv-empty{font:12px 'Segoe UI',Arial;color:#8b96a8;}"
-                + ".hv-foot{font:10px 'Segoe UI',Arial;color:#5f6b7d;margin-top:10px;}"
-                + ".hv-kbd{display:inline-block;padding:0 5px;border-radius:4px;border:1px solid rgba(140,155,180,.35);background:rgba(140,155,180,.12);color:#9aa6ba;font:10px 'Segoe UI',Arial;}"
-                + "#hoverTip .tip-body{max-height:300px;overflow:auto;word-break:break-word;-webkit-user-select:text;user-select:text;}"
-                + "#hoverTip .tip-actions{text-align:right;margin-top:9px;padding-top:8px;border-top:1px solid rgba(120,150,200,.18);}"
+                + "#hoverTip .tip-body{max-height:320px;overflow:auto;word-break:break-word;-webkit-user-select:text;user-select:text;}"
+                + "#hoverTip .tip-actions{text-align:right;margin-top:9px;padding-top:8px;border-top:1px solid rgba(120,150,200,.18);min-height:24px;}"
+                + "#hoverTip .tip-hint{float:left;font:10px/22px 'Segoe UI',Arial;color:#5f6b7d;}"
                 + "#hoverTip .tip-btn{display:inline-block;margin-left:6px;padding:3px 10px;border-radius:6px;border:1px solid rgba(120,170,240,.35);background:rgba(120,170,240,.14);color:#cfe0ff;font:600 10.5px 'Segoe UI',Arial;cursor:pointer;}"
                 + "#hoverTip .tip-btn:hover{background:rgba(120,170,240,.26);}"
                 + "</style></head><body>"

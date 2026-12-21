@@ -626,6 +626,7 @@
             if (!html) { global.__hideHover(); return; }
             tip.innerHTML = '<div class="tip-body" id="tipBody">' + String(html) + '</div>'
                 + '<div class="tip-actions">'
+                + '<span class="tip-hint">Ctrl+I: insight da sele\u00e7\u00e3o</span>'
                 + '<button type="button" class="tip-btn" id="tipCopy">Copiar</button>'
                 + '<button type="button" class="tip-btn" id="tipClose">Fechar</button>'
                 + '</div>';
