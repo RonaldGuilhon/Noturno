@@ -96,6 +96,50 @@ class DocumentationIndexTest {
     }
 
     @Test
+    void shouldSearchTwoLetterKeywords() throws Exception {
+        DocumentationStore store = newStore();
+        writeMd(store.languageDir("java"), "palavras.md",
+                "# Palavras-chave\n\n"
+                        + "## if\n\nExecuta um bloco quando a condicao e verdadeira.\n\n"
+                        + "## do\n\nExecuta o corpo ao menos uma vez.\n");
+
+        DocumentationIndex index = new DocumentationIndex(store);
+        index.rebuild(Arrays.asList(javaRepo()));
+
+        List<DocChunk> ifChunks = index.search("if", "java", 5);
+        assertFalse(ifChunks.isEmpty(), "if deve ser pesquisavel");
+        assertEquals("if", ifChunks.get(0).heading);
+
+        List<DocChunk> doChunks = index.search("do", "java", 5);
+        assertFalse(doChunks.isEmpty(), "do deve ser pesquisavel");
+        assertEquals("do", doChunks.get(0).heading);
+    }
+
+    @Test
+    void shouldMatchLanguageVariantsWithoutMixingLanguages() throws Exception {
+        DocumentationStore store = newStore();
+        writeMd(store.languageDir("java-8"), "java.md",
+                "# Java 8\n\n## HashMap\n\nHashMap da documentacao Java 8.\n");
+        writeMd(store.languageDir("javascript"), "js.md",
+                "# JavaScript\n\n## Map\n\nMap nativo do JavaScript.\n");
+
+        DocumentationIndex index = new DocumentationIndex(store);
+        index.rebuild(Arrays.asList(
+                new DocRepo("user/docs-java8", "java-8", "https://github.com/user/docs-java8", "java-8"),
+                new DocRepo("user/docs-js", "javascript", "https://github.com/user/docs-js", "javascript")));
+
+        // O editor de arquivos .java consulta "java": deve achar a documentacao de "java-8".
+        List<DocChunk> java = index.search("HashMap", "java", 5);
+        assertFalse(java.isEmpty(), "java deve encontrar a documentacao de java-8");
+        assertTrue(java.get(0).lang.startsWith("java-8"));
+        assertTrue(index.vocabulary("java").contains("hashmap"));
+
+        // "java" nao pode vazar para "javascript" (separador obrigatorio).
+        assertTrue(index.search("nativo", "java", 5).isEmpty(), "java nao deve trazer javascript");
+        assertFalse(index.search("nativo", "javascript", 5).isEmpty());
+    }
+
+    @Test
     void shouldRemoveLanguageFromIndex() throws Exception {
         DocumentationStore store = newStore();
         writeMd(store.languageDir("java"), "java.md", "# Java\n\nHashMap.\n");

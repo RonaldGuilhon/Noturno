@@ -40,7 +40,7 @@ public class DocumentationIndex {
     private static final Pattern FENCE = Pattern.compile("^\\s*(```|~~~).*$");
     private static final Pattern INLINE_CODE = Pattern.compile("`([A-Za-z_][A-Za-z0-9_.]{1,})`");
     private static final Pattern CAMEL = Pattern.compile("[A-Z][A-Za-z0-9_]{2,}");
-    private static final Pattern TOKEN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{2,}");
+    private static final Pattern TOKEN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]{1,}");
     private static final Pattern WORD = Pattern.compile("[a-z_][a-z0-9_]*");
     /** Titulos de sumario/indice: sao listas de links, casam com quase tudo e nao sao conteudo util. */
     private static final Pattern TOC_HEADING = Pattern.compile(
@@ -133,12 +133,7 @@ public class DocumentationIndex {
         Set<String> tokens = tokenize(query);
         if (tokens.isEmpty()) return new ArrayList<DocChunk>();
 
-        List<String> langs = new ArrayList<String>();
-        if (language != null && !language.trim().isEmpty()) {
-            langs.add(DocumentationStore.sanitizeSlug(language));
-        } else {
-            langs.addAll(d.chunks.keySet());
-        }
+        List<String> langs = languageFamily(language, d.chunks.keySet());
 
         List<Scored> scored = new ArrayList<Scored>();
         for (String lang : langs) {
@@ -157,18 +152,42 @@ public class DocumentationIndex {
         return out;
     }
 
+    /**
+     * Slugs de documentacao que atendem a uma linguagem: o slug exato e variantes com
+     * sufixo separado (java -> java-8, java_17, java.docs). O separador e obrigatorio
+     * para que "java" nunca traga "javascript". Sem linguagem, usa tudo que esta indexado.
+     */
+    private static List<String> languageFamily(String language, Set<String> available) {
+        List<String> out = new ArrayList<String>();
+        if (available == null) return out;
+        if (language == null || language.trim().isEmpty()) {
+            out.addAll(available);
+            return out;
+        }
+        String base = DocumentationStore.sanitizeSlug(language);
+        for (String slug : available) {
+            if (slug == null) continue;
+            if (slug.equals(base) || slug.startsWith(base + "-")
+                    || slug.startsWith(base + "_") || slug.startsWith(base + ".")) {
+                out.add(slug);
+            }
+        }
+        return out;
+    }
+
     /** Vocabulario (palavras em minusculo) presente na documentacao de uma linguagem. */
     public Set<String> vocabulary(String language) {
         IndexData d = data();
         Set<String> out = new HashSet<String>();
-        String lang = DocumentationStore.sanitizeSlug(language);
-        List<DocChunk> chunks = d.chunks.get(lang);
-        if (chunks == null) return out;
-        for (DocChunk c : chunks) {
-            String text = ((c.heading == null ? "" : c.heading) + " " + (c.text == null ? "" : c.text))
-                    .toLowerCase(Locale.ROOT);
-            Matcher m = WORD.matcher(text);
-            while (m.find()) out.add(m.group());
+        for (String lang : languageFamily(language, d.chunks.keySet())) {
+            List<DocChunk> chunks = d.chunks.get(lang);
+            if (chunks == null) continue;
+            for (DocChunk c : chunks) {
+                String text = ((c.heading == null ? "" : c.heading) + " " + (c.text == null ? "" : c.text))
+                        .toLowerCase(Locale.ROOT);
+                Matcher m = WORD.matcher(text);
+                while (m.find()) out.add(m.group());
+            }
         }
         return out;
     }
@@ -178,12 +197,7 @@ public class DocumentationIndex {
         IndexData d = data();
         if (prefix == null || prefix.length() < 2 || limit <= 0) return new ArrayList<String>();
         String p = prefix.toLowerCase(Locale.ROOT);
-        List<String> langs = new ArrayList<String>();
-        if (language != null && !language.trim().isEmpty()) {
-            langs.add(DocumentationStore.sanitizeSlug(language));
-        } else {
-            langs.addAll(d.terms.keySet());
-        }
+        List<String> langs = languageFamily(language, d.terms.keySet());
         LinkedHashSet<String> out = new LinkedHashSet<String>();
         for (String lang : langs) {
             List<String> terms = d.terms.get(lang);
@@ -342,7 +356,9 @@ public class DocumentationIndex {
         Matcher m = TOKEN.matcher(q);
         while (m.find()) {
             String t = m.group();
-            if (t.length() >= 3 && !STOPWORDS.contains(t.toLowerCase(Locale.ROOT))) tokens.add(t);
+            // 2 caracteres: cobre palavras curtas da linguagem (if, do, in, is...).
+            // O titulo exato vale 6 pontos, bem acima do ruido de substring no texto.
+            if (t.length() >= 2 && !STOPWORDS.contains(t.toLowerCase(Locale.ROOT))) tokens.add(t);
         }
         return tokens;
     }

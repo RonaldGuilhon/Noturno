@@ -1306,14 +1306,16 @@ public class NoturnoDesktop extends Application {
             @Override protected String call() throws Exception {
                 // O tooltip é estritamente didático: só documentação da linguagem.
                 // Nada mais de "No projeto", nem consulta ao índice de símbolos.
-                String docsHtml = docHoverSection(key, widgetPath);
-                return buildHoverHtml(key, hoverLang, docsHtml);
+                String[] doc = docHoverSection(key, widgetPath);
+                return buildHoverHtml(key, hoverLang, doc[0], doc[1]);
             }
         };
         t.setOnSucceeded(e -> {
             String msg = t.getValue();
             if (msg == null) msg = "";
-            hoverInsightCache.put(cacheKey, msg);
+            // N\u00e3o cachear "sem documenta\u00e7\u00e3o": depois de sincronizar um reposit\u00f3rio o pr\u00f3ximo
+            // hover precisa consultar de novo, sen\u00e3o o vazio ficaria para sempre na sess\u00e3o.
+            if (!msg.contains("hv-empty")) hoverInsightCache.put(cacheKey, msg);
             try { widget.engine.executeScript("window.__showHover(" + jsString(key) + "," + jsString(msg) + "," + x + "," + y + ");"); } catch (Exception ignored) {}
         });
         Thread th = new Thread(t, "hover-insight");
@@ -1325,10 +1327,13 @@ public class NoturnoDesktop extends Application {
      * Monta o HTML do tooltip do editor: t\u00edtulo (s\u00edmbolo) com selo da linguagem e toda a
      * documenta\u00e7\u00e3o dispon\u00edvel, renderizada em Markdown (tabelas, exemplos, listas e c\u00f3digo).
      */
-    private static String buildHoverHtml(String key, String lang, String docsHtml) {
+    private static String buildHoverHtml(String key, String lang, String termo, String docsHtml) {
         boolean hasDocs = docsHtml != null && !docsHtml.isEmpty();
+        // O t\u00edtulo mostra apenas o termo realmente documentado: em super.getEM aparece
+        // "super", nunca o nome qualificado inteiro.
+        String titulo = (termo == null || termo.isEmpty()) ? key : termo;
         StringBuilder sb = new StringBuilder();
-        sb.append("<div class='hv-top'><span class='hv-symbol'>").append(htmlEscape(key)).append("</span>");
+        sb.append("<div class='hv-top'><span class='hv-symbol'>").append(htmlEscape(titulo)).append("</span>");
         if (hasDocs && lang != null && !lang.isEmpty()) {
             // Espa\u00e7o real: sem ele o texto copiado sai como "classJAVA".
             sb.append("&nbsp;<span class='hv-pill'>").append(htmlEscape(lang)).append("</span>");
@@ -1339,8 +1344,8 @@ public class NoturnoDesktop extends Application {
             return sb.toString();
         }
         int chunks = countSubstring(docsHtml, "class='hv-card'");
-        String label = chunks == 0 ? "Documenta\u00e7\u00e3o"
-                : "Documenta\u00e7\u00e3o \u00b7 " + chunks + (chunks == 1 ? " trecho" : " trechos");
+        String label = "Documenta\u00e7\u00e3o"
+                + (chunks == 0 ? "" : " \u00b7 " + chunks + (chunks == 1 ? " trecho" : " trechos"));
         sb.append("<div class='hv-sec'>").append(htmlEscape(label)).append("</div>");
         sb.append("<div class='hv-docs'>").append(docsHtml).append("</div>");
         // O hint fica uma \u00fanica vez na barra de a\u00e7\u00f5es (montada no editor.js).
@@ -1361,28 +1366,102 @@ public class NoturnoDesktop extends Application {
      * Se\u00e7\u00e3o HTML com TODA a documenta\u00e7\u00e3o dispon\u00edvel sobre a palavra sob o cursor.
      * O Markdown \u00e9 renderizado de verdade: tabelas, exemplos, listas, c\u00f3digo e cita\u00e7\u00f5es.
      */
-    private String docHoverSection(final String key, final String path) {
+    private String[] docHoverSection(final String key, final String path) {
         String lang = docLangForPath(path);
-        String raw;
-        try {
-            String url = apiBase() + "/docs/search?q=" + urlEnc(key)
-                    + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + "&limit=40";
-            raw = httpGet(url, true);
-        } catch (Exception e) {
-            return "";
-        }
-        List<String> objs = extractJsonObjectArray(raw, "chunks");
-        if (objs.isEmpty()) return "";
-
-        // Prioriza trechos que citam a palavra (aceitando plural simples).
-        // Se nenhum casar, usa o que a busca já retornou para não perder informação.
-        List<String> chosen = new ArrayList<String>();
-        for (String o : objs) {
-            if (isKeywordDocChunk(key, extractJsonString(o, "heading"), extractJsonString(o, "text"))) {
-                chosen.add(o);
+        List<String> fallback = null;
+        String fallbackKey = "";
+        // Nome qualificado (System.out.println, java.util.List): documenta UM segmento,
+        // do mais espec\u00edfico para o mais gen\u00e9rico, em vez de "puxar tudo junto".
+        for (String termo : docLookupKeys(key)) {
+            List<String> objs = searchDocChunks(termo, lang);
+            if (objs.isEmpty()) continue;
+            if (hasHeadingMatch(objs, termo)) {
+                return new String[] { termo, buildDocCards(objs, termo) };
+            }
+            if (fallback == null) {
+                fallback = objs;
+                fallbackKey = termo;
             }
         }
+        if (fallback == null) {
+            // Nada encontrado: ainda informa qual segmento foi consultado.
+            List<String> keys = docLookupKeys(key);
+            return new String[] { keys.isEmpty() ? "" : keys.get(0), "" };
+        }
+        return new String[] { fallbackKey, buildDocCards(fallback, fallbackKey) };
+    }
+
+    /** Busca trechos da documenta\u00e7\u00e3o; lista vazia em caso de falha. */
+    private List<String> searchDocChunks(String termo, String lang) {
+        try {
+            String url = apiBase() + "/docs/search?q=" + urlEnc(termo)
+                    + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + "&limit=40";
+            return extractJsonObjectArray(httpGet(url, true), "chunks");
+        } catch (Exception e) {
+            return new ArrayList<String>();
+        }
+    }
+
+    /**
+     * Candidatos de busca para um token separado por {@code .} ou {@code $}, do
+     * segmento mais espec\u00edfico (membro/m\u00e9todo) ao mais gen\u00e9rico (tipo/palavra):
+     * {@code super.getEM} -> [getEM, super]; {@code java.util.List} -> [List, java].
+     * A sele\u00e7\u00e3o final fica com o primeiro que tiver se\u00e7\u00e3o documentada, portanto
+     * {@code super.getEM} mostra a documenta\u00e7\u00e3o de {@code super} quando n\u00e3o h\u00e1 doc de getEM.
+     * Nomes de 1 caractere e \u00edndices num\u00e9ricos s\u00e3o ignorados.
+     */
+    private static List<String> docLookupKeys(String token) {
+        List<String> keys = new ArrayList<String>();
+        String t = token == null ? "" : token.trim();
+        if (t.isEmpty()) return keys;
+        String[] parts = t.split("[.$]");
+        for (int i = parts.length - 1; i >= 0 && keys.size() < 4; i--) {
+            String p = parts[i].trim();
+            if (p.length() < 2 || p.matches("\\d+")) continue;
+            if (!keys.contains(p)) keys.add(p);
+        }
+        if (keys.isEmpty()) keys.add(t);
+        return keys;
+    }
+
+    /** Verdadeiro quando algum trecho tem a palavra no pr\u00f3prio t\u00edtulo. */
+    private static boolean hasHeadingMatch(List<String> objs, String termo) {
+        for (String o : objs) {
+            String heading = nz(extractJsonString(o, "heading"));
+            if (mentionsTerm(heading, termo, false) || mentionsTerm(heading, termo, true)) return true;
+        }
+        return false;
+    }
+
+    /** Monta os cart\u00f5es de documenta\u00e7\u00e3o a partir dos trechos encontrados. */
+    private String buildDocCards(List<String> objs, String key) {
+        // Prioridade: trechos cujo T\u00cdTULO \u00e9 exatamente a palavra; depois t\u00edtulo no plural
+        // (ex.: "classes" para "class"); por \u00faltimo quem s\u00f3 cita no texto. Sem isso, uma
+        // documenta\u00e7\u00e3o completa faria o tooltip listar dezenas de cap\u00edtulos irrelevantes.
+        List<String> same = new ArrayList<String>();
+        List<String> exact = new ArrayList<String>();
+        List<String> plural = new ArrayList<String>();
+        List<String> textOnly = new ArrayList<String>();
+        String termo = key == null ? "" : key.trim();
+        for (String o : objs) {
+            String heading = nz(extractJsonString(o, "heading"));
+            String text = nz(extractJsonString(o, "text"));
+            // Titulo identico ao termo (### super) e o alvo mais preciso:
+            // evita cartoes que falam de v\u00e1rios assuntos ("this e super").
+            if (heading.trim().equalsIgnoreCase(termo)) same.add(o);
+            else if (mentionsTerm(heading, key, false)) exact.add(o);
+            else if (mentionsTerm(heading, key, true)) plural.add(o);
+            else if (mentionsTerm(text, key, true)) textOnly.add(o);
+        }
+        List<String> chosen = new ArrayList<String>();
+        if (!same.isEmpty()) chosen.addAll(same);
+        else chosen.addAll(exact.isEmpty() ? plural : exact);
+        boolean byHeading = !chosen.isEmpty();
+        if (!byHeading) chosen.addAll(textOnly);
         if (chosen.isEmpty()) chosen.addAll(objs);
+        // Limite de seguran\u00e7a: o corpo do tooltip rola, mas n\u00e3o deve virar um cap\u00edtulo inteiro.
+        int cap = byHeading ? 6 : 4;
+        if (chosen.size() > cap) chosen = new ArrayList<String>(chosen.subList(0, cap));
 
         StringBuilder sb = new StringBuilder();
         String lastHead = "";
@@ -1414,14 +1493,16 @@ public class NoturnoDesktop extends Application {
         return sb.toString();
     }
 
-    /** Verdadeiro quando o trecho fala da palavra, inclusive no plural simples. */
-    private static boolean isKeywordDocChunk(String key, String heading, String text) {
+    /**
+     * Verdadeiro quando o texto cita o termo como palavra inteira. Com {@code plural},
+     * aceita o plural simples (class/classes, boolean/booleans).
+     */
+    private static boolean mentionsTerm(String text, String key, boolean plural) {
         String k = key == null ? "" : key.trim();
-        if (k.isEmpty()) return false;
-        Pattern p = Pattern.compile("(?i)(?<![A-Za-z0-9_])"
-                + Pattern.quote(k) + "(?:s|es)?(?![A-Za-z0-9_])");
-        return p.matcher(heading == null ? "" : heading).find()
-                || p.matcher(text == null ? "" : text).find();
+        if (k.isEmpty() || text == null || text.isEmpty()) return false;
+        Pattern p = Pattern.compile("(?i)(?<![A-Za-z0-9_])" + Pattern.quote(k)
+                + (plural ? "(?:s|es)?" : "") + "(?![A-Za-z0-9_])");
+        return p.matcher(text).find();
     }
 
     /** Remove o t\u00edtulo repetido no in\u00edcio do texto quando ele j\u00e1 \u00e9 o cabe\u00e7alho do cart\u00e3o. */

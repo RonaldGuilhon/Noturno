@@ -564,9 +564,11 @@
             var v = ta.value || '';
             var idx = indexFromPoint(cx, cy);
             if (idx < 0) return null;
+            // Ponto nao faz parte da palavra: em super.getEM o alvo e so o
+            // segmento sob o cursor (super ou getEM), nunca a cadeia inteira.
             var s = idx, e = idx;
-            while (s > 0 && /[A-Za-z0-9_.$]/.test(v.charAt(s - 1))) s--;
-            while (e < v.length && /[A-Za-z0-9_.$]/.test(v.charAt(e))) e++;
+            while (s > 0 && /[A-Za-z0-9_$]/.test(v.charAt(s - 1))) s--;
+            while (e < v.length && /[A-Za-z0-9_$]/.test(v.charAt(e))) e++;
             var t = v.substring(s, e);
             return (t && t.length > 1) ? { t: t, s: s, e: e } : null;
         }
