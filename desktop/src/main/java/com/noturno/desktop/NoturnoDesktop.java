@@ -5,6 +5,7 @@ import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.util.Duration;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Orientation;
@@ -2737,12 +2738,7 @@ public class NoturnoDesktop extends Application {
 
         Label title = new Label("Gerenciar documenta\u00e7\u00f5es");
         title.getStyleClass().add("panel-title");
-        Region sp = new Region();
-        HBox.setHgrow(sp, Priority.ALWAYS);
-        Button closeBtn = new Button("Fechar");
-        closeBtn.getStyleClass().add("ghost-btn");
-        closeBtn.setOnAction(e -> modal.close());
-        HBox header = new HBox(10, title, sp, closeBtn);
+        HBox header = new HBox(10, title);
         header.setAlignment(Pos.CENTER_LEFT);
 
         Label hint = new Label("Informe a URL de um reposit\u00f3rio GitHub com arquivos .md (ex.: https://github.com/usuario/documentacao-java). "
@@ -2754,30 +2750,92 @@ public class NoturnoDesktop extends Application {
         Button addBtn = new Button("+");
         addBtn.getStyleClass().add("ghost-btn");
         addBtn.setTooltip(new Tooltip("Adicionar campo de URL"));
-        addBtn.setOnAction(e -> rows.getChildren().add(buildDocUrlRow(rows, "")));
+        addBtn.setOnAction(e -> rows.getChildren().add(buildDocUrlRow(rows, "", false)));
         HBox urlHeader = new HBox(8, new Label("URLs dos reposit\u00f3rios"), addBtn);
         urlHeader.setAlignment(Pos.CENTER_LEFT);
 
         final ListView<DocRepoUi> list = new ListView<DocRepoUi>();
+        list.getStyleClass().add("doc-manager");
         list.setPlaceholder(new Label("Nenhuma documenta\u00e7\u00e3o cadastrada."));
         VBox.setVgrow(list, Priority.ALWAYS);
         list.setCellFactory(lv -> new ListCell<DocRepoUi>() {
+            private final Label nome = new Label();
+            private final Label lang = new Label();
+            private final Label selo = new Label();
+            private final Label url = new Label();
+            private final Label meta = new Label();
+            private final Label msg = new Label();
+            private final Button upd = new Button("Atualizar");
+            private final Button del = new Button("Excluir");
+            private final VBox info;
+            private final HBox card;
+            {
+                nome.getStyleClass().add("doc-card-name");
+                lang.getStyleClass().add("doc-pill");
+                selo.getStyleClass().add("doc-badge");
+                url.getStyleClass().add("doc-card-url");
+                url.setWrapText(true);
+                meta.getStyleClass().add("doc-card-meta");
+                msg.getStyleClass().add("doc-card-msg");
+                msg.setWrapText(true);
+
+                Region espaco = new Region();
+                HBox.setHgrow(espaco, Priority.ALWAYS);
+                HBox titulo = new HBox(8, nome, lang, espaco, selo);
+                titulo.setAlignment(Pos.CENTER_LEFT);
+
+                info = new VBox(4, titulo, url, meta, msg);
+                info.setMaxWidth(Double.MAX_VALUE);
+                HBox.setHgrow(info, Priority.ALWAYS);
+
+                upd.getStyleClass().addAll("ghost-btn", "small-btn");
+                upd.setOnAction(e -> {
+                    DocRepoUi it = getItem();
+                    if (it != null && it.id != null && !it.id.isEmpty()) syncDocs(list, rows, it.id);
+                });
+                del.getStyleClass().addAll("ghost-btn", "small-btn");
+                del.setOnAction(e -> {
+                    DocRepoUi it = getItem();
+                    if (it != null) deleteDoc(list, rows, it);
+                });
+                VBox acoes = new VBox(6, upd, del);
+                acoes.setAlignment(Pos.TOP_RIGHT);
+
+                card = new HBox(12, info, acoes);
+                card.getStyleClass().add("doc-card");
+                card.setAlignment(Pos.TOP_LEFT);
+                card.setMaxWidth(Double.MAX_VALUE);
+                card.prefWidthProperty().bind(Bindings.createDoubleBinding(
+                        () -> Math.max(240, lv.getWidth() - 46), lv.widthProperty()));
+            }
+
             @Override protected void updateItem(DocRepoUi item, boolean empty) {
                 super.updateItem(item, empty);
                 if (empty || item == null) { setText(null); setGraphic(null); return; }
-                Label info = new Label(docDisplay(item));
-                info.setWrapText(true);
-                info.setMaxWidth(Double.MAX_VALUE);
-                HBox.setHgrow(info, Priority.ALWAYS);
-                Button upd = new Button("Atualizar");
-                upd.getStyleClass().addAll("ghost-btn", "small-btn");
-                upd.setOnAction(e -> syncDocs(list, rows, item.id));
-                Button del = new Button("Excluir");
-                del.getStyleClass().addAll("ghost-btn", "small-btn");
-                del.setOnAction(e -> deleteDoc(list, rows, item));
-                HBox cellBox = new HBox(8, info, upd, del);
-                cellBox.setAlignment(Pos.CENTER_LEFT);
-                setGraphic(cellBox);
+
+                nome.setText(docRepoName(item));
+                boolean temLang = item.language != null && !item.language.isEmpty();
+                lang.setText(temLang ? item.language : "");
+                lang.setVisible(temLang);
+                lang.setManaged(temLang);
+
+                selo.setText(docStatusLabel(item.status));
+                selo.getStyleClass().removeAll("doc-badge-ok", "doc-badge-error", "doc-badge-warn", "doc-badge-idle");
+                selo.getStyleClass().add(docStatusStyle(item.status));
+
+                url.setText(item.url == null ? "" : item.url);
+                meta.setText("\u00daltima sincroniza\u00e7\u00e3o: " + docWhen(item.lastSync)
+                        + "   \u2022   " + item.fileCount + " arquivo(s)");
+
+                boolean mostrarMsg = item.message != null && !item.message.isEmpty()
+                        && !"ok".equalsIgnoreCase(item.status);
+                msg.setText(mostrarMsg ? item.message : "");
+                msg.setVisible(mostrarMsg);
+                msg.setManaged(mostrarMsg);
+
+                upd.setDisable(item.id == null || item.id.isEmpty());
+                setText(null);
+                setGraphic(card);
             }
         });
 
@@ -2804,11 +2862,24 @@ public class NoturnoDesktop extends Application {
         modal.show();
     }
 
-    private HBox buildDocUrlRow(final VBox rows, String url) {
+    /**
+     * Linha de URL do reposit\u00f3rio. Depois de importado ({@code locked}), a URL vira
+     * somente leitura: para remov\u00ea-la, use o bot\u00e3o Excluir do cart\u00e3o correspondente.
+     */
+    private HBox buildDocUrlRow(final VBox rows, String url, boolean locked) {
         final TextField tf = new TextField(url == null ? "" : url);
         tf.setPromptText("https://github.com/usuario/documentacao-java");
         tf.setMaxWidth(Double.MAX_VALUE);
         HBox.setHgrow(tf, Priority.ALWAYS);
+        if (locked) {
+            tf.setEditable(false);
+            tf.setTooltip(new Tooltip("URL importada: n\u00e3o pode ser editada. Use Excluir no cart\u00e3o para remover."));
+            Label selo = new Label("importado");
+            selo.getStyleClass().add("doc-url-locked");
+            HBox row = new HBox(8, tf, selo);
+            row.setAlignment(Pos.CENTER_LEFT);
+            return row;
+        }
         Button rm = new Button("\u00d7");
         rm.getStyleClass().add("ghost-btn");
         rm.setOnAction(e -> rows.getChildren().remove(tf.getParent()));
@@ -2839,12 +2910,12 @@ public class NoturnoDesktop extends Application {
         if (repos != null) {
             for (DocRepoUi r : repos) {
                 if (r.url != null && !r.url.trim().isEmpty()) {
-                    rows.getChildren().add(buildDocUrlRow(rows, r.url));
+                    rows.getChildren().add(buildDocUrlRow(rows, r.url, true));
                     any = true;
                 }
             }
         }
-        if (!any) rows.getChildren().add(buildDocUrlRow(rows, ""));
+        if (!any) rows.getChildren().add(buildDocUrlRow(rows, "", false));
     }
 
     private void loadDocs(final ListView<DocRepoUi> list, final VBox rows) {
@@ -2913,15 +2984,33 @@ public class NoturnoDesktop extends Application {
         return json.toString();
     }
 
-    private static String docDisplay(DocRepoUi o) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(o.name == null || o.name.isEmpty() ? o.language : o.name);
-        sb.append("  [").append(o.status == null || o.status.isEmpty() ? "?" : o.status).append("]");
-        if (o.url != null && !o.url.isEmpty()) sb.append("\n").append(o.url);
-        String sync = (o.lastSync == null || o.lastSync.isEmpty()) ? "nunca" : o.lastSync;
-        sb.append("\n\u00daltima sincroniza\u00e7\u00e3o: ").append(sync).append("  \u2022  ").append(o.fileCount).append(" arquivo(s)");
-        if (o.message != null && !o.message.isEmpty()) sb.append("\n").append(o.message);
-        return sb.toString();
+    private static String docRepoName(DocRepoUi o) {
+        if (o.name != null && !o.name.isEmpty()) return o.name;
+        if (o.language != null && !o.language.isEmpty()) return o.language;
+        return (o.id == null || o.id.isEmpty()) ? "documenta\u00e7\u00e3o" : o.id;
+    }
+
+    private static String docStatusLabel(String status) {
+        String s = status == null ? "" : status.toLowerCase(Locale.ROOT);
+        if ("ok".equals(s)) return "sincronizado";
+        if ("error".equals(s)) return "erro";
+        if ("syncing".equals(s)) return "sincronizando";
+        return "pendente";
+    }
+
+    private static String docStatusStyle(String status) {
+        String s = status == null ? "" : status.toLowerCase(Locale.ROOT);
+        if ("ok".equals(s)) return "doc-badge-ok";
+        if ("error".equals(s)) return "doc-badge-error";
+        if ("syncing".equals(s)) return "doc-badge-warn";
+        return "doc-badge-idle";
+    }
+
+    /** "2026-12-21T21:26:58.155-04:00" -> "2026-12-21 21:26". */
+    private static String docWhen(String iso) {
+        if (iso == null || iso.isEmpty()) return "nunca";
+        String t = iso.replace('T', ' ');
+        return t.length() > 16 ? t.substring(0, 16) : t;
     }
 
     private static List<DocRepoUi> parseDocRepos(String json) {
