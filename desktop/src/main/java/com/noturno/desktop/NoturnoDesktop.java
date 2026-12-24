@@ -485,12 +485,12 @@ public class NoturnoDesktop extends Application {
         SVGPath path = new SVGPath();
         path.setContent(svg);
         path.setFill(Color.web("#F1F3F6"));
-        path.setScaleX(0.667);
-        path.setScaleY(0.667);
+        path.setScaleX(0.583);
+        path.setScaleY(0.583);
         StackPane g = new StackPane(path);
-        g.setMinSize(16, 16);
-        g.setPrefSize(16, 16);
-        g.setMaxSize(16, 16);
+        g.setMinSize(14, 14);
+        g.setPrefSize(14, 14);
+        g.setMaxSize(14, 14);
         g.setAlignment(Pos.CENTER);
         return g;
     }
@@ -664,12 +664,12 @@ public class NoturnoDesktop extends Application {
         SVGPath path = new SVGPath();
         path.setContent(svg);
         path.setFill(Color.web("#8e95a2"));
-        path.setScaleX(0.667);
-        path.setScaleY(0.667);
+        path.setScaleX(0.583);
+        path.setScaleY(0.583);
         StackPane g = new StackPane(path);
-        g.setMinSize(16, 16);
-        g.setPrefSize(16, 16);
-        g.setMaxSize(16, 16);
+        g.setMinSize(14, 14);
+        g.setPrefSize(14, 14);
+        g.setMaxSize(14, 14);
         g.setAlignment(Pos.CENTER);
         return g;
     }
@@ -947,7 +947,7 @@ public class NoturnoDesktop extends Application {
         // Cartao "arquivo em contexto" no rodape do painel do Explorador (abaixo da barra de
         // rolagem horizontal). Substitui o antigo rotulo com o caminho da pasta do workspace.
         HBox ctxCard = buildContextChipCard();
-        VBox.setMargin(ctxCard, new Insets(6, 12, 12, 12));
+        VBox.setMargin(ctxCard, new Insets(4, 8, 5, 8));
 
         VBox box = new VBox(header, explorerScroll, ctxCard);
         box.getStyleClass().add("side-panel");
@@ -2349,20 +2349,20 @@ public class NoturnoDesktop extends Application {
         SVGPath path = new SVGPath();
         path.setContent(svg);
         path.setFill(Color.web("#F1F3F6"));
-        path.setScaleX(0.667);
-        path.setScaleY(0.667);
+        path.setScaleX(0.583);
+        path.setScaleY(0.583);
         StackPane g = new StackPane(path);
-        g.setMinSize(16, 16);
-        g.setPrefSize(16, 16);
-        g.setMaxSize(16, 16);
+        g.setMinSize(14, 14);
+        g.setPrefSize(14, 14);
+        g.setMaxSize(14, 14);
         g.setAlignment(Pos.CENTER);
         Button b = new Button();
         b.setGraphic(g);
         b.setOnAction(handler);
         b.setTooltip(new Tooltip(tooltip));
         b.getStyleClass().addAll("ghost-btn", "icon-action-btn");
-        b.setMinSize(28, 28);
-        b.setPrefSize(28, 28);
+        b.setMinSize(24, 24);
+        b.setPrefSize(24, 24);
         b.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         b.setAccessibleText(tooltip);
         return b;
@@ -3377,9 +3377,9 @@ public class NoturnoDesktop extends Application {
         VBox header = new VBox(0, headerRow);
         header.getStyleClass().add("ai-header");
 
-        chatMessages = new VBox(12);
+        chatMessages = new VBox(8);
         chatMessages.getStyleClass().add("chat-messages");
-        chatMessages.setPadding(new Insets(4, 4, 8, 4));
+        chatMessages.setPadding(new Insets(2, 4, 4, 4));
 
         chatScroll = new ScrollPane(chatMessages);
         chatScroll.setFitToWidth(true);
@@ -3402,10 +3402,10 @@ public class NoturnoDesktop extends Application {
 
         promptArea = new TextArea();
         promptArea.setPromptText("Pergunte sobre seu codigo...");
-        promptArea.setPrefRowCount(5);
-        promptArea.setMinHeight(120);
-        promptArea.setPrefHeight(130);
-        promptArea.setMaxHeight(180);
+        promptArea.setPrefRowCount(3);
+        promptArea.setMinHeight(64);
+        promptArea.setPrefHeight(72);
+        promptArea.setMaxHeight(120);
         promptArea.setWrapText(true);
         promptArea.getStyleClass().add("prompt-input");
         promptArea.setOnKeyPressed(e -> {
@@ -3447,7 +3447,7 @@ public class NoturnoDesktop extends Application {
         modeSelector.setTooltip(new Tooltip("Chat: só conversa. Agent: executa a tarefa com ferramentas. "
                 + "Arquiteto: apenas analisa e planeja, sem alterar arquivos."));
 
-        HBox promptBottom = new HBox(8, ctxActiveLabel, modeSelector, promptSpacer, sendButton);
+        HBox promptBottom = new HBox(6, ctxActiveLabel, modeSelector, promptSpacer, sendButton);
         promptBottom.setAlignment(Pos.CENTER_LEFT);
 
         // acoes rapidas acima do input (o cartao "arquivo em contexto" agora fica no Explorador)
@@ -3461,10 +3461,10 @@ public class NoturnoDesktop extends Application {
         quick.setAlignment(Pos.CENTER_LEFT);
         quick.setMinWidth(0);
 
-        VBox promptBox = new VBox(8, quick, promptArea, promptBottom);
+        VBox promptBox = new VBox(5, quick, promptArea, promptBottom);
 
-        VBox body = new VBox(12, chatStack, promptBox);
-        body.setPadding(new Insets(8, 10, 10, 10));
+        VBox body = new VBox(6, chatStack, promptBox);
+        body.setPadding(new Insets(4, 8, 5, 8));
         VBox.setVgrow(chatStack, Priority.ALWAYS);
 
         VBox panel = new VBox(header, body);
