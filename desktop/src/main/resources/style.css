@@ -42,27 +42,50 @@
 /* ---- Global ---- */
 .label { -fx-text-fill: -c-fg; }
 
-/* ---- Top shell ---- */
+/* ---- Top shell (preto puro, sem linha inferior: componentes flutuam) ---- */
 .root-shell {
     -fx-background-color: #000000;
 }
 .top-shell {
-    -fx-background-color: -c-bg;
+    -fx-background-color: #000000;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
 }
 .top-unified {
-    -fx-background-color: -c-bg;
+    -fx-background-color: #000000;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
     -fx-padding: 3 10 3 10;
     -fx-min-height: 32px;
 }
-.top-unified .workspace-pill { -fx-padding: 2 8 2 8; }
-.top-unified .primary-cta { -fx-padding: 3 10 3 10; }
+/* sem "cards" nos botoes da barra superior: apenas icones e texto soltos sobre o preto.
+   Os cards do caminho da pasta e do status Ollama on/off permanecem. */
+.top-unified .ghost-btn,
+.top-unified .primary-cta,
+.top-unified .icon-action-btn {
+    -fx-background-color: transparent;
+    -fx-control-inner-background: transparent;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+}
 .top-unified .ghost-btn { -fx-padding: 3 7 3 7; }
+.top-unified .primary-cta { -fx-padding: 3 10 3 10; -fx-text-fill: -c-fg; }
+.top-unified .icon-action-btn { -fx-padding: 0; }
+.top-unified .workspace-pill { -fx-padding: 2 8 2 8; }
+.top-unified .ghost-btn:hover,
+.top-unified .win-btn:hover {
+    -fx-background-color: rgba(255,255,255,0.08);
+    -fx-border-color: transparent;
+}
+.top-unified .ghost-btn:pressed,
+.top-unified .primary-cta:pressed { -fx-background-color: rgba(255,255,255,0.12); }
+.top-unified .win-close:hover { -fx-background-color: #e5484d; }
 
 /* ---- Controles da janela (barra de título própria) ---- */
 .win-controls { -fx-padding: 0 0 0 2; }
 .win-btn { -fx-padding: 0; -fx-background-radius: 6; }
-.win-btn:hover { -fx-background-color: -c-surface; }
-.win-close:hover { -fx-background-color: #e5484d; }
 .brand-bar {
     -fx-background-color: linear-gradient(to bottom, #12151a, -c-bg);
     -fx-padding: 12 18 10 18;
@@ -906,13 +929,13 @@
 .split-pane { -fx-background-color: #000000; -fx-padding: 0; }
 .split-pane-divider { -fx-background-color: #000000; -fx-padding: 0 1 0 1; }
 
-/* ---- Layout principal: cards encostados nas barras superior/inferior sobre fundo preto ---- */
-.main-split { -fx-background-color: #000000; -fx-padding: 0; }
-.main-split > .split-pane-divider { -fx-background-color: #000000; -fx-padding: 0 2 0 2; }
+/* ---- Layout principal: fundo preto evidente nas laterais e entre os cards ---- */
+.main-split { -fx-background-color: #000000; -fx-padding: 3 10 3 10; }
+.main-split > .split-pane-divider { -fx-background-color: #000000; -fx-padding: 0 5 0 5; }
 .pane-card {
     -fx-background-color: -c-bg;
-    -fx-background-radius: 0;
-    -fx-border-radius: 0;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
     -fx-border-color: -c-line;
     -fx-border-width: 1;
 }

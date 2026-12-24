@@ -3402,10 +3402,10 @@ public class NoturnoDesktop extends Application {
 
         promptArea = new TextArea();
         promptArea.setPromptText("Pergunte sobre seu codigo...");
-        promptArea.setPrefRowCount(3);
-        promptArea.setMinHeight(64);
-        promptArea.setPrefHeight(72);
-        promptArea.setMaxHeight(120);
+        promptArea.setPrefRowCount(4);
+        promptArea.setMinHeight(96);
+        promptArea.setPrefHeight(110);
+        promptArea.setMaxHeight(160);
         promptArea.setWrapText(true);
         promptArea.getStyleClass().add("prompt-input");
         promptArea.setOnKeyPressed(e -> {
