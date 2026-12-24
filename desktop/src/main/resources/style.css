@@ -474,30 +474,6 @@
     -fx-padding: 2 8 2 8;
 }
 
-/* context card */
-.ctx-card {
-    -fx-background-color: -c-surface;
-    -fx-background-radius: 8;
-    -fx-border-color: -c-line;
-    -fx-border-radius: 8;
-    -fx-padding: 4 8 4 8;
-}
-.ai-header .ctx-card { -fx-min-width: 220px; }
-.ctx-icon {
-    -fx-text-fill: -c-accent;
-    -fx-font-family: "Consolas", "JetBrains Mono", monospace;
-    -fx-font-size: 11px;
-    -fx-font-weight: 800;
-    -fx-background-color: -c-accent-soft;
-    -fx-background-radius: 6;
-    -fx-border-color: -c-accent-line;
-    -fx-border-radius: 6;
-    -fx-padding: 3 7 3 7;
-}
-.ctx-file { -fx-text-fill: -c-fg-strong; -fx-font-size: 12px; -fx-font-weight: 800; }
-.ctx-sub { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; }
-.ctx-lang { -fx-text-fill: #a6adb8; -fx-font-size: 11px; -fx-font-weight: 700; }
-
 .prompt-input {
     -fx-background-color: transparent;
     -fx-control-inner-background: transparent;
@@ -930,8 +906,8 @@
 .split-pane-divider { -fx-background-color: #000000; -fx-padding: 0 1 0 1; }
 
 /* ---- Layout principal: fundo preto evidente nas laterais e entre os cards ---- */
-.main-split { -fx-background-color: #000000; -fx-padding: 3 10 3 10; }
-.main-split > .split-pane-divider { -fx-background-color: #000000; -fx-padding: 0 5 0 5; }
+.main-split { -fx-background-color: #000000; -fx-padding: 4 10 6 10; }
+.main-split > .split-pane-divider { -fx-background-color: #000000; -fx-padding: 0 3 0 3; }
 .pane-card {
     -fx-background-color: -c-bg;
     -fx-background-radius: 6;

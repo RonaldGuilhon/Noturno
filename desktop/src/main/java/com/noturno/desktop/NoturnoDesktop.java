@@ -271,12 +271,9 @@ public class NoturnoDesktop extends Application {
     // Log completo da aba Atividade (para copiar).
     private final StringBuilder activityLog = new StringBuilder();
     private String lastActivityKey = "";
-    private Label contextChipLabel;
-    private Label chatContextLabel;
     private Label chatModelLabel;
     private ComboBox<String> modeSelector;
     private Label ctxActiveLabel;
-    private Label ctxLangLabel;
     private VBox recentProjectsBox;
     private VBox recentProjectsBoxHome;
     private String activeNav = "explorer";
@@ -396,16 +393,12 @@ public class NoturnoDesktop extends Application {
         ollamaLabel = new Label("Verificando conexão...");
         ollamaLabel.getStyleClass().addAll("conn-pill", "conn-off");
 
-        Button connectBtn = new Button("Conectar");
-        connectBtn.getStyleClass().add("ghost-btn");
-        connectBtn.setOnAction(e -> connectBackendAndOllama());
-
         HBox top = new HBox(8,
                 brand,
                 workspaceLabel,
                 saveBtn, homeBtn,
                 sp,
-                ollamaLabel, connectBtn);
+                ollamaLabel);
         top.setAlignment(Pos.CENTER_LEFT);
         top.getStyleClass().addAll("top-shell", "top-unified");
 
@@ -944,34 +937,11 @@ public class NoturnoDesktop extends Application {
             applyExplorerFilter();
         });
 
-        // Cartao "arquivo em contexto" no rodape do painel do Explorador (abaixo da barra de
-        // rolagem horizontal). Substitui o antigo rotulo com o caminho da pasta do workspace.
-        HBox ctxCard = buildContextChipCard();
-        VBox.setMargin(ctxCard, new Insets(4, 8, 5, 8));
-
-        VBox box = new VBox(header, explorerScroll, ctxCard);
+        VBox box = new VBox(header, explorerScroll);
         box.getStyleClass().add("side-panel");
         box.setPrefWidth(320);
         box.setMinWidth(260);
         return box;
-    }
-
-    /** Cartao "arquivo em contexto": nome do arquivo aberto, selecao e linguagem. */
-    private HBox buildContextChipCard() {
-        Label ctxIcon = new Label("</>");
-        ctxIcon.getStyleClass().add("ctx-icon");
-        contextChipLabel = new Label("\u2014");
-        contextChipLabel.getStyleClass().add("ctx-file");
-        chatContextLabel = new Label("Nenhum arquivo aberto");
-        chatContextLabel.getStyleClass().add("ctx-sub");
-        VBox ctxText = new VBox(0, contextChipLabel, chatContextLabel);
-        ctxLangLabel = new Label("");
-        ctxLangLabel.getStyleClass().add("ctx-lang");
-        HBox card = new HBox(8, ctxIcon, ctxText, ctxLangLabel);
-        card.setAlignment(Pos.CENTER_LEFT);
-        card.getStyleClass().add("ctx-card");
-        card.setMaxWidth(Double.MAX_VALUE);
-        return card;
     }
 
     private void runProjectIntelligenceScan() {
@@ -4051,27 +4021,9 @@ public class NoturnoDesktop extends Application {
         return ext.toUpperCase(Locale.ROOT);
     }
 
+    /** Card de arquivo em contexto removido do rodape do explorador. */
     private void updateChatContextChip() {
-        if (contextChipLabel == null) return;
-        String path = getCurrentPath();
-        if (path == null || path.trim().isEmpty()) {
-            contextChipLabel.setText("workspace");
-            if (chatContextLabel != null) chatContextLabel.setText("Nenhum arquivo aberto");
-            if (ctxLangLabel != null) ctxLangLabel.setText("");
-            contextChipLabel.setTooltip(new Tooltip("O prompt ser\u00e1 enviado com o contexto do workspace."));
-        } else {
-            String sel = getSelectedEditorText();
-            contextChipLabel.setText(shortName(path));
-            if (ctxLangLabel != null) ctxLangLabel.setText(langFromPath(path));
-            if (sel != null && !sel.trim().isEmpty()) {
-                int lines = 1; for (int i = 0; i < sel.length(); i++) if (sel.charAt(i) == '\n') lines++;
-                if (chatContextLabel != null) chatContextLabel.setText("Arquivo em contexto \u00b7 sele\u00e7\u00e3o (" + lines + " linha" + (lines == 1 ? "" : "s") + ")");
-                contextChipLabel.setTooltip(new Tooltip("Arquivo: " + path + "\nSele\u00e7\u00e3o ser\u00e1 enviada como contexto."));
-            } else {
-                if (chatContextLabel != null) chatContextLabel.setText("Arquivo em contexto");
-                contextChipLabel.setTooltip(new Tooltip("Arquivo aberto: " + path));
-            }
-        }
+        // intencionalmente vazio
     }
 
     private Button quickChip(String label, String instruction) {
