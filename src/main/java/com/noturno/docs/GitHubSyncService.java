@@ -95,7 +95,7 @@ public class GitHubSyncService {
         Files.createDirectories(root);
         Path tmpZip = root.resolve("." + ref.repo + "-download.zip");
 
-        Path staging = root.resolve(".staging-" + DocumentationStore.sanitizeSlug(repo.language) + "-" + System.nanoTime());
+        Path staging = root.resolve(".staging-" + repo.scopeKey() + "-" + System.nanoTime());
         int mdCount = 0;
         try {
             downloadZipball(ref, tmpZip);
@@ -103,7 +103,7 @@ public class GitHubSyncService {
             if (mdCount == 0) {
                 throw new IOException("Nenhum arquivo Markdown (.md) encontrado no repositorio.");
             }
-            Path dest = store.languageDir(repo.language);
+            Path dest = store.repoDir(repo);
             store.deleteDir(dest);
             Files.createDirectories(dest.getParent());
             try {

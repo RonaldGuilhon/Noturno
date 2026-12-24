@@ -28,16 +28,17 @@ public class SearchDocumentationTool implements AgentTool {
     }
 
     @Override public String getDescription() {
-        return "Consulta a documentacao tecnica das linguagens cadastradas na IDE "
-                + "(repositorios Markdown sincronizados). Use antes de responder duvidas de API, "
-                + "sintaxe ou recursos de uma linguagem. Informe 'query' e, opcionalmente, 'language' "
-                + "(ex.: java, python, javascript).";
+        return "Consulta as fontes de documentacao cadastradas na IDE "
+                + "(linguagens, frameworks, ferramentas, servidores, arquitetura, seguranca e CLI). "
+                + "Use antes de responder duvidas de API, sintaxe, configuracao ou boas praticas. "
+                + "Informe 'query' e, opcionalmente, 'language' ou 'topics' para restringir o escopo.";
     }
 
     @Override public Map<String, Object> getSchema() {
         Map<String, Object> props = new HashMap<String, Object>();
         props.put("query", ToolSupport.stringProp("Termo/simbolo ou pergunta a pesquisar na documentacao"));
-        props.put("language", ToolSupport.stringProp("Opcional. Linguagem (ex.: java, python, javascript). Vazio = todas."));
+        props.put("language", ToolSupport.stringProp("Opcional. Linguagem do arquivo (ex.: java, python, javascript). Vazio = todas."));
+        props.put("topics", ToolSupport.stringProp("Opcional. Topicos/escopo (ex.: maven, hibernate, glassfish, seguranca)."));
         return ToolSupport.schema(props, "query");
     }
 
@@ -49,10 +50,11 @@ public class SearchDocumentationTool implements AgentTool {
             return "Erro: 'query' e obrigatorio.";
         }
         String language = ToolSupport.firstArg(arguments, "language", "linguagem", "lang");
-        List<DocChunk> chunks = docs.search(query, language, 5);
+        String topics = ToolSupport.firstArg(arguments, "topics", "topicos", "escopo");
+        List<DocChunk> chunks = docs.search(query, language, com.noturno.docs.model.DocRepo.parseTopics(topics), 5);
         if (chunks.isEmpty()) {
             return "Nenhum trecho de documentacao encontrado para '" + query + "'"
-                    + (language != null ? " na linguagem '" + language + "'" : "")
+                    + (language != null ? " no escopo '" + language + "'" : "")
                     + ". Verifique se a documentacao foi cadastrada em Configuracoes > Documentacao.";
         }
         StringBuilder sb = new StringBuilder();

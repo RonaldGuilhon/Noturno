@@ -37,6 +37,7 @@ import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
+import javafx.stage.Window;
 import javafx.stage.WindowEvent;
 
 import java.io.*;
@@ -283,6 +284,8 @@ public class NoturnoDesktop extends Application {
     private volatile boolean terminalBootstrapSuppress = false;
     private final StringBuilder terminalBootstrapBuffer = new StringBuilder();
     private String currentWorkspaceRoot;
+    private String docContextRootCached = "";
+    private String docContextCached = "";
 
     // Real terminal (local shell)
     private Process terminalProcess;
@@ -1295,7 +1298,8 @@ public class NoturnoDesktop extends Application {
         final String key = token.trim();
         final String widgetPath = widget.path;
         final String hoverLang = docLangForPath(widgetPath);
-        final String cacheKey = hoverLang + "|" + key;
+        final String ctx = docProjectContext();
+        final String cacheKey = hoverLang + "|" + ctx + "|" + key;
         if (hoverInsightCache.containsKey(cacheKey)) {
             final String cached = hoverInsightCache.get(cacheKey);
             Platform.runLater(() -> {
@@ -1396,11 +1400,80 @@ public class NoturnoDesktop extends Application {
     private List<String> searchDocChunks(String termo, String lang) {
         try {
             String url = apiBase() + "/docs/search?q=" + urlEnc(termo)
-                    + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + "&limit=40";
+                    + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang))
+                    + docContextParam() + "&limit=40";
             return extractJsonObjectArray(httpGet(url, true), "chunks");
         } catch (Exception e) {
             return new ArrayList<String>();
         }
+    }
+
+    /**
+     * T\u00f3picos detectados no projeto aberto (pom.xml, build.gradle, persistence.xml etc.).
+     * Permite que documenta\u00e7\u00e3o de Maven, Hibernate, GlassFish, seguran\u00e7a, CLI etc. seja
+     * ativada no tooltip/autocomplete mesmo quando o arquivo aberto \u00e9 um .java.
+     */
+    private String docProjectContext() {
+        String root = currentWorkspaceRoot;
+        if (root == null || root.trim().isEmpty()) return "";
+        if (root.equals(docContextRootCached)) return docContextCached;
+        java.util.Set<String> tags = new java.util.LinkedHashSet<String>();
+        try {
+            java.nio.file.Path dir = java.nio.file.Paths.get(root).toAbsolutePath().normalize();
+            if (java.nio.file.Files.isDirectory(dir)) {
+                java.util.Set<String> names = new java.util.LinkedHashSet<String>();
+                try (java.util.stream.Stream<java.nio.file.Path> s = java.nio.file.Files.list(dir)) {
+                    s.filter(java.nio.file.Files::isRegularFile)
+                            .forEach(p -> names.add(p.getFileName().toString().toLowerCase(Locale.ROOT)));
+                }
+                String marker = "";
+                for (String n : names) {
+                    if (n.equals("pom.xml")) { tags.add("maven"); tags.add("java"); marker = "pom.xml"; }
+                    else if (n.equals("build.gradle") || n.equals("build.gradle.kts")) { tags.add("gradle"); tags.add("java"); marker = n; }
+                    else if (n.equals("settings.gradle") || n.equals("settings.gradle.kts")) tags.add("gradle");
+                    else if (n.equals("glassfish-web.xml") || n.equals("sun-web.xml") || n.equals("domain.xml")) tags.add("glassfish");
+                    else if (n.equals("persistence.xml") || n.equals("hibernate.cfg.xml")) { tags.add("jpa"); tags.add("hibernate"); }
+                    else if (n.equals("application.properties") || n.equals("application.yml") || n.equals("application.yaml")) tags.add("spring");
+                    else if (n.equals("dockerfile") || n.equals("docker-compose.yml") || n.equals("docker-compose.yaml")) tags.add("docker");
+                    else if (n.equals("package.json")) { tags.add("node"); tags.add("npm"); }
+                    else if (n.equals("requirements.txt") || n.equals("pyproject.toml")) tags.add("python");
+                    else if (n.equals("go.mod")) tags.add("go");
+                    else if (n.equals("cargo.toml")) tags.add("rust");
+                }
+                if (!marker.isEmpty()) {
+                    String text = docReadHead(dir.resolve(marker), 64 * 1024).toLowerCase(Locale.ROOT);
+                    if (text.contains("hibernate")) tags.add("hibernate");
+                    if (text.contains("spring-boot") || text.contains("springframework")) tags.add("spring");
+                    if (text.contains("glassfish") || text.contains("payara")) tags.add("glassfish");
+                    if (text.contains("spring-security") || text.contains("security")) tags.add("seguranca");
+                    if (text.contains("junit") || text.contains("junit-jupiter")) tags.add("junit");
+                    if (text.contains("jakarta.servlet") || text.contains("javax.servlet")) tags.add("servlet");
+                    if (text.contains("microprofile") || text.contains("ejb")) tags.add("java-ee");
+                }
+            }
+        } catch (Exception ignored) { }
+        StringBuilder csv = new StringBuilder();
+        for (String t : tags) {
+            if (csv.length() > 0) csv.append(",");
+            csv.append(t);
+        }
+        docContextRootCached = root;
+        docContextCached = csv.toString();
+        return docContextCached;
+    }
+
+    private static String docReadHead(java.nio.file.Path file, int maxBytes) {
+        try {
+            byte[] all = java.nio.file.Files.readAllBytes(file);
+            int n = Math.min(all.length, maxBytes);
+            return new String(all, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) { return ""; }
+    }
+
+    private String docContextParam() {
+        String ctx = docProjectContext();
+        if (ctx.isEmpty()) return "";
+        try { return "&ctx=" + urlEnc(ctx); } catch (Exception e) { return ""; }
     }
 
     /**
@@ -1517,10 +1590,16 @@ public class NoturnoDesktop extends Application {
         return s;
     }
 
-    /** Mapeia a extensao do arquivo para o slug de linguagem das documentacoes. */
+    /** Mapeia a extensao/nome do arquivo para o escopo primario das documentacoes. */
     private static String docLangForPath(String path) {
         if (path == null) return "";
         String p = path.toLowerCase(Locale.ROOT);
+        String name = p.contains("/") ? p.substring(p.lastIndexOf('/') + 1) : p;
+        if (name.equals("pom.xml")) return "maven";
+        if (name.equals("build.gradle") || name.equals("build.gradle.kts")) return "gradle";
+        if (name.equals("persistence.xml") || name.equals("hibernate.cfg.xml")) return "hibernate";
+        if (name.equals("glassfish-web.xml") || name.equals("sun-web.xml") || name.equals("domain.xml")) return "glassfish";
+        if (name.equals("dockerfile") || name.startsWith("dockerfile.")) return "docker";
         if (p.endsWith(".java")) return "java";
         if (p.endsWith(".py")) return "python";
         if (p.endsWith(".js") || p.endsWith(".mjs") || p.endsWith(".cjs")) return "javascript";
@@ -1575,11 +1654,13 @@ public class NoturnoDesktop extends Application {
     private void requestKeywordDocs(final EditorWidget widget, final String keywords) {
         if (widget == null || keywords == null || keywords.trim().isEmpty()) return;
         final String lang = docLangForPath(widget.path);
-        if (lang.isEmpty()) return;
+        final String ctx = docProjectContext();
+        if (lang.isEmpty() && ctx.isEmpty()) return;
         final String csv = keywords.replace('|', ',');
         Task<String> t = new Task<String>() {
             @Override protected String call() throws Exception {
-                return httpGet(apiBase() + "/docs/keywords?lang=" + urlEnc(lang) + "&words=" + urlEnc(csv), true);
+                return httpGet(apiBase() + "/docs/keywords?lang=" + urlEnc(lang)
+                        + docContextParam() + "&words=" + urlEnc(csv), true);
             }
         };
         t.setOnSucceeded(e -> {
@@ -1602,7 +1683,7 @@ public class NoturnoDesktop extends Application {
         Task<String> t = new Task<String>() {
             @Override protected String call() throws Exception {
                 String url = apiBase() + "/docs/complete?prefix=" + urlEnc(pfx)
-                        + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + "&limit=12";
+                        + (lang.isEmpty() ? "" : "&lang=" + urlEnc(lang)) + docContextParam() + "&limit=12";
                 return httpGet(url, true);
             }
         };
@@ -2689,10 +2770,10 @@ public class NoturnoDesktop extends Application {
         // Sessao Documentacao: gerencia repositorios GitHub de documentacao tecnica (Markdown).
         Label docTitle = new Label("Documenta\u00e7\u00e3o");
         docTitle.getStyleClass().add("panel-title");
-        Label docSub = new Label("Reposit\u00f3rios GitHub com documenta\u00e7\u00e3o t\u00e9cnica (Markdown) usados por Tooltip, Autocomplete e pela IA.");
+        Label docSub = new Label("Fontes de documenta\u00e7\u00e3o t\u00e9cnica (Markdown): linguagens, frameworks, ferramentas, servidores, arquitetura, seguran\u00e7a e CLI.");
         docSub.getStyleClass().add("panel-sub");
         docSub.setWrapText(true);
-        Button docLangBtn = new Button("Linguagens");
+        Button docLangBtn = new Button("Documenta\u00e7\u00e3o");
         docLangBtn.getStyleClass().add("ghost-btn");
         docLangBtn.setOnAction(e -> openDocsManager());
         VBox docSection = new VBox(10, new Separator(), docTitle, docSub, new HBox(8, docLangBtn));
@@ -2721,44 +2802,82 @@ public class NoturnoDesktop extends Application {
 
     private static final class DocRepoUi {
         String id = "";
+        String title = "";
         String name = "";
         String url = "";
         String language = "";
+        String category = "";
+        String topics = "";
+        String version = "";
+        String storageKey = "";
         String lastSync = "";
         String status = "";
         String message = "";
         int fileCount = 0;
     }
 
+    /** Campos de uma linha do modal (URL + metadados expl\u00edcitos da fonte). */
+    private static final class DocInputRow {
+        final TextField url = new TextField();
+        final TextField title = new TextField();
+        final ComboBox<String> category = new ComboBox<String>();
+        final TextField topics = new TextField();
+        final TextField version = new TextField();
+        String id = "";
+        String language = "";
+        String storageKey = "";
+        boolean locked = false;
+    }
+
+    private static final List<String> DOC_CATEGORIES = java.util.Arrays.asList(
+            "linguagem", "framework", "ferramenta", "servidor",
+            "arquitetura", "seguranca", "cli", "referencia", "geral");
+
     private void openDocsManager() {
         final Stage modal = new Stage();
         modal.initOwner(primaryStage());
         modal.initModality(Modality.NONE);
         modal.setTitle("Gerenciar documenta\u00e7\u00f5es");
+        modal.setMinWidth(680);
+        modal.setMinHeight(520);
 
         Label title = new Label("Gerenciar documenta\u00e7\u00f5es");
         title.getStyleClass().add("panel-title");
-        HBox header = new HBox(10, title);
+        final Label count = new Label();
+        count.getStyleClass().add("doc-count");
+        HBox header = new HBox(10, title, count);
         header.setAlignment(Pos.CENTER_LEFT);
 
-        Label hint = new Label("Informe a URL de um reposit\u00f3rio GitHub com arquivos .md (ex.: https://github.com/usuario/documentacao-java). "
-                + "Salvar guarda as URLs; Sincronizar baixa/atualiza os arquivos Markdown.");
+        Label hint = new Label("Cole a URL de um reposit\u00f3rio GitHub com arquivos .md e informe nome, categoria e t\u00f3picos "
+                + "(ex.: java, maven, hibernate, glassfish, seguran\u00e7a, cli). "
+                + "Salvar guarda as fontes; Sincronizar baixa e indexa o conte\u00fado para Tooltip, Autocomplete e IA.");
         hint.getStyleClass().add("muted");
         hint.setWrapText(true);
 
         final VBox rows = new VBox(8);
-        Button addBtn = new Button("+");
-        addBtn.getStyleClass().add("ghost-btn");
-        addBtn.setTooltip(new Tooltip("Adicionar campo de URL"));
-        addBtn.setOnAction(e -> rows.getChildren().add(buildDocUrlRow(rows, "", false)));
-        HBox urlHeader = new HBox(8, new Label("URLs dos reposit\u00f3rios"), addBtn);
+        Button addBtn = new Button("+ Adicionar URL");
+        addBtn.getStyleClass().addAll("ghost-btn", "small-btn");
+        addBtn.setTooltip(new Tooltip("Adicionar um campo para nova URL"));
+        addBtn.setOnAction(e -> {
+            rows.getChildren().add(buildDocUrlRow(rows, null));
+            rows.requestFocus();
+        });
+        Label urlHeaderLabel = new Label("Adicionar reposit\u00f3rio");
+        urlHeaderLabel.getStyleClass().add("doc-section-title");
+        Region urlSpacer = new Region();
+        HBox.setHgrow(urlSpacer, Priority.ALWAYS);
+        HBox urlHeader = new HBox(8, urlHeaderLabel, urlSpacer, addBtn);
         urlHeader.setAlignment(Pos.CENTER_LEFT);
 
         final ListView<DocRepoUi> list = new ListView<DocRepoUi>();
         list.getStyleClass().add("doc-manager");
-        list.setPlaceholder(new Label("Nenhuma documenta\u00e7\u00e3o cadastrada."));
+        Label empty = new Label("Nenhuma documenta\u00e7\u00e3o importada ainda.\nAdicione uma URL acima e clique em Sincronizar.");
+        empty.getStyleClass().add("doc-empty");
+        empty.setTextAlignment(TextAlignment.CENTER);
+        list.setPlaceholder(empty);
         VBox.setVgrow(list, Priority.ALWAYS);
         list.setCellFactory(lv -> new ListCell<DocRepoUi>() {
+            private final Label dot = new Label("\u25cf");
             private final Label nome = new Label();
             private final Label lang = new Label();
             private final Label selo = new Label();
@@ -2768,8 +2887,9 @@ public class NoturnoDesktop extends Application {
             private final Button upd = new Button("Atualizar");
             private final Button del = new Button("Excluir");
             private final VBox info;
-            private final HBox card;
+            private final VBox card;
             {
+                dot.getStyleClass().add("doc-status-dot");
                 nome.getStyleClass().add("doc-card-name");
                 lang.getStyleClass().add("doc-pill");
                 selo.getStyleClass().add("doc-badge");
@@ -2781,29 +2901,32 @@ public class NoturnoDesktop extends Application {
 
                 Region espaco = new Region();
                 HBox.setHgrow(espaco, Priority.ALWAYS);
-                HBox titulo = new HBox(8, nome, lang, espaco, selo);
+                HBox titulo = new HBox(8, dot, nome, lang, espaco, selo);
                 titulo.setAlignment(Pos.CENTER_LEFT);
 
-                info = new VBox(4, titulo, url, meta, msg);
-                info.setMaxWidth(Double.MAX_VALUE);
-                HBox.setHgrow(info, Priority.ALWAYS);
-
                 upd.getStyleClass().addAll("ghost-btn", "small-btn");
+                upd.setTooltip(new Tooltip("Baixar novamente esta documenta\u00e7\u00e3o"));
                 upd.setOnAction(e -> {
                     DocRepoUi it = getItem();
-                    if (it != null && it.id != null && !it.id.isEmpty()) syncDocs(list, rows, it.id);
+                    if (it != null && it.id != null && !it.id.isEmpty())
+                        syncDocs(modal, list, rows, count, it.id);
                 });
-                del.getStyleClass().addAll("ghost-btn", "small-btn");
+                del.getStyleClass().addAll("ghost-btn", "small-btn", "doc-del-btn");
+                del.setTooltip(new Tooltip("Remover esta documenta\u00e7\u00e3o e os arquivos baixados"));
                 del.setOnAction(e -> {
                     DocRepoUi it = getItem();
-                    if (it != null) deleteDoc(list, rows, it);
+                    if (it != null) deleteDoc(modal, list, rows, count, it);
                 });
-                VBox acoes = new VBox(6, upd, del);
-                acoes.setAlignment(Pos.TOP_RIGHT);
+                Region rodapeEspaco = new Region();
+                HBox.setHgrow(rodapeEspaco, Priority.ALWAYS);
+                HBox rodape = new HBox(8, rodapeEspaco, upd, del);
+                rodape.setAlignment(Pos.CENTER_RIGHT);
 
-                card = new HBox(12, info, acoes);
+                info = new VBox(5, titulo, url, meta, msg, rodape);
+                info.setMaxWidth(Double.MAX_VALUE);
+                card = new VBox();
+                card.getChildren().add(info);
                 card.getStyleClass().add("doc-card");
-                card.setAlignment(Pos.TOP_LEFT);
                 card.setMaxWidth(Double.MAX_VALUE);
                 card.prefWidthProperty().bind(Bindings.createDoubleBinding(
                         () -> Math.max(240, lv.getWidth() - 46), lv.widthProperty()));
@@ -2814,18 +2937,30 @@ public class NoturnoDesktop extends Application {
                 if (empty || item == null) { setText(null); setGraphic(null); return; }
 
                 nome.setText(docRepoName(item));
-                boolean temLang = item.language != null && !item.language.isEmpty();
-                lang.setText(temLang ? item.language : "");
-                lang.setVisible(temLang);
-                lang.setManaged(temLang);
+                String cat = docCategoryLabel(item);
+                boolean temCat = !cat.isEmpty();
+                lang.setText(cat);
+                lang.setVisible(temCat);
+                lang.setManaged(temCat);
 
                 selo.setText(docStatusLabel(item.status));
                 selo.getStyleClass().removeAll("doc-badge-ok", "doc-badge-error", "doc-badge-warn", "doc-badge-idle");
                 selo.getStyleClass().add(docStatusStyle(item.status));
+                dot.getStyleClass().removeAll("doc-status-dot-ok", "doc-status-dot-error", "doc-status-dot-warn", "doc-status-dot-idle");
+                dot.getStyleClass().add(docStatusDotStyle(item.status));
 
                 url.setText(item.url == null ? "" : item.url);
-                meta.setText("\u00daltima sincroniza\u00e7\u00e3o: " + docWhen(item.lastSync)
-                        + "   \u2022   " + item.fileCount + " arquivo(s)");
+                StringBuilder metaTxt = new StringBuilder();
+                String topics = item.topics == null ? "" : item.topics.trim();
+                if (!topics.isEmpty()) metaTxt.append("Escopo: ").append(topics);
+                if (item.version != null && !item.version.trim().isEmpty()) {
+                    if (metaTxt.length() > 0) metaTxt.append("   \u2022   ");
+                    metaTxt.append("Vers\u00e3o ").append(item.version.trim());
+                }
+                if (metaTxt.length() > 0) metaTxt.append("\n");
+                metaTxt.append("\u00daltima sincroniza\u00e7\u00e3o: ").append(docWhen(item.lastSync))
+                        .append("   \u2022   ").append(item.fileCount).append(" arquivo(s)");
+                meta.setText(metaTxt.toString());
 
                 boolean mostrarMsg = item.message != null && !item.message.isEmpty()
                         && !"ok".equalsIgnoreCase(item.status);
@@ -2833,7 +2968,9 @@ public class NoturnoDesktop extends Application {
                 msg.setVisible(mostrarMsg);
                 msg.setManaged(mostrarMsg);
 
-                upd.setDisable(item.id == null || item.id.isEmpty());
+                boolean semId = item.id == null || item.id.isEmpty();
+                upd.setDisable(semId);
+                del.setDisable(semId);
                 setText(null);
                 setGraphic(card);
             }
@@ -2841,19 +2978,32 @@ public class NoturnoDesktop extends Application {
 
         Button saveBtn = new Button("Salvar");
         saveBtn.getStyleClass().add("ghost-btn");
-        saveBtn.setOnAction(e -> saveDocs(list, rows));
+        saveBtn.setTooltip(new Tooltip("Salvar as fontes e metadados informados sem baixar arquivos"));
+        saveBtn.setOnAction(e -> saveDocs(modal, list, rows, count));
         Button syncBtn = new Button("Sincronizar");
         syncBtn.getStyleClass().add("primary-cta");
-        syncBtn.setOnAction(e -> syncDocs(list, rows, null));
-        HBox actions = new HBox(8, saveBtn, syncBtn);
+        syncBtn.setTooltip(new Tooltip("Salvar fontes e baixar/indexar documenta\u00e7\u00e3o"));
+        syncBtn.setOnAction(e -> syncDocs(modal, list, rows, count, null));
+        Region actionSpacer = new Region();
+        HBox.setHgrow(actionSpacer, Priority.ALWAYS);
+        HBox actions = new HBox(8, actionSpacer, saveBtn, syncBtn);
+        actions.setAlignment(Pos.CENTER_RIGHT);
 
-        VBox root = new VBox(12, header, hint, urlHeader, rows, actions, new Separator(), list);
+        Label importedTitle = new Label("Fontes importadas");
+        importedTitle.getStyleClass().add("doc-section-title");
+
+        VBox root = new VBox(10,
+                header, hint,
+                new Separator(),
+                urlHeader, rows, actions,
+                new Separator(),
+                importedTitle, list);
         root.setPadding(new Insets(16));
         root.getStyleClass().add("side-panel");
 
-        loadDocs(list, rows);
+        loadDocs(modal, list, rows, count);
 
-        Scene scene = new Scene(root, 760, 640);
+        Scene scene = new Scene(root, 780, 660);
         try {
             java.net.URL css = getClass().getResource("/style.css");
             if (css != null) scene.getStylesheets().add(css.toExternalForm());
@@ -2863,62 +3013,132 @@ public class NoturnoDesktop extends Application {
     }
 
     /**
-     * Linha de URL do reposit\u00f3rio. Depois de importado ({@code locked}), a URL vira
-     * somente leitura: para remov\u00ea-la, use o bot\u00e3o Excluir do cart\u00e3o correspondente.
+     * Linha de cadastro de uma fonte: URL (travada ap\u00f3s importa\u00e7\u00e3o) + metadados
+     * expl\u00edcitos (nome, categoria, t\u00f3picos/escopo e vers\u00e3o), edit\u00e1veis tamb\u00e9m
+     * para fontes j\u00e1 importadas.
      */
-    private HBox buildDocUrlRow(final VBox rows, String url, boolean locked) {
-        final TextField tf = new TextField(url == null ? "" : url);
-        tf.setPromptText("https://github.com/usuario/documentacao-java");
-        tf.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(tf, Priority.ALWAYS);
-        if (locked) {
-            tf.setEditable(false);
-            tf.setTooltip(new Tooltip("URL importada: n\u00e3o pode ser editada. Use Excluir no cart\u00e3o para remover."));
+    private VBox buildDocUrlRow(final VBox rows, DocRepoUi repo) {
+        DocInputRow in = new DocInputRow();
+        in.locked = repo != null && repo.id != null && !repo.id.isEmpty();
+        in.id = repo == null ? "" : nz(repo.id);
+        in.language = repo == null ? "" : nz(repo.language);
+        in.storageKey = repo == null ? "" : nz(repo.storageKey);
+
+        in.url.setText(repo == null ? "" : nz(repo.url));
+        in.url.setPromptText("https://github.com/usuario/documentacao-java-8");
+        in.url.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(in.url, Priority.ALWAYS);
+        final HBox urlLine;
+        if (in.locked) {
+            in.url.setEditable(false);
+            in.url.getStyleClass().add("doc-url-locked-field");
+            in.url.setTooltip(new Tooltip("URL importada: n\u00e3o pode ser editada. Use Excluir no cart\u00e3o para remover."));
             Label selo = new Label("importado");
             selo.getStyleClass().add("doc-url-locked");
-            HBox row = new HBox(8, tf, selo);
-            row.setAlignment(Pos.CENTER_LEFT);
-            return row;
+            urlLine = new HBox(8, in.url, selo);
+            urlLine.setAlignment(Pos.CENTER_LEFT);
+            urlLine.getStyleClass().add("doc-url-line");
+        } else {
+            Button rm = new Button("\u00d7");
+            rm.getStyleClass().addAll("ghost-btn", "small-btn");
+            rm.setTooltip(new Tooltip("Remover esta linha"));
+            rm.setOnAction(e -> rows.getChildren().remove(in.url.getParent().getParent()));
+            urlLine = new HBox(8, in.url, rm);
+            urlLine.setAlignment(Pos.CENTER_LEFT);
+            urlLine.getStyleClass().add("doc-url-line");
         }
-        Button rm = new Button("\u00d7");
-        rm.getStyleClass().add("ghost-btn");
-        rm.setOnAction(e -> rows.getChildren().remove(tf.getParent()));
-        HBox row = new HBox(8, tf, rm);
-        row.setAlignment(Pos.CENTER_LEFT);
+
+        in.title.setText(repo == null ? "" : nz(repo.title));
+        in.title.setPromptText("Nome da fonte (ex.: Documenta\u00e7\u00e3o Java 8)");
+        HBox.setHgrow(in.title, Priority.ALWAYS);
+        in.title.setMaxWidth(Double.MAX_VALUE);
+
+        in.category.getItems().setAll(DOC_CATEGORIES);
+        in.category.setEditable(true);
+        in.category.setValue(repo == null || nz(repo.category).isEmpty()
+                ? "linguagem" : nz(repo.category));
+        in.category.setTooltip(new Tooltip("Tipo da documenta\u00e7\u00e3o"));
+
+        in.topics.setText(repo == null ? "" : nz(repo.topics));
+        in.topics.setPromptText("T\u00f3picos/escopo (ex.: java, maven, hibernate)");
+        HBox.setHgrow(in.topics, Priority.ALWAYS);
+        in.topics.setMaxWidth(Double.MAX_VALUE);
+        in.topics.setTooltip(new Tooltip("Palavras-chave que ativam esta fonte no Tooltip, Autocomplete e IA"));
+
+        in.version.setText(repo == null ? "" : nz(repo.version));
+        in.version.setPromptText("Vers\u00e3o");
+        in.version.setPrefWidth(84);
+
+        HBox metaLine = new HBox(8, in.title, in.category, in.topics, in.version);
+        metaLine.setAlignment(Pos.CENTER_LEFT);
+        metaLine.getStyleClass().add("doc-meta-line");
+
+        VBox row = new VBox(6);
+        row.getStyleClass().add(in.locked ? "doc-input-row" : "doc-input-row-new");
+        row.setUserData(in);
+        row.getChildren().addAll(urlLine, metaLine);
         return row;
     }
 
-    private static List<String> collectDocUrls(VBox rows) {
-        List<String> urls = new ArrayList<String>();
+    private static List<DocRepoUi> collectDocInputs(VBox rows) {
+        List<DocRepoUi> out = new ArrayList<DocRepoUi>();
         for (Node n : rows.getChildren()) {
-            if (n instanceof HBox) {
-                for (Node c : ((HBox) n).getChildren()) {
-                    if (c instanceof TextField) {
-                        String v = ((TextField) c).getText();
-                        if (v != null && !v.trim().isEmpty()) urls.add(v.trim());
-                        break;
-                    }
-                }
-            }
+            if (!(n.getUserData() instanceof DocInputRow)) continue;
+            DocInputRow in = (DocInputRow) n.getUserData();
+            String url = in.url.getText() == null ? "" : in.url.getText().trim();
+            if (url.isEmpty()) continue;
+            DocRepoUi r = new DocRepoUi();
+            r.id = in.id;
+            r.language = in.language;
+            r.storageKey = in.storageKey;
+            r.url = url;
+            r.title = in.title.getText() == null ? "" : in.title.getText().trim();
+            r.name = r.title;
+            r.category = in.category.getEditor() != null
+                    ? in.category.getEditor().getText().trim()
+                    : (in.category.getValue() == null ? "" : in.category.getValue().trim());
+            r.topics = in.topics.getText() == null ? "" : in.topics.getText().trim();
+            r.version = in.version.getText() == null ? "" : in.version.getText().trim();
+            out.add(r);
         }
-        return urls;
+        return out;
     }
 
+    /** Recarrega as linhas sem perder fontes novas que o usu\u00e1rio ainda n\u00e3o salvou. */
     private void fillDocRows(VBox rows, List<DocRepoUi> repos) {
+        List<DocRepoUi> pendentes = new ArrayList<DocRepoUi>();
+        for (Node n : rows.getChildren()) {
+            if (!(n.getUserData() instanceof DocInputRow)) continue;
+            DocInputRow in = (DocInputRow) n.getUserData();
+            if (in.locked) continue;
+            DocRepoUi r = new DocRepoUi();
+            r.url = in.url.getText() == null ? "" : in.url.getText().trim();
+            if (r.url.isEmpty()) continue;
+            r.title = in.title.getText() == null ? "" : in.title.getText().trim();
+            r.category = in.category.getEditor() != null
+                    ? in.category.getEditor().getText().trim()
+                    : (in.category.getValue() == null ? "" : in.category.getValue().trim());
+            r.topics = in.topics.getText() == null ? "" : in.topics.getText().trim();
+            r.version = in.version.getText() == null ? "" : in.version.getText().trim();
+            pendentes.add(r);
+        }
         rows.getChildren().clear();
-        boolean any = false;
+        List<String> importadas = new ArrayList<String>();
         if (repos != null) {
             for (DocRepoUi r : repos) {
                 if (r.url != null && !r.url.trim().isEmpty()) {
-                    rows.getChildren().add(buildDocUrlRow(rows, r.url, true));
-                    any = true;
+                    rows.getChildren().add(buildDocUrlRow(rows, r));
+                    importadas.add(r.url.trim());
                 }
             }
         }
-        if (!any) rows.getChildren().add(buildDocUrlRow(rows, "", false));
+        for (DocRepoUi p : pendentes) {
+            if (!importadas.contains(p.url)) rows.getChildren().add(buildDocUrlRow(rows, p));
+        }
+        rows.getChildren().add(buildDocUrlRow(rows, null));
     }
 
-    private void loadDocs(final ListView<DocRepoUi> list, final VBox rows) {
+    private void loadDocs(final Stage owner, final ListView<DocRepoUi> list, final VBox rows, final Label count) {
         runAsync(null, new Task<String>() {
             @Override protected String call() throws Exception {
                 return httpGet(apiBase() + "/docs/repos", true);
@@ -2927,24 +3147,26 @@ public class NoturnoDesktop extends Application {
             List<DocRepoUi> repos = parseDocRepos(result);
             list.getItems().setAll(repos);
             fillDocRows(rows, repos);
+            int n = repos.size();
+            count.setText(n + (n == 1 ? " fonte" : " fontes"));
         }, err -> status("Falha ao carregar documenta\u00e7\u00f5es: " + err.getMessage()));
     }
 
-    private void saveDocs(final ListView<DocRepoUi> list, final VBox rows) {
-        final List<String> urls = collectDocUrls(rows);
+    private void saveDocs(final Stage owner, final ListView<DocRepoUi> list, final VBox rows, final Label count) {
+        final List<DocRepoUi> fontes = collectDocInputs(rows);
         runAsync("Salvando documenta\u00e7\u00f5es...", new Task<String>() {
             @Override protected String call() throws Exception {
-                return httpSend(apiBase() + "/docs/repos/save", "POST", docUrlsJson(urls), true);
+                return httpSend(apiBase() + "/docs/repos/save", "POST", docSourcesJson(fontes), true);
             }
-        }, result -> { status("Documenta\u00e7\u00f5es salvas"); loadDocs(list, rows); },
-           err -> showError("Documenta\u00e7\u00e3o", err.getMessage()));
+        }, result -> { status("Documenta\u00e7\u00f5es salvas"); loadDocs(owner, list, rows, count); },
+           err -> showError(owner, "Documenta\u00e7\u00e3o", err.getMessage()));
     }
 
-    private void syncDocs(final ListView<DocRepoUi> list, final VBox rows, final String id) {
-        final List<String> urls = collectDocUrls(rows);
+    private void syncDocs(final Stage owner, final ListView<DocRepoUi> list, final VBox rows, final Label count, final String id) {
+        final List<DocRepoUi> fontes = collectDocInputs(rows);
         runAsync("Sincronizando documenta\u00e7\u00e3o...", new Task<String>() {
             @Override protected String call() throws Exception {
-                httpSend(apiBase() + "/docs/repos/save", "POST", docUrlsJson(urls), true);
+                httpSend(apiBase() + "/docs/repos/save", "POST", docSourcesJson(fontes), true);
                 String body = (id == null || id.isEmpty()) ? "{}" : "{\"id\":" + jsonQuote(id) + "}";
                 return httpSend(apiBase() + "/docs/sync", "POST", body, true);
             }
@@ -2952,32 +3174,56 @@ public class NoturnoDesktop extends Application {
             String e = extractJsonString(result, "error");
             if (e != null && !e.isEmpty() && !"null".equals(e)) status("Sincroniza\u00e7\u00e3o: " + e);
             else status("Documenta\u00e7\u00e3o sincronizada");
-            loadDocs(list, rows);
-        }, err -> showError("Sincroniza\u00e7\u00e3o", err.getMessage()));
+            loadDocs(owner, list, rows, count);
+        }, err -> showError(owner, "Sincroniza\u00e7\u00e3o", err.getMessage()));
     }
 
-    private void deleteDoc(final ListView<DocRepoUi> list, final VBox rows, final DocRepoUi repo) {
-        String label = (repo.name == null || repo.name.isEmpty()) ? repo.language : repo.name;
+    private void deleteDoc(final Stage owner, final ListView<DocRepoUi> list, final VBox rows, final Label count, final DocRepoUi repo) {
+        if (repo == null || repo.id == null || repo.id.isEmpty()) return;
+        String nome = docRepoName(repo);
+        ButtonType btExcluir = new ButtonType("Excluir", ButtonBar.ButtonData.OK_DONE);
+        ButtonType btCancelar = new ButtonType("Cancelar", ButtonBar.ButtonData.CANCEL_CLOSE);
         Alert a = new Alert(Alert.AlertType.CONFIRMATION,
-                "Excluir a documenta\u00e7\u00e3o '" + label + "'?\n\nOK remove tamb\u00e9m os arquivos baixados localmente.",
-                ButtonType.OK, ButtonType.CANCEL);
-        a.setHeaderText("Excluir documenta\u00e7\u00e3o");
+                "Remover \"" + nome + "\" e apagar os arquivos baixados localmente?\n\n"
+                        + "A documenta\u00e7\u00e3o deixar\u00e1 de aparecer no Tooltip, Autocomplete e nas respostas da IA.",
+                btExcluir, btCancelar);
+        a.initOwner(owner);
+        a.setTitle("Excluir documenta\u00e7\u00e3o");
+        a.setHeaderText("Excluir " + nome + "?");
         Optional<ButtonType> r = a.showAndWait();
-        if (!r.isPresent() || r.get() != ButtonType.OK) return;
+        if (!r.isPresent() || r.get() != btExcluir) return;
+        final String id = repo.id;
         runAsync("Removendo documenta\u00e7\u00e3o...", new Task<String>() {
             @Override protected String call() throws Exception {
-                return httpSend(apiBase() + "/docs/repos/" + urlEnc(repo.id) + "?files=true", "DELETE", "", true);
+                // id e "owner/repo": vai na query, nunca no path (%2F e rejeitado pelo Tomcat).
+                return httpSend(apiBase() + "/docs/repos?id=" + urlEnc(id) + "&files=true", "DELETE", "", true);
             }
-        }, result -> { status("Documenta\u00e7\u00e3o removida"); loadDocs(list, rows); },
-           err -> showError("Remo\u00e7\u00e3o", err.getMessage()));
+        }, result -> {
+            String e = extractJsonString(result, "error");
+            if (e != null && !e.isEmpty() && !"null".equals(e)) {
+                showError(owner, "Remo\u00e7\u00e3o", e);
+                return;
+            }
+            status("Documenta\u00e7\u00e3o removida: " + nome);
+            loadDocs(owner, list, rows, count);
+        }, err -> showError(owner, "Remo\u00e7\u00e3o", err.getMessage()));
     }
 
-    private static String docUrlsJson(List<String> urls) {
+    private static String docSourcesJson(List<DocRepoUi> fontes) {
         StringBuilder json = new StringBuilder("{\"repos\":[");
-        if (urls != null) {
-            for (int i = 0; i < urls.size(); i++) {
+        if (fontes != null) {
+            for (int i = 0; i < fontes.size(); i++) {
                 if (i > 0) json.append(",");
-                json.append("{\"url\":").append(jsonQuote(urls.get(i))).append("}");
+                DocRepoUi r = fontes.get(i);
+                json.append("{\"url\":").append(jsonQuote(r.url))
+                        .append(",\"title\":").append(jsonQuote(nz(r.title)))
+                        .append(",\"name\":").append(jsonQuote(nz(r.name)))
+                        .append(",\"language\":").append(jsonQuote(nz(r.language)))
+                        .append(",\"category\":").append(jsonQuote(nz(r.category)))
+                        .append(",\"topics\":").append(jsonQuote(nz(r.topics)))
+                        .append(",\"version\":").append(jsonQuote(nz(r.version)))
+                        .append(",\"storageKey\":").append(jsonQuote(nz(r.storageKey)))
+                        .append("}");
             }
         }
         json.append("]}");
@@ -2985,9 +3231,18 @@ public class NoturnoDesktop extends Application {
     }
 
     private static String docRepoName(DocRepoUi o) {
+        if (o.title != null && !o.title.isEmpty()) return o.title;
         if (o.name != null && !o.name.isEmpty()) return o.name;
         if (o.language != null && !o.language.isEmpty()) return o.language;
         return (o.id == null || o.id.isEmpty()) ? "documenta\u00e7\u00e3o" : o.id;
+    }
+
+    private static String docCategoryLabel(DocRepoUi o) {
+        String cat = o.category == null ? "" : o.category.trim();
+        if (cat.isEmpty()) cat = o.language == null ? "" : o.language.trim();
+        if (cat.isEmpty()) return "";
+        if ("linguagem".equalsIgnoreCase(cat)) return "linguagem";
+        return cat.replace('_', ' ');
     }
 
     private static String docStatusLabel(String status) {
@@ -3004,6 +3259,14 @@ public class NoturnoDesktop extends Application {
         if ("error".equals(s)) return "doc-badge-error";
         if ("syncing".equals(s)) return "doc-badge-warn";
         return "doc-badge-idle";
+    }
+
+    private static String docStatusDotStyle(String status) {
+        String s = status == null ? "" : status.toLowerCase(Locale.ROOT);
+        if ("ok".equals(s)) return "doc-status-dot-ok";
+        if ("error".equals(s)) return "doc-status-dot-error";
+        if ("syncing".equals(s)) return "doc-status-dot-warn";
+        return "doc-status-dot-idle";
     }
 
     /** "2026-12-21T21:26:58.155-04:00" -> "2026-12-21 21:26". */
@@ -3024,9 +3287,23 @@ public class NoturnoDesktop extends Application {
             if (url == null || url.isEmpty()) continue;
             DocRepoUi r = new DocRepoUi();
             r.id = nz(extractJsonString(o, "id"));
+            r.title = nz(extractJsonString(o, "title"));
             r.name = nz(extractJsonString(o, "name"));
+            if (r.title.isEmpty()) r.title = r.name;
             r.url = url;
             r.language = nz(extractJsonString(o, "language"));
+            r.category = nz(extractJsonString(o, "category"));
+            List<String> topicList = extractJsonStringArray(o, "topics");
+            StringBuilder topics = new StringBuilder();
+            if (topicList != null) {
+                for (String t : topicList) {
+                    if (topics.length() > 0) topics.append(", ");
+                    topics.append(t);
+                }
+            }
+            r.topics = topics.toString();
+            r.version = nz(extractJsonString(o, "version"));
+            r.storageKey = nz(extractJsonString(o, "storageKey"));
             r.lastSync = nz(extractJsonString(o, "lastSync"));
             r.status = nz(extractJsonString(o, "status"));
             r.message = nz(extractJsonString(o, "message"));
@@ -6282,12 +6559,15 @@ public class NoturnoDesktop extends Application {
         conn.setRequestMethod(method);
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(120000);
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+        conn.setRequestProperty("Accept", "application/json");
         if (auth) conn.setRequestProperty("X-API-KEY", apiKey());
-        byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
-        OutputStream os = conn.getOutputStream();
-        try { os.write(bytes); } finally { os.close(); }
+        if (jsonBody != null && !jsonBody.isEmpty()) {
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
+            OutputStream os = conn.getOutputStream();
+            try { os.write(bytes); } finally { os.close(); }
+        }
         return readResponse(conn);
     }
 
@@ -6500,7 +6780,7 @@ public class NoturnoDesktop extends Application {
     private static List<String> extractJsonStringArray(String json, String key) {
         List<String> result = new ArrayList<String>();
         if (json == null) return result;
-        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\\[(.*)\\]", Pattern.DOTALL);
+        Pattern p = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\\[([^\\]]*)\\]", Pattern.DOTALL);
         Matcher m = p.matcher(json);
         if (!m.find()) return result;
         String inner = m.group(1);
@@ -8450,8 +8730,14 @@ public class NoturnoDesktop extends Application {
 
     private void copyCurrentPath() { String p = getCurrentPath(); if (p != null) { copyToClipboard(p); status("Caminho copiado: " + p); } }
 
-    private void showError(String title, String msg) {
-        Alert a = new Alert(Alert.AlertType.ERROR, msg, ButtonType.OK); a.setHeaderText(title); a.showAndWait(); log("[erro] " + title + ": " + msg);
+    private void showError(String title, String msg) { showError(null, title, msg); }
+
+    private void showError(Window owner, String title, String msg) {
+        Alert a = new Alert(Alert.AlertType.ERROR, msg, ButtonType.OK);
+        if (owner != null) a.initOwner(owner);
+        a.setHeaderText(title);
+        a.showAndWait();
+        log("[erro] " + title + ": " + msg);
     }
     private void showInfo(String msg) { Alert a = new Alert(Alert.AlertType.INFORMATION, msg, ButtonType.OK); a.setHeaderText(null); a.showAndWait(); }
 

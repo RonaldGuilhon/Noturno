@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -35,7 +36,7 @@ public class DocumentationIndex {
     private static final int MAX_CHUNK_CHARS = 1800;
     private static final int MAX_TERMS_PER_LANG = 4000;
     /** Incrementar quando o algoritmo de indexacao mudar: forca reconstrucao automatica do indice. */
-    private static final int INDEX_VERSION = 2;
+    private static final int INDEX_VERSION = 3;
     private static final Pattern HEADING = Pattern.compile("^\\s{0,3}(#{1,6})\\s+(.*)$");
     private static final Pattern FENCE = Pattern.compile("^\\s*(```|~~~).*$");
     private static final Pattern INLINE_CODE = Pattern.compile("`([A-Za-z_][A-Za-z0-9_.]{1,})`");
@@ -52,14 +53,25 @@ public class DocumentationIndex {
             "que","para","como","com","uma","dos","das","por","mais","este","esta","isso","sao","nao",
             "seu","sua","pode","ser","tem","aos","pelo","pela","exemplo","tambem","quando","onde",
             "usar","using","use","example","file","arquivo","code","codigo","value","valor",
-            "java","jdk","jvm","jre","ide","cli","api","json","xml","yaml","http","https","html",
+            "java","jdk","jvm","jre","ide","json","xml","yaml","http","https","html",
             "css","sql","utf","lts","vm","os","io","url","uri"));
+
+    /** Metadados de uma fonte indexada, usados para decidir quando ela e relevante. */
+    public static class ScopeMeta {
+        public String repoId;
+        public String title;
+        public String language;
+        public String category;
+        public String version;
+        public List<String> topics = new ArrayList<String>();
+    }
 
     /** Estrutura persistida em index.json. */
     public static class IndexData {
         public int version = INDEX_VERSION;
         public Map<String, List<DocChunk>> chunks = new LinkedHashMap<String, List<DocChunk>>();
         public Map<String, List<String>> terms = new LinkedHashMap<String, List<String>>();
+        public Map<String, ScopeMeta> meta = new LinkedHashMap<String, ScopeMeta>();
         public String builtAt;
     }
 
@@ -82,18 +94,20 @@ public class DocumentationIndex {
         return data;
     }
 
-    /** (Re)constroi o indice a partir dos repositorios cadastrados. */
+    /** (Re)constroi o indice a partir das fontes cadastradas, com metadados de escopo. */
     public synchronized IndexData rebuild(List<DocRepo> repos) {
         IndexData fresh = new IndexData();
         if (repos != null) {
             for (DocRepo repo : repos) {
-                if (repo == null || repo.language == null || repo.language.trim().isEmpty()) continue;
-                String lang = DocumentationStore.sanitizeSlug(repo.language);
-                Path dir = store.languageDir(lang);
+                if (repo == null) continue;
+                String key = repo.scopeKey();
+                if (key.isEmpty()) continue;
+                Path dir = store.repoDir(repo);
                 if (!Files.isDirectory(dir)) continue;
-                List<DocChunk> chunks = indexDir(lang, dir);
-                fresh.chunks.put(lang, chunks);
-                fresh.terms.put(lang, collectTerms(chunks));
+                List<DocChunk> chunks = indexDir(key, dir);
+                fresh.chunks.put(key, chunks);
+                fresh.terms.put(key, collectTerms(chunks));
+                fresh.meta.put(key, metaOf(repo));
             }
         }
         fresh.builtAt = java.time.OffsetDateTime.now().toString();
@@ -102,23 +116,46 @@ public class DocumentationIndex {
         return fresh;
     }
 
-    /** (Re)constroi apenas uma linguagem, preservando as demais. */
-    public synchronized void rebuildLanguage(String language) {
+    /** (Re)constroi apenas uma fonte, preservando as demais. */
+    public synchronized void rebuildRepo(DocRepo repo) {
+        if (repo == null) return;
         IndexData current = data();
-        String lang = DocumentationStore.sanitizeSlug(language);
-        Path dir = store.languageDir(lang);
-        List<DocChunk> chunks = Files.isDirectory(dir) ? indexDir(lang, dir) : new ArrayList<DocChunk>();
-        current.chunks.put(lang, chunks);
-        current.terms.put(lang, collectTerms(chunks));
+        String key = repo.scopeKey();
+        if (key.isEmpty()) return;
+        Path dir = store.repoDir(repo);
+        List<DocChunk> chunks = Files.isDirectory(dir) ? indexDir(key, dir) : new ArrayList<DocChunk>();
+        current.chunks.put(key, chunks);
+        current.terms.put(key, collectTerms(chunks));
+        current.meta.put(key, metaOf(repo));
         current.builtAt = java.time.OffsetDateTime.now().toString();
         store.writeIndex(current);
     }
 
+    public synchronized void removeRepo(DocRepo repo) {
+        if (repo == null) return;
+        removeLanguage(repo.scopeKey());
+    }
+
+    /** Metodo legado: remove um slug diretamente do indice. */
     public synchronized void removeLanguage(String language) {
         IndexData current = data();
-        String lang = DocumentationStore.sanitizeSlug(language);
-        current.chunks.remove(lang);
-        current.terms.remove(lang);
+        String key = DocumentationStore.sanitizeSlug(language);
+        current.chunks.remove(key);
+        current.terms.remove(key);
+        current.meta.remove(key);
+        store.writeIndex(current);
+    }
+
+    /** Metodo legado: reindexa um slug diretamente (sem metadados de fonte). */
+    public synchronized void rebuildLanguage(String language) {
+        IndexData current = data();
+        String key = DocumentationStore.sanitizeSlug(language);
+        Path dir = store.languageDir(key);
+        List<DocChunk> chunks = Files.isDirectory(dir) ? indexDir(key, dir) : new ArrayList<DocChunk>();
+        current.chunks.put(key, chunks);
+        current.terms.put(key, collectTerms(chunks));
+        current.meta.put(key, legacyMeta(key));
+        current.builtAt = java.time.OffsetDateTime.now().toString();
         store.writeIndex(current);
     }
 
@@ -126,21 +163,21 @@ public class DocumentationIndex {
         return data().chunks.containsKey(DocumentationStore.sanitizeSlug(language));
     }
 
-    /** Trechos relevantes para uma consulta, opcionalmente restrito a uma linguagem. */
-    public List<DocChunk> search(String query, String language, int limit) {
+    /** Busca com linguagem do arquivo e topicos detectados no projeto. */
+    public List<DocChunk> search(String query, String language, Collection<String> contextTags, int limit) {
         IndexData d = data();
         if (query == null || query.trim().isEmpty() || limit <= 0) return new ArrayList<DocChunk>();
         Set<String> tokens = tokenize(query);
         if (tokens.isEmpty()) return new ArrayList<DocChunk>();
 
-        List<String> langs = languageFamily(language, d.chunks.keySet());
-
+        Map<String, Double> active = activeScopes(language, contextTags, d.chunks.keySet(), d.meta);
         List<Scored> scored = new ArrayList<Scored>();
-        for (String lang : langs) {
-            List<DocChunk> chunks = d.chunks.get(lang);
+        for (Map.Entry<String, Double> e : active.entrySet()) {
+            List<DocChunk> chunks = d.chunks.get(e.getKey());
             if (chunks == null) continue;
+            double weight = e.getValue();
             for (DocChunk c : chunks) {
-                double score = scoreChunk(c, tokens);
+                double score = scoreChunk(c, tokens) * weight;
                 if (score > 0) scored.add(new Scored(score, c));
             }
         }
@@ -152,35 +189,89 @@ public class DocumentationIndex {
         return out;
     }
 
+    /** Busca legada (somente linguagem). */
+    public List<DocChunk> search(String query, String language, int limit) {
+        return search(query, language, null, limit);
+    }
+
     /**
-     * Slugs de documentacao que atendem a uma linguagem: o slug exato e variantes com
-     * sufixo separado (java -> java-8, java_17, java.docs). O separador e obrigatorio
-     * para que "java" nunca traga "javascript". Sem linguagem, usa tudo que esta indexado.
+     * Escopos ativos e seus pesos. O peso prioriza a linguagem do arquivo (1.0),
+     * depois topicos detectados no projeto (0.9) e por fim fontes gerais (0.55).
+     * O separador e obrigatorio para que "java" nunca traga "javascript".
      */
-    private static List<String> languageFamily(String language, Set<String> available) {
-        List<String> out = new ArrayList<String>();
+    private static Map<String, Double> activeScopes(String language, Collection<String> contextTags,
+                                                    Set<String> available, Map<String, ScopeMeta> meta) {
+        Map<String, Double> out = new LinkedHashMap<String, Double>();
         if (available == null) return out;
-        if (language == null || language.trim().isEmpty()) {
-            out.addAll(available);
-            return out;
-        }
         String base = DocumentationStore.sanitizeSlug(language);
-        for (String slug : available) {
-            if (slug == null) continue;
-            if (slug.equals(base) || slug.startsWith(base + "-")
-                    || slug.startsWith(base + "_") || slug.startsWith(base + ".")) {
-                out.add(slug);
+        Set<String> ctx = new LinkedHashSet<String>();
+        if (contextTags != null) {
+            for (String t : contextTags) {
+                String s = DocumentationStore.sanitizeSlug(t);
+                if (!s.isEmpty()) ctx.add(s);
+            }
+        }
+        for (String key : available) {
+            ScopeMeta m = meta == null ? null : meta.get(key);
+            Set<String> tags = tagsOf(key, m);
+            if (base.isEmpty() && ctx.isEmpty()) {
+                out.put(key, 1.0);
+                continue;
+            }
+            double weight = 0;
+            if (!base.isEmpty()) {
+                for (String tag : tags) {
+                    if (slugMatches(base, tag)) { weight = 1.0; break; }
+                }
+            }
+            if (weight < 0.9) {
+                for (String c : ctx) {
+                    for (String tag : tags) {
+                        if (slugMatches(c, tag)) { weight = Math.max(weight, 0.9); break; }
+                    }
+                }
+            }
+            if (weight == 0 && (tags.contains("geral") || tags.contains("referencia"))) {
+                weight = 0.55;
+            }
+            if (weight > 0) out.put(key, weight);
+        }
+        return out;
+    }
+
+    private static Set<String> tagsOf(String key, ScopeMeta m) {
+        Set<String> out = new LinkedHashSet<String>();
+        if (key != null && !key.isEmpty()) out.add(key);
+        if (m != null) {
+            String s = DocumentationStore.sanitizeSlug(m.language);
+            if (!s.isEmpty()) out.add(s);
+            s = DocumentationStore.sanitizeSlug(m.category);
+            if (!s.isEmpty()) out.add(s);
+            s = DocumentationStore.sanitizeSlug(m.title);
+            if (!s.isEmpty()) out.add(s);
+            if (m.topics != null) {
+                for (String t : m.topics) {
+                    s = DocumentationStore.sanitizeSlug(t);
+                    if (!s.isEmpty()) out.add(s);
+                }
             }
         }
         return out;
     }
 
-    /** Vocabulario (palavras em minusculo) presente na documentacao de uma linguagem. */
-    public Set<String> vocabulary(String language) {
+    private static boolean slugMatches(String query, String tag) {
+        if (query == null || tag == null) return false;
+        if (query.equals(tag)) return true;
+        return tag.startsWith(query + "-") || tag.startsWith(query + "_") || tag.startsWith(query + ".")
+                || query.startsWith(tag + "-") || query.startsWith(tag + "_") || query.startsWith(tag + ".");
+    }
+
+    /** Vocabulario (palavras em minusculo) dos escopos ativos. */
+    public Set<String> vocabulary(String language, Collection<String> contextTags) {
         IndexData d = data();
         Set<String> out = new HashSet<String>();
-        for (String lang : languageFamily(language, d.chunks.keySet())) {
-            List<DocChunk> chunks = d.chunks.get(lang);
+        for (String key : activeScopes(language, contextTags, d.chunks.keySet(), d.meta).keySet()) {
+            List<DocChunk> chunks = d.chunks.get(key);
             if (chunks == null) continue;
             for (DocChunk c : chunks) {
                 String text = ((c.heading == null ? "" : c.heading) + " " + (c.text == null ? "" : c.text))
@@ -192,12 +283,16 @@ public class DocumentationIndex {
         return out;
     }
 
+    public Set<String> vocabulary(String language) {
+        return vocabulary(language, null);
+    }
+
     /** Sugestoes de simbolos/termos para autocomplete por prefixo. */
-    public List<String> complete(String prefix, String language, int limit) {
+    public List<String> complete(String prefix, String language, Collection<String> contextTags, int limit) {
         IndexData d = data();
         if (prefix == null || prefix.length() < 2 || limit <= 0) return new ArrayList<String>();
         String p = prefix.toLowerCase(Locale.ROOT);
-        List<String> langs = languageFamily(language, d.terms.keySet());
+        Set<String> langs = activeScopes(language, contextTags, d.terms.keySet(), d.meta).keySet();
         LinkedHashSet<String> out = new LinkedHashSet<String>();
         for (String lang : langs) {
             List<String> terms = d.terms.get(lang);
@@ -210,6 +305,28 @@ public class DocumentationIndex {
             }
         }
         return new ArrayList<String>(out);
+    }
+
+    public List<String> complete(String prefix, String language, int limit) {
+        return complete(prefix, language, null, limit);
+    }
+
+    private static ScopeMeta metaOf(DocRepo repo) {
+        ScopeMeta m = new ScopeMeta();
+        m.repoId = repo.id;
+        m.title = repo.displayTitle();
+        m.language = DocumentationStore.sanitizeSlug(repo.language);
+        m.category = DocumentationStore.sanitizeSlug(repo.category);
+        m.version = repo.version == null ? "" : repo.version.trim();
+        m.topics = DocRepo.cleanTopics(repo.topics);
+        return m;
+    }
+
+    private static ScopeMeta legacyMeta(String key) {
+        ScopeMeta m = new ScopeMeta();
+        m.title = key;
+        m.language = key;
+        return m;
     }
 
     private double scoreChunk(DocChunk c, Set<String> tokens) {

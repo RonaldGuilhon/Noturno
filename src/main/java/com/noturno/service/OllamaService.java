@@ -1117,7 +1117,8 @@ public class OllamaService {
         // Documentacao tecnica externa cadastrada na IDE: trechos relevantes como contexto.
         if (documentationService != null) {
             try {
-                String docs = documentationService.buildContextBlock(request.getCurrentPath(), request.getPrompt());
+                String docs = documentationService.buildContextBlock(
+                        request.getWorkspaceRoot(), request.getCurrentPath(), request.getPrompt());
                 if (docs != null && !docs.trim().isEmpty()) {
                     system = system + "\n\n" + docs;
                 }

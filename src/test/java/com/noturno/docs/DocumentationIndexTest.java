@@ -152,4 +152,38 @@ class DocumentationIndexTest {
         assertFalse(index.hasLanguage("java"));
         assertTrue(index.search("HashMap", "java", 3).isEmpty());
     }
+
+    @Test
+    void shouldActivateSourcesByProjectTopics() throws Exception {
+        DocumentationStore store = newStore();
+        writeMd(store.languageDir("java"), "java.md",
+                "# Java\n\n## HashMap\n\nHashMap da linguagem Java.\n");
+        writeMd(store.languageDir("hibernate"), "hibernate.md",
+                "# Hibernate\n\n## Session\n\nSession do Hibernate para persistencia.\n");
+        writeMd(store.languageDir("seguranca"), "seguranca.md",
+                "# Seguranca\n\n## Session\n\nSession de autenticacao segura.\n");
+
+        DocRepo java = new DocRepo("user/java", "java", "https://github.com/user/java", "java");
+        DocRepo hibernate = new DocRepo("user/hibernate", "Guia Hibernate",
+                "https://github.com/user/hibernate", "hibernate");
+        hibernate.title = "Guia Hibernate";
+        hibernate.category = "framework";
+        hibernate.topics = DocRepo.parseTopics("hibernate,jpa");
+        DocRepo security = new DocRepo("user/seguranca", "Seguranca",
+                "https://github.com/user/seguranca", "seguranca");
+        security.category = "seguranca";
+        security.topics = DocRepo.parseTopics("geral");
+
+        DocumentationIndex index = new DocumentationIndex(store);
+        index.rebuild(Arrays.asList(java, hibernate, security));
+
+        List<DocChunk> withoutCtx = index.search("Session", "java", 5);
+        assertEquals("seguranca", withoutCtx.get(0).lang,
+                "sem contexto do projeto, apenas a fonte geral entra (com peso menor)");
+        List<DocChunk> found = index.search("Session", "java", Arrays.asList("hibernate"), 5);
+        assertFalse(found.isEmpty(), "topico do projeto ativa o Guia Hibernate em arquivos .java");
+        assertEquals("hibernate", found.get(0).lang,
+                "fonte do projeto deve ter prioridade sobre a fonte geral");
+        assertTrue(index.vocabulary("java", Arrays.asList("hibernate")).contains("session"));
+    }
 }

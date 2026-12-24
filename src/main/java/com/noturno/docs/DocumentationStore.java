@@ -48,13 +48,52 @@ public class DocumentationStore {
         return root;
     }
 
-    /** Diretorio base de uma linguagem, garantindo que fique dentro de root. */
+    /** Diretorio base de um slug, garantindo que fique dentro de root. */
     public Path languageDir(String language) {
         Path dir = root.resolve(sanitizeSlug(language)).normalize();
         if (!dir.startsWith(root)) {
             throw new IllegalArgumentException("Linguagem invalida: " + language);
         }
         return dir;
+    }
+
+    /** Diretorio exclusivo da fonte (por storageKey/scopeKey), sem colidir com outras fontes. */
+    public Path repoDir(DocRepo repo) {
+        if (repo == null) throw new IllegalArgumentException("Repositorio nulo");
+        return languageDir(repo.scopeKey());
+    }
+
+    /**
+     * Migra os .md de uma pasta legada (<language>) para a pasta propria da fonte,
+     * quando o storageKey foi atribuido posteriormente. Nao apaga a origem se o
+     * destino ja existir (evita sobrescrever dados mais recentes).
+     */
+    public synchronized void migrateRepoDir(DocRepo repo) {
+        if (repo == null || repo.storageKey == null || repo.storageKey.trim().isEmpty()) return;
+        String legacy = sanitizeSlug(repo.language);
+        String target = repo.scopeKey();
+        if (legacy.isEmpty() || legacy.equals(target)) return;
+        Path from = languageDir(legacy);
+        Path to = languageDir(target);
+        if (!Files.isDirectory(from) || Files.exists(to)) return;
+        try {
+            Files.createDirectories(to.getParent());
+            Files.move(from, to);
+        } catch (Exception e) {
+            try { copyDirContents(from, to); } catch (Exception ignored) { }
+        }
+    }
+
+    private void copyDirContents(Path from, Path to) throws Exception {
+        Files.createDirectories(to);
+        try (java.util.stream.Stream<Path> walk = Files.walk(from)) {
+            for (Path p : (Iterable<Path>) walk::iterator) {
+                Path rel = from.relativize(p);
+                Path out = to.resolve(rel.toString());
+                if (Files.isDirectory(p)) Files.createDirectories(out);
+                else Files.copy(p, out, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
     }
 
     private Path catalogFile() {
@@ -133,14 +172,9 @@ public class DocumentationStore {
         }
         if (removed == null) return false;
         writeJson(catalogFile(), kept);
-        if (deleteFiles && removed.language != null) {
-            boolean stillUsed = false;
-            for (DocRepo r : kept) {
-                if (removed.language.equals(r.language)) { stillUsed = true; break; }
-            }
-            if (!stillUsed) {
-                deleteDir(languageDir(removed.language));
-            }
+        if (deleteFiles) {
+            // Cada fonte tem sua propria pasta; nao remove pasta compartilhada.
+            deleteDir(repoDir(removed));
         }
         return true;
     }
@@ -194,6 +228,8 @@ public class DocumentationStore {
             char c = t.charAt(i);
             if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
                 sb.append(c);
+            } else if (c == '/') {
+                sb.append("__");
             } else if (c == ' ' || c == '.') {
                 sb.append('-');
             }

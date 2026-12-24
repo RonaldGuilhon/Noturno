@@ -1010,7 +1010,38 @@
 .kb-split > .split-pane-divider { -fx-background-color: -c-line-hi; -fx-padding: 0 2 0 2; }
 .kb-viewer { -fx-padding: 0 0 0 10; }
 
-/* ---- Gerenciar documentacoes (linguagens importadas) ---- */
+/* ---- Gerenciar documentacoes (fontes importadas) ---- */
+.doc-input-row, .doc-input-row-new {
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 10;
+    -fx-background-radius: 10;
+    -fx-padding: 8 10 8 10;
+}
+.doc-input-row-new { -fx-border-color: -c-accent-line; }
+.doc-url-line { -fx-alignment: center-left; }
+.doc-meta-line { -fx-alignment: center-left; }
+.doc-meta-line .text-field, .doc-meta-line .combo-box {
+    -fx-font-size: 11px;
+    -fx-padding: 4 8 4 8;
+}
+.doc-url-locked-field {
+    -fx-opacity: 0.75;
+    -fx-background-color: -c-bg-deep;
+    -fx-text-fill: -c-fg-dim;
+}
+.doc-count {
+    -fx-text-fill: -c-fg-dim;
+    -fx-font-size: 11px;
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 999;
+    -fx-background-radius: 999;
+    -fx-padding: 2 10 2 10;
+}
+.doc-section-title { -fx-text-fill: -c-fg-strong; -fx-font-size: 12px; -fx-font-weight: 800; }
+.doc-empty { -fx-text-fill: -c-fg-dim; -fx-font-size: 12px; -fx-padding: 24 12 24 12; }
+.doc-url-locked { -fx-text-fill: -c-fg-faint; -fx-font-size: 9.5px; }
 .doc-manager { -fx-background-color: transparent; -fx-border-color: transparent; }
 .doc-manager .list-cell { -fx-padding: 4 2 4 2; -fx-background-color: transparent; }
 .doc-manager .list-cell:filled:selected { -fx-background-color: transparent; }
@@ -1018,16 +1049,25 @@
 .doc-card {
     -fx-background-color: -c-surface;
     -fx-border-color: -c-line;
-    -fx-border-radius: 10;
-    -fx-background-radius: 10;
-    -fx-padding: 10 12 10 12;
+    -fx-border-radius: 12;
+    -fx-background-radius: 12;
+    -fx-padding: 12 14 10 14;
 }
 .doc-card:hover {
     -fx-background-color: -c-surface-hi;
     -fx-border-color: -c-line-hi;
 }
+.doc-status-dot { -fx-font-size: 10px; }
+.doc-status-dot-ok { -fx-text-fill: -c-ok; }
+.doc-status-dot-error { -fx-text-fill: -c-err; }
+.doc-status-dot-warn { -fx-text-fill: #ffcf7a; }
+.doc-status-dot-idle { -fx-text-fill: -c-fg-faint; }
 .doc-card-name { -fx-text-fill: -c-fg-strong; -fx-font-size: 13px; -fx-font-weight: 800; }
-.doc-card-url { -fx-text-fill: -c-fg-dim; -fx-font-size: 10.5px; }
+.doc-card-url {
+    -fx-text-fill: -c-fg-dim;
+    -fx-font-size: 10.5px;
+    -fx-font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+}
 .doc-card-meta { -fx-text-fill: -c-fg-faint; -fx-font-size: 10px; }
 .doc-card-msg { -fx-text-fill: #ffcf7a; -fx-font-size: 10.5px; }
 .doc-pill {
@@ -1050,4 +1090,6 @@
 .doc-badge-error { -fx-text-fill: -c-err; -fx-background-color: rgba(239,107,107,0.12); }
 .doc-badge-warn { -fx-text-fill: #ffcf7a; -fx-background-color: rgba(245,200,76,0.12); }
 .doc-badge-idle { -fx-text-fill: -c-fg-dim; -fx-background-color: rgba(255,255,255,0.05); }
-.doc-url-locked { -fx-text-fill: -c-fg-faint; -fx-font-size: 9.5px; }
+.doc-del-btn { -fx-text-fill: #f2a3a3; }
+.doc-del-btn:hover { -fx-background-color: rgba(239,107,107,0.12); -fx-border-color: rgba(239,107,107,0.35); }
+.doc-del-btn:pressed { -fx-background-color: rgba(239,107,107,0.20); }
