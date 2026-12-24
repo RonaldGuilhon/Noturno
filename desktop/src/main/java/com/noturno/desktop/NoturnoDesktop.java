@@ -3420,8 +3420,9 @@ public class NoturnoDesktop extends Application {
         HBox promptBottom = new HBox(6, ctxActiveLabel, modeSelector, promptSpacer, sendButton);
         promptBottom.setAlignment(Pos.CENTER_LEFT);
 
-        // acoes rapidas acima do input (o cartao "arquivo em contexto" agora fica no Explorador)
-        HBox quick = new HBox(6,
+        // acoes rapidas acima do input (o cartao "arquivo em contexto" agora fica no Explorador).
+        // FlowPane (e nao HBox) para que os chips quebrem linha em vez de serem achatados/espremidos.
+        FlowPane quick = new FlowPane(6, 6,
                 quickChip("Explicar", "Explique detalhadamente o c\u00f3digo em contexto, descrevendo finalidade, funcionamento e depend\u00eancias."),
                 quickChip("Corrigir", "Analise o c\u00f3digo em contexto, identifique poss\u00edveis erros e apresente uma corre\u00e7\u00e3o justificada."),
                 quickChip("Refatorar", "Analise o c\u00f3digo em contexto e proponha uma refatora\u00e7\u00e3o que melhore legibilidade, organiza\u00e7\u00e3o e manuten\u00e7\u00e3o, preservando o comportamento."),
@@ -3430,8 +3431,10 @@ public class NoturnoDesktop extends Application {
         );
         quick.setAlignment(Pos.CENTER_LEFT);
         quick.setMinWidth(0);
+        quick.setMinHeight(Region.USE_PREF_SIZE);
 
         VBox promptBox = new VBox(5, quick, promptArea, promptBottom);
+        promptBox.setMinHeight(Region.USE_PREF_SIZE);
 
         VBox body = new VBox(6, chatStack, promptBox);
         body.setPadding(new Insets(4, 8, 5, 8));
@@ -8467,8 +8470,7 @@ public class NoturnoDesktop extends Application {
         public EditorBridge(EditorWidget widget, NoturnoDesktop owner) { this.widget = widget; this.owner = owner; }
         public void onTextChanged(String text, int line, int col) {
             widget.currentText = text == null ? "" : text;
-            widget.caretLine = Math.max(1, line);
-            widget.caretCol = Math.max(1, col);
+            updateCaret(line, col);
             final boolean dirty = !widget.currentText.equals(widget.originalText == null ? "" : widget.originalText);
             if (dirty != widget.dirty) {
                 widget.dirty = dirty;
@@ -8482,13 +8484,23 @@ public class NoturnoDesktop extends Application {
         }
         public void onSelectionChanged(String text, int line, int col) {
             widget.selectedText = text == null ? "" : text;
-            widget.caretLine = Math.max(1, line);
-            widget.caretCol = Math.max(1, col);
+            updateCaret(line, col);
             final String sel = widget.selectedText;
             final NoturnoDesktop o = owner;
             if (o != null && sel != null && sel.trim().length() > 10) {
                 Platform.runLater(() -> o.scheduleAutoInsight(sel));
             }
+        }
+
+        /** Atualiza a posicao do caret e reflete "Ln x, Col y" na barra de status. */
+        private void updateCaret(int line, int col) {
+            final int l = Math.max(1, line);
+            final int c = Math.max(1, col);
+            if (l == widget.caretLine && c == widget.caretCol) return;
+            widget.caretLine = l;
+            widget.caretCol = c;
+            final NoturnoDesktop o = owner;
+            if (o != null) Platform.runLater(() -> o.updateCursorForWidget(widget));
         }
 
         public void onHover(String token, int x, int y) {
