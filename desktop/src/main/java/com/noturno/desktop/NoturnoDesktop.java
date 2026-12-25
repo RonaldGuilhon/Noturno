@@ -70,6 +70,10 @@ public class NoturnoDesktop extends Application {
         volatile String selectedText = "";
         volatile int caretLine = 1;
         volatile int caretCol = 1;
+        volatile int selStartLine = 1;
+        volatile int selStartCol = 1;
+        volatile int selEndLine = 1;
+        volatile int selEndCol = 1;
         volatile boolean ready = false;
         volatile boolean dirty = false;
         volatile int pendingLine = 0;
@@ -220,6 +224,9 @@ public class NoturnoDesktop extends Application {
     /** Ultima listagem do workspace: usada para resolver caminhos incompletos citados pela IA. */
     private volatile List<WorkspaceItemDto> lastWorkspaceItems = new ArrayList<WorkspaceItemDto>();
     private Timeline workspaceAutoRefresh;
+    private Timeline caretSyncTimer;
+    /** Incrementado a cada troca de workspace para descartar respostas assincronas antigas. */
+    private volatile int workspaceEpoch = 0;
     private volatile boolean workspaceRefreshSilent = false;
     private volatile boolean autoInsightEnabled = false;
     private Timeline autoInsightTimer;
@@ -350,6 +357,7 @@ public class NoturnoDesktop extends Application {
         loadRecents();
         loadChatHistoryFromBackend();
         startWorkspaceAutoRefresh();
+        startCaretSync();
     }
 
     private HBox buildTop() {
@@ -3431,10 +3439,13 @@ public class NoturnoDesktop extends Application {
         );
         quick.setAlignment(Pos.CENTER_LEFT);
         quick.setMinWidth(0);
+        quick.setPrefWrapLength(2000);
         quick.setMinHeight(Region.USE_PREF_SIZE);
+        VBox.setVgrow(quick, Priority.NEVER);
 
         VBox promptBox = new VBox(5, quick, promptArea, promptBottom);
         promptBox.setMinHeight(Region.USE_PREF_SIZE);
+        VBox.setVgrow(promptArea, Priority.NEVER);
 
         VBox body = new VBox(6, chatStack, promptBox);
         body.setPadding(new Insets(4, 8, 5, 8));
@@ -4040,8 +4051,9 @@ public class NoturnoDesktop extends Application {
         String selected = getSelectedEditorText();
         String path = getCurrentPath();
         // normaliza selecao para evitar "bordas bugadas" (espacos/quebras soltas no inicio/fim)
+        final String rawSelected = selected;
         if (selected != null) {
-            selected = selected.replace("\r\n", "\n").replace("\r", "\n");
+            selected = normalizeNewlines(selected);
             // remove linhas vazias apenas nas bordas, preservando indentacao interna
             selected = trimEmptyEdges(selected);
         }
@@ -4049,9 +4061,24 @@ public class NoturnoDesktop extends Application {
         sb.append(instruction == null ? "" : instruction.trim());
         if (selected != null && !selected.trim().isEmpty()) {
             sb.append("\n\n");
-            if (path != null && !path.trim().isEmpty()) sb.append("Arquivo: `").append(path).append("`\n");
+            // Respeita a numeracao real do editor (nao reinicia em 1).
+            int startLine = getSelectedStartLine();
+            int lineBase = startLine > 0 ? startLine + countLeadingBlankLines(rawSelected) : 1;
+            String[] lines = selected.split("\n", -1);
+            int endLine = lineBase + lines.length - 1;
+            if (path != null && !path.trim().isEmpty()) {
+                sb.append("Arquivo: `").append(path).append("`, linhas ").append(lineBase)
+                  .append("-").append(endLine).append(" (numeracao do editor)\n");
+            }
             String lang = guessFenceLang(path);
-            sb.append("Codigo selecionado:\n```").append(lang).append("\n").append(selected).append("\n```\n");
+            sb.append("Codigo selecionado:\n```").append(lang).append("\n");
+            // Codigo limpo (sem prefixos "N | "): o renderizador do chat desenha uma
+            // unica coluna de numeros, iniciando na linha real do editor (lineBase).
+            for (int i = 0; i < lines.length; i++) {
+                sb.append(lines[i]);
+                if (i < lines.length - 1) sb.append("\n");
+            }
+            sb.append("\n```\n");
         } else if (path != null && !path.trim().isEmpty()) {
             sb.append("\n\nArquivo em contexto: `").append(path).append("`");
             sb.append("\n(Se precisar, use o conteudo do arquivo aberto no contexto enviado pela IDE.)");
@@ -4063,6 +4090,18 @@ public class NoturnoDesktop extends Application {
         promptArea.positionCaret(promptArea.getText().length());
         updateChatContextChip();
         status("Prompt preenchido pela acao rapida");
+    }
+
+    private static int countLeadingBlankLines(String s) {
+        if (s == null) return 0;
+        int count = 0, start = 0, end = s.length();
+        while (start < end) {
+            int nl = s.indexOf('\n', start);
+            String line = (nl == -1 ? s.substring(start) : s.substring(start, nl));
+            if (line.trim().isEmpty()) { count++; start = (nl == -1 ? end : nl + 1); continue; }
+            break;
+        }
+        return count;
     }
 
     private static String trimEmptyEdges(String s) {
@@ -4318,8 +4357,12 @@ public class NoturnoDesktop extends Application {
             showError("Abrir pasta", "Informe um caminho de pasta v\u00e1lido.");
             return;
         }
+        final int epoch = ++workspaceEpoch;
         log("[workspace] solicitando abertura: " + requested);
-        // feedback imediato na UI
+        // Cancela geracao em andamento e descarta abas do projeto anterior
+        // (WebViews antigos acumulados podem travar a UI ao trocar de pasta).
+        cancelRunningChat();
+        editorTabs.getTabs().clear();
         status("Abrindo pasta: " + requested);
         if (workspaceLabel != null) workspaceLabel.setText(requested);
         showSidePanel("explorer");
@@ -4336,6 +4379,7 @@ public class NoturnoDesktop extends Application {
                 return httpSend(apiBase() + "/workspace/root", "POST", json, true);
             }
         }, result -> {
+            if (epoch != workspaceEpoch) return;
             String root = extractJsonString(result, "root");
             if (root == null || root.isEmpty()) root = requested;
             currentWorkspaceRoot = root;
@@ -4344,10 +4388,13 @@ public class NoturnoDesktop extends Application {
             saveRecent(root);
             // reinicia o terminal na pasta do projeto (syncTerminalToWorkspace detecta a mudanca)
             syncTerminalToWorkspace();
+            workspaceRefreshInFlight = false;
+            lastWorkspaceFingerprint = "";
             refreshWorkspace();
             status("Pasta aberta: " + root);
             log("[workspace] aberto: " + root);
         }, err -> {
+            if (epoch != workspaceEpoch) return;
             log("[erro abrir pasta] " + err.getMessage());
             status("Falha ao abrir pasta");
             showError("Erro ao abrir pasta", err.getMessage() + "\n\nVerifique se o backend est\u00e1 rodando e se a pasta existe.");
@@ -4603,9 +4650,11 @@ public class NoturnoDesktop extends Application {
         if (workspaceRefreshInFlight) return;
         workspaceRefreshInFlight = true;
         workspaceRefreshSilent = silent;
+        final int epoch = workspaceEpoch;
         runAsync(silent ? null : "Carregando workspace...", new Task<String>() {
             @Override protected String call() throws Exception { return httpGet(apiBase() + "/workspace", true); }
         }, result -> {
+            if (epoch != workspaceEpoch) return;
             List<WorkspaceItemDto> items = parseWorkspaceItems(result);
             lastWorkspaceItems = items;
             String filterQ = explorerFilter == null ? "" : explorerFilter.trim().toLowerCase(Locale.ROOT);
@@ -4696,6 +4745,7 @@ public class NoturnoDesktop extends Application {
             updateProjectTitle();
             workspaceRefreshInFlight = false;
         }, err -> {
+            if (epoch != workspaceEpoch) return;
             workspaceRefreshInFlight = false;
             String msg = err == null ? "Erro desconhecido" : (err.getMessage() == null ? err.toString() : err.getMessage());
             log("[erro workspace] " + msg);
@@ -4775,6 +4825,7 @@ public class NoturnoDesktop extends Application {
             return;
         }
         final String safePath = resolvedPath;
+        final int epoch = workspaceEpoch;
         log("[abrir] " + safePath);
         runAsync("Abrindo " + safePath + "...", new Task<String>() {
             @Override protected String call() throws Exception {
@@ -4782,6 +4833,7 @@ public class NoturnoDesktop extends Application {
                 return httpGetLimited(apiBase() + "/workspace/file?path=" + urlEnc(safePath), true, 1024 * 1024);
             }
         }, result -> {
+            if (epoch != workspaceEpoch) return;
             try {
                 String content = extractJsonString(result, "content");
                 if (content == null) {
@@ -4806,6 +4858,7 @@ public class NoturnoDesktop extends Application {
                 showError("Erro ao abrir arquivo", safePath + "\n\nFalha ao renderizar no editor: " + ex.getMessage());
             }
         }, err -> {
+            if (epoch != workspaceEpoch) return;
             String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
             log("[erro abrir] " + msg);
             if (msg.contains("404") || msg.toLowerCase(Locale.ROOT).contains("not found")) {
@@ -4840,14 +4893,18 @@ public class NoturnoDesktop extends Application {
 
     private void openTab(String path, String content) {
         if (path != null && !path.trim().isEmpty()) saveRecent(path);
-        if (content != null && content.length() > 400_000) {
+        content = normalizeNewlines(content);
+        if (content.length() > 400_000) {
             content = content.substring(0, 400_000) + "\n\n[... arquivo grande truncado para exibicao ...]\n";
         }
         for (Tab tab : editorTabs.getTabs()) {
             if (path.equals(tab.getUserData())) {
                 editorTabs.getSelectionModel().select(tab);
                 EditorWidget w = findEditorWidget(tab);
-                if (w != null) setEditorText(w, content == null ? "" : content);
+                if (w != null) {
+                    setEditorText(w, content);
+                    syncCaretFromEditor(w);
+                }
                 updateChatContextChip();
                 updateCursorForWidget(w);
                 return;
@@ -4875,7 +4932,9 @@ public class NoturnoDesktop extends Application {
         tab.setOnSelectionChanged(e -> {
             if (tab.isSelected()) {
                 updateChatContextChip();
-                updateCursorForWidget(findEditorWidget(tab));
+                EditorWidget selectedWidget = findEditorWidget(tab);
+                syncCaretFromEditor(selectedWidget);
+                updateCursorForWidget(selectedWidget);
             }
         });
         editorTabs.getTabs().add(tab);
@@ -4907,7 +4966,7 @@ public class NoturnoDesktop extends Application {
 
     private void setEditorText(EditorWidget widget, String text) {
         if (widget == null) return;
-        widget.lastText = text == null ? "" : text;
+        widget.lastText = normalizeNewlines(text);
         widget.originalText = widget.lastText;
         widget.currentText = widget.lastText;
         widget.dirty = false;
@@ -5179,8 +5238,7 @@ public class NoturnoDesktop extends Application {
         return "agent";
     }
 
-    private void sendChat() {
-        // Se ja ha uma requisicao em andamento, o botao funciona como "Cancelar".
+    private void cancelRunningChat() {
         if (chatTask != null && chatTask.isRunning()) {
             chatTask.cancel(true);
             chatTask = null;
@@ -5191,6 +5249,13 @@ public class NoturnoDesktop extends Application {
             removeStreamingRowIfAny();
             setSendButtonState(false);
             sendButton.setDisable(promptArea.getText() == null || promptArea.getText().trim().isEmpty());
+        }
+    }
+
+    private void sendChat() {
+        // Se ja ha uma requisicao em andamento, o botao funciona como "Cancelar".
+        if (chatTask != null && chatTask.isRunning()) {
+            cancelRunningChat();
             status("Geracao cancelada");
             return;
         }
@@ -7472,6 +7537,8 @@ public class NoturnoDesktop extends Application {
         String md = markdown == null ? "" : markdown.replace("\r\n", "\n").replace("\r", "\n");
         md = normalizeMarkdownForDisplay(md);
         String[] lines = md.split("\n", -1);
+        int[] codeStartLines = codeBlockStartLines(md);
+        int codeBlockIndex = 0;
         int i = 0;
         while (i < lines.length) {
             String trimmed = lines[i].trim();
@@ -7486,7 +7553,9 @@ public class NoturnoDesktop extends Application {
                     i++;
                 }
                 if (i < lines.length) i++; // closing fence
-                box.getChildren().add(buildCodeBlock(lang, code.toString()));
+                int startLine = codeBlockIndex < codeStartLines.length ? codeStartLines[codeBlockIndex] : 1;
+                codeBlockIndex++;
+                box.getChildren().add(buildCodeBlock(lang, code.toString(), startLine));
                 continue;
             }
 
@@ -7592,6 +7661,33 @@ public class NoturnoDesktop extends Application {
         return box;
     }
 
+    /**
+     * Descobre a linha inicial do editor para cada bloco de codigo do markdown.
+     * A acao rapida emite "Arquivo: `path`, linhas X-Y (numeracao do editor)" antes
+     * do fence; o renderizador usa X para desenhar a unica coluna de numeros.
+     */
+    private static int[] codeBlockStartLines(String md) {
+        List<Integer> starts = new ArrayList<Integer>();
+        Pattern marker = Pattern.compile("linhas\\s+(\\d+)\\s*(?:[-\u2013]\\s*\\d+)?\\s*\\(numeracao do editor\\)", Pattern.CASE_INSENSITIVE);
+        int pending = 1;
+        String[] lines = md.split("\n", -1);
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("```")) {
+                starts.add(pending);
+                pending = 1;
+                continue;
+            }
+            Matcher m = marker.matcher(trimmed);
+            if (m.find()) {
+                try { pending = Math.max(1, Integer.parseInt(m.group(1))); } catch (Exception ignored) {}
+            }
+        }
+        int[] out = new int[starts.size()];
+        for (int i = 0; i < out.length; i++) out[i] = starts.get(i);
+        return out;
+    }
+
     private void applyCodeBlockToEditor(String code) {
         if (code == null || code.trim().isEmpty()) return;
         String path = "snippet-" + System.currentTimeMillis() + ".txt";
@@ -7601,6 +7697,10 @@ public class NoturnoDesktop extends Application {
     }
 
     private Node buildCodeBlock(String lang, String code) {
+        return buildCodeBlock(lang, code, 1);
+    }
+
+    private Node buildCodeBlock(String lang, String code, int startLine) {
         VBox block = new VBox(0);
         block.getStyleClass().add("code-block");
 
@@ -7626,7 +7726,7 @@ public class NoturnoDesktop extends Application {
         head.getStyleClass().add("code-head");
 
         final String codeText = code == null ? "" : code;
-        final TextFlow flow = buildCodeFlow(codeText, rawLang);
+        final TextFlow flow = buildCodeFlow(codeText, rawLang, startLine);
 
         final ScrollPane codeScroll = new ScrollPane(flow);
         codeScroll.getStyleClass().add("code-scroll");
@@ -7650,13 +7750,18 @@ public class NoturnoDesktop extends Application {
     }
 
     private TextFlow buildCodeFlow(String code, String rawLang) {
+        return buildCodeFlow(code, rawLang, 1);
+    }
+
+    private TextFlow buildCodeFlow(String code, String rawLang, int startLine) {
         String codeText = code == null ? "" : code;
         String[] codeLines = codeText.replace("\r\n", "\n").replace("\r", "\n").split("\n", -1);
         final TextFlow flow = new TextFlow();
         flow.getStyleClass().add("code-flow");
-        int lnWidth = Math.max(2, String.valueOf(codeLines.length).length());
+        int base = Math.max(1, startLine);
+        int lnWidth = Math.max(2, String.valueOf(base + codeLines.length - 1).length());
         for (int i = 0; i < codeLines.length; i++) {
-            Text num = new Text(String.format("%" + lnWidth + "d  ", i + 1));
+            Text num = new Text(String.format("%" + lnWidth + "d  ", base + i));
             num.getStyleClass().add("code-ln");
             flow.getChildren().add(num);
             String line = codeLines[i].replace("\t", "    ");
@@ -8343,6 +8448,57 @@ public class NoturnoDesktop extends Application {
         cursorLabel.setText("Ln " + Math.max(1, widget.caretLine) + ", Col " + Math.max(1, widget.caretCol));
     }
 
+    /** O textarea HTML normaliza CRLF para LF; comparar sem normalizar marca o arquivo como sujo ao abrir. */
+    private static String normalizeNewlines(String s) {
+        if (s == null) return "";
+        return s.replace("\r\n", "\n").replace("\r", "\n");
+    }
+
+    /** Sincroniza Ln/Col e intervalo de selecao diretamente do editor (fallback independente do javaBridge). */
+    private void syncCaretFromEditor(EditorWidget widget) {
+        if (widget == null || !widget.ready) return;
+        try {
+            Object v = widget.engine.executeScript("window.__getCaretInfo()");
+            if (v == null) return;
+            String[] p = String.valueOf(v).split("\\|");
+            if (p.length < 4) return;
+            widget.selStartLine = parseIntSafe(p[0], 1);
+            widget.selStartCol = parseIntSafe(p[1], 1);
+            widget.selEndLine = parseIntSafe(p[2], 1);
+            widget.selEndCol = parseIntSafe(p[3], 1);
+            widget.caretLine = widget.selStartLine;
+            widget.caretCol = widget.selStartCol;
+            updateCursorForWidget(widget);
+        } catch (Exception ignored) {}
+    }
+
+    private static int parseIntSafe(String s, int fallback) {
+        try { return Integer.parseInt(s.trim()); } catch (Exception e) { return fallback; }
+    }
+
+    private void startCaretSync() {
+        if (caretSyncTimer != null) return;
+        caretSyncTimer = new Timeline(new KeyFrame(Duration.millis(250), e -> {
+            try {
+                EditorWidget w = findEditorWidget(editorTabs.getSelectionModel().getSelectedItem());
+                if (w != null && w.ready) syncCaretFromEditor(w);
+            } catch (Exception ignored) {}
+        }));
+        caretSyncTimer.setCycleCount(Timeline.INDEFINITE);
+        caretSyncTimer.play();
+    }
+
+    /** Linha inicial (1-based) da selecao atual no editor; -1 se nao houver selecao. */
+    private int getSelectedStartLine() {
+        Tab tab = editorTabs.getSelectionModel().getSelectedItem();
+        EditorWidget w = findEditorWidget(tab);
+        if (w == null) return -1;
+        syncCaretFromEditor(w);
+        String sel = getEditorSelection(w);
+        if (sel == null || sel.isEmpty()) return -1;
+        return Math.max(1, w.selStartLine);
+    }
+
     private void installShortcuts(Scene scene) {
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.S, KeyCombination.CONTROL_DOWN), this::saveCurrentTab);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.CONTROL_DOWN), this::createNewFile);
@@ -8385,7 +8541,7 @@ public class NoturnoDesktop extends Application {
         }
 
         final EditorWidget widget = new EditorWidget(webView, engine, path, markdown, stack, mdScroll, mdBox, viewBtn);
-        widget.lastText = content == null ? "" : content;
+        widget.lastText = normalizeNewlines(content);
         widget.originalText = widget.lastText;
         widget.currentText = widget.lastText;
 
@@ -8468,10 +8624,10 @@ public class NoturnoDesktop extends Application {
         private final EditorWidget widget;
         private final NoturnoDesktop owner;
         public EditorBridge(EditorWidget widget, NoturnoDesktop owner) { this.widget = widget; this.owner = owner; }
-        public void onTextChanged(String text, int line, int col) {
+        public void onTextChanged(String text, double line, double col) {
             widget.currentText = text == null ? "" : text;
-            updateCaret(line, col);
-            final boolean dirty = !widget.currentText.equals(widget.originalText == null ? "" : widget.originalText);
+            updateCaret((int) Math.round(line), (int) Math.round(col));
+            final boolean dirty = !normalizeNewlines(widget.currentText).equals(normalizeNewlines(widget.originalText));
             if (dirty != widget.dirty) {
                 widget.dirty = dirty;
                 final NoturnoDesktop o = owner;
@@ -8482,9 +8638,10 @@ public class NoturnoDesktop extends Application {
                 Platform.runLater(() -> { if (o != null) o.refreshMarkdownPreview(widget); });
             }
         }
-        public void onSelectionChanged(String text, int line, int col) {
+        public void onSelectionChanged(String text, double line, double col) {
             widget.selectedText = text == null ? "" : text;
-            updateCaret(line, col);
+            updateCaret((int) Math.round(line), (int) Math.round(col));
+            if (owner != null) owner.syncCaretFromEditor(widget);
             final String sel = widget.selectedText;
             final NoturnoDesktop o = owner;
             if (o != null && sel != null && sel.trim().length() > 10) {
@@ -8503,11 +8660,11 @@ public class NoturnoDesktop extends Application {
             if (o != null) Platform.runLater(() -> o.updateCursorForWidget(widget));
         }
 
-        public void onHover(String token, int x, int y) {
+        public void onHover(String token, double x, double y) {
             final NoturnoDesktop o = owner;
             final String t = token == null ? "" : token.trim();
             if (o == null || t.length() < 2) return;
-            o.showHoverInsight(widget, t, x, y);
+            o.showHoverInsight(widget, t, (int) Math.round(x), (int) Math.round(y));
         }
 
         public void onComplete(String prefix) {
@@ -8522,11 +8679,11 @@ public class NoturnoDesktop extends Application {
             if (o != null) o.requestKeywordDocs(widget, keywords);
         }
 
-        public void onKeywordClick(String token, int x, int y) {
+        public void onKeywordClick(String token, double x, double y) {
             final NoturnoDesktop o = owner;
             final String t = token == null ? "" : token.trim();
             if (o == null || t.isEmpty()) return;
-            o.showHoverInsight(widget, t, x, y);
+            o.showHoverInsight(widget, t, (int) Math.round(x), (int) Math.round(y));
         }
 
         public void copyText(String text) {

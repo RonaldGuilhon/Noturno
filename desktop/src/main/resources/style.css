@@ -42,6 +42,20 @@
 /* ---- Global ---- */
 .label { -fx-text-fill: -c-fg; }
 
+/* Base de botao: declarada ANTES das classes especificas (.send-btn, .primary-cta,
+   .ghost-btn, .icon-action-btn) para que estas possam sobrescrever cor/padding. */
+.button {
+    -fx-background-color: -c-surface-hi;
+    -fx-text-fill: #eef1f5;
+    -fx-background-radius: 8;
+    -fx-padding: 4 9 4 9;
+    -fx-font-size: 11px;
+    -fx-cursor: hand;
+    -fx-border-color: transparent;
+}
+.button:hover { -fx-background-color: -c-line; }
+.button:disabled { -fx-opacity: 0.55; }
+
 /* ---- Top shell (preto puro, sem linha inferior: componentes flutuam) ---- */
 .root-shell {
     -fx-background-color: #000000;
@@ -176,7 +190,7 @@
 .primary-cta:pressed { -fx-background-color: -c-accent-lo; }
 
 /* Botao de enviar circular (estilo TRAE): seta para cima; vira "parar" em execucao. */
-.send-btn {
+.button.send-btn {
     -fx-background-color: -c-accent;
     -fx-background-radius: 999;
     -fx-border-color: transparent;
@@ -189,15 +203,15 @@
     -fx-max-width: 26;
     -fx-max-height: 26;
 }
-.send-btn:hover { -fx-background-color: -c-accent-hi; }
-.send-btn:pressed { -fx-background-color: -c-accent-lo; }
-.send-btn:disabled {
+.button.send-btn:hover { -fx-background-color: -c-accent-hi; }
+.button.send-btn:pressed { -fx-background-color: -c-accent-lo; }
+.button.send-btn:disabled {
     -fx-background-color: -c-surface-hi;
     -fx-border-color: -c-line;
     -fx-opacity: 1.0;
 }
-.send-btn .send-icon { -fx-fill: #141414; }
-.send-btn:disabled .send-icon { -fx-fill: #6b7383; }
+.button.send-btn .send-icon { -fx-fill: #141414; }
+.button.send-btn:disabled .send-icon { -fx-fill: #6b7383; }
 
 .ghost-btn {
     -fx-background-color: -c-surface;
@@ -521,9 +535,17 @@
 /* assistant message header */
 .msg-author-assistant { -fx-text-fill: #f0f2f5; -fx-font-size: 12px; -fx-font-weight: 800; }
 
-/* quick action chips */
-.quick-chip { -fx-background-radius: 999; -fx-border-radius: 999; -fx-padding: 1 5 1 5; -fx-font-size: 9px; -fx-min-height: 16px; }
-.quick-chip:hover { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent-hi; -fx-border-color: -c-accent-line; }
+/* quick action chips: altura fixa para nunca achatarem quando o chat cresce */
+.button.quick-chip {
+    -fx-background-radius: 999;
+    -fx-border-radius: 999;
+    -fx-padding: 3 8 3 8;
+    -fx-font-size: 10px;
+    -fx-min-height: 22px;
+    -fx-pref-height: 22px;
+    -fx-max-height: 22px;
+}
+.button.quick-chip:hover { -fx-background-color: -c-accent-soft; -fx-text-fill: -c-accent-hi; -fx-border-color: -c-accent-line; }
 
 /* code block wrap toggle active */
 .code-btn-active { -fx-text-fill: -c-accent; -fx-background-color: rgba(245,200,76,0.10); }
@@ -868,18 +890,6 @@
 }
 .mode-select .arrow-button { -fx-background-color: transparent; -fx-padding: 0 6 0 0; }
 .mode-select .arrow { -fx-background-color: -c-fg-dim; }
-
-.button {
-    -fx-background-color: -c-surface-hi;
-    -fx-text-fill: #eef1f5;
-    -fx-background-radius: 8;
-    -fx-padding: 4 9 4 9;
-    -fx-font-size: 11px;
-    -fx-cursor: hand;
-    -fx-border-color: transparent;
-}
-.button:hover { -fx-background-color: -c-line; }
-.button:disabled { -fx-opacity: 0.55; }
 
 /* ---- Status bar ---- */
 .status-bar {

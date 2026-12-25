@@ -456,6 +456,18 @@
         global.__getSelection = function () {
             try { return (ta.value || '').substring(ta.selectionStart || 0, ta.selectionEnd || 0); } catch (e) { return ''; }
         };
+        /** Posicao do caret e da selecao em linhas/colunas 1-based (para status bar e acoes rapidas). */
+        global.__getCaretInfo = function () {
+            try {
+                var v = ta.value || '';
+                var s = ta.selectionStart || 0, e = ta.selectionEnd || 0;
+                function pos(n) {
+                    var before = v.substring(0, n).split('\n');
+                    return before.length + '|' + (before[before.length - 1].length + 1);
+                }
+                return pos(s) + '|' + pos(e);
+            } catch (err) { return '1|1|1|1'; }
+        };
         global.__setLang = function (l) {
             lang = l || 'plain';
             document.body.className = 'lang-' + lang;

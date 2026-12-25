@@ -141,4 +141,16 @@ assert.ok(tip.innerHTML.indexOf('Copiar') >= 0 && tip.innerHTML.indexOf('Fechar'
 editor.__hideHover();
 assert.strictEqual(tip.style.display, 'none', 'tooltip fecha');
 
+// ---- 8. __getCaretInfo informa a linha real da selecao (4 campos) ----
+var many = [];
+for (var n = 1; n <= 70; n++) many.push('linha ' + n);
+editor.__setText(many.join('\n'));
+var startOf49 = many.slice(0, 48).join('\n').length + 1;
+var endOf62 = many.slice(0, 62).join('\n').length;
+els.ta.setSelectionRange(startOf49, endOf62);
+var caret = editor.__getCaretInfo().split('|');
+assert.strictEqual(caret.length, 4, '__getCaretInfo retorna 4 campos (linha|col|linha|col)');
+assert.strictEqual(caret[0], '49', 'linha inicial da selecao e 49');
+assert.strictEqual(caret[2], '62', 'linha final da selecao e 62');
+
 console.log('OK - integracao do editor passou');
