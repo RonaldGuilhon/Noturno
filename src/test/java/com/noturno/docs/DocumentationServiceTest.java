@@ -65,6 +65,55 @@ class DocumentationServiceTest {
     }
 
     @Test
+    void listReposBackfillsIconForLegacyCatalog() {
+        Fixture f = fixture();
+        DocRepo legacy = new DocRepo();
+        legacy.id = "user/documentacao-java-8";
+        legacy.title = "Documentacao Java 8";
+        legacy.name = legacy.title;
+        legacy.url = "https://github.com/user/documentacao-java-8";
+        legacy.language = "java-8";
+        legacy.category = "linguagem";
+        f.store.saveCatalog(new ArrayList<DocRepo>(Arrays.asList(legacy)));
+        List<DocRepo> repos = f.service.listRepos();
+        assertEquals("java", find(repos, "user/documentacao-java-8").icon);
+    }
+
+    @Test
+    void shouldAssignIconAutomaticallyOnImportAndAllowExplicitOverride() {
+        Fixture f = fixture();
+        DocRepo first = source("Documentacao Java 8", "https://github.com/user/documentacao-java-8",
+                "java-8", "linguagem", "java", "8");
+        DocRepo second = source("Spring Boot Docs", "https://github.com/spring-projects/spring-boot-docs",
+                "springboot", "framework", "spring boot", "3");
+        f.service.saveRepos(Arrays.asList(first, second));
+
+        List<DocRepo> repos = f.service.listRepos();
+        assertEquals("java", find(repos, "user/documentacao-java-8").icon);
+        assertEquals("springboot", find(repos, "spring-projects/spring-boot-docs").icon);
+
+        // Edicao com icone explicito prevalece; edicao sem icone re-resolve pelos metadados.
+        DocRepo override = new DocRepo();
+        override.url = first.url;
+        override.icon = "python";
+        DocRepo editedTopics = new DocRepo();
+        editedTopics.url = second.url;
+        editedTopics.language = "postgresql";
+        editedTopics.category = "servidor";
+        editedTopics.topics = DocRepo.parseTopics("postgresql");
+        f.service.saveRepos(Arrays.asList(override, editedTopics));
+
+        repos = f.service.listRepos();
+        assertEquals("python", find(repos, "user/documentacao-java-8").icon);
+        assertEquals("postgresql", find(repos, "spring-projects/spring-boot-docs").icon);
+    }
+
+    private static DocRepo find(List<DocRepo> repos, String id) {
+        for (DocRepo r : repos) if (id.equals(r.id)) return r;
+        throw new AssertionError("Nao encontrado: " + id);
+    }
+
+    @Test
     void shouldPersistExplicitMetadataWithoutDerivingScopeFromTitle() {
         Fixture f = fixture();
         List<DocRepo> incoming = new ArrayList<DocRepo>();

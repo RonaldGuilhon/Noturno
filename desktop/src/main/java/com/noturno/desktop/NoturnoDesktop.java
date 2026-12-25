@@ -2785,6 +2785,7 @@ public class NoturnoDesktop extends Application {
         String url = "";
         String language = "";
         String category = "";
+        String icon = "";
         String topics = "";
         String version = "";
         String storageKey = "";
@@ -2792,19 +2793,6 @@ public class NoturnoDesktop extends Application {
         String status = "";
         String message = "";
         int fileCount = 0;
-    }
-
-    /** Campos de uma linha do modal (URL + metadados expl\u00edcitos da fonte). */
-    private static final class DocInputRow {
-        final TextField url = new TextField();
-        final TextField title = new TextField();
-        final ComboBox<String> category = new ComboBox<String>();
-        final TextField topics = new TextField();
-        final TextField version = new TextField();
-        String id = "";
-        String language = "";
-        String storageKey = "";
-        boolean locked = false;
     }
 
     private static final List<String> DOC_CATEGORIES = java.util.Arrays.asList(
@@ -2815,171 +2803,89 @@ public class NoturnoDesktop extends Application {
         final Stage modal = new Stage();
         modal.initOwner(primaryStage());
         modal.initModality(Modality.NONE);
-        modal.setTitle("Gerenciar documenta\u00e7\u00f5es");
+        modal.setTitle("Gerenciar documentações");
         modal.setMinWidth(680);
         modal.setMinHeight(520);
 
-        Label title = new Label("Gerenciar documenta\u00e7\u00f5es");
+        Label title = new Label("Gerenciar documentações");
         title.getStyleClass().add("panel-title");
         final Label count = new Label();
         count.getStyleClass().add("doc-count");
         HBox header = new HBox(10, title, count);
         header.setAlignment(Pos.CENTER_LEFT);
 
-        Label hint = new Label("Cole a URL de um reposit\u00f3rio GitHub com arquivos .md e informe nome, categoria e t\u00f3picos "
-                + "(ex.: java, maven, hibernate, glassfish, seguran\u00e7a, cli). "
-                + "Salvar guarda as fontes; Sincronizar baixa e indexa o conte\u00fado para Tooltip, Autocomplete e IA.");
+        Label hint = new Label("Cole a URL de um repositório GitHub com arquivos .md e clique em Importar. "
+                + "As fontes já importadas aparecem abaixo, com opções de editar, atualizar e excluir.");
         hint.getStyleClass().add("muted");
         hint.setWrapText(true);
 
-        final VBox rows = new VBox(8);
-        Button addBtn = new Button("+ Adicionar URL");
-        addBtn.getStyleClass().addAll("ghost-btn", "small-btn");
-        addBtn.setTooltip(new Tooltip("Adicionar um campo para nova URL"));
-        addBtn.setOnAction(e -> {
-            rows.getChildren().add(buildDocUrlRow(rows, null));
-            rows.requestFocus();
-        });
-        Label urlHeaderLabel = new Label("Adicionar reposit\u00f3rio");
-        urlHeaderLabel.getStyleClass().add("doc-section-title");
-        Region urlSpacer = new Region();
-        HBox.setHgrow(urlSpacer, Priority.ALWAYS);
-        HBox urlHeader = new HBox(8, urlHeaderLabel, urlSpacer, addBtn);
-        urlHeader.setAlignment(Pos.CENTER_LEFT);
+        final TextField urlField = new TextField();
+        urlField.setPromptText("https://github.com/usuario/documentacao-java-8");
+        urlField.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(urlField, Priority.ALWAYS);
+        final Button importBtn = new Button("Importar");
+        importBtn.getStyleClass().add("primary-cta");
+        importBtn.setTooltip(new Tooltip("Baixar e indexar esta documentação"));
+        HBox importBar = new HBox(8, urlField, importBtn);
+        importBar.setAlignment(Pos.CENTER_LEFT);
+        importBar.getStyleClass().add("doc-url-line");
 
-        final ListView<DocRepoUi> list = new ListView<DocRepoUi>();
-        list.getStyleClass().add("doc-manager");
-        Label empty = new Label("Nenhuma documenta\u00e7\u00e3o importada ainda.\nAdicione uma URL acima e clique em Sincronizar.");
-        empty.getStyleClass().add("doc-empty");
-        empty.setTextAlignment(TextAlignment.CENTER);
-        list.setPlaceholder(empty);
-        VBox.setVgrow(list, Priority.ALWAYS);
-        list.setCellFactory(lv -> new ListCell<DocRepoUi>() {
-            private final Label dot = new Label("\u25cf");
-            private final Label nome = new Label();
-            private final Label lang = new Label();
-            private final Label selo = new Label();
-            private final Label url = new Label();
-            private final Label meta = new Label();
-            private final Label msg = new Label();
-            private final Button upd = new Button("Atualizar");
-            private final Button del = new Button("Excluir");
-            private final VBox info;
-            private final VBox card;
-            {
-                dot.getStyleClass().add("doc-status-dot");
-                nome.getStyleClass().add("doc-card-name");
-                lang.getStyleClass().add("doc-pill");
-                selo.getStyleClass().add("doc-badge");
-                url.getStyleClass().add("doc-card-url");
-                url.setWrapText(true);
-                meta.getStyleClass().add("doc-card-meta");
-                msg.getStyleClass().add("doc-card-msg");
-                msg.setWrapText(true);
-
-                Region espaco = new Region();
-                HBox.setHgrow(espaco, Priority.ALWAYS);
-                HBox titulo = new HBox(8, dot, nome, lang, espaco, selo);
-                titulo.setAlignment(Pos.CENTER_LEFT);
-
-                upd.getStyleClass().addAll("ghost-btn", "small-btn");
-                upd.setTooltip(new Tooltip("Baixar novamente esta documenta\u00e7\u00e3o"));
-                upd.setOnAction(e -> {
-                    DocRepoUi it = getItem();
-                    if (it != null && it.id != null && !it.id.isEmpty())
-                        syncDocs(modal, list, rows, count, it.id);
-                });
-                del.getStyleClass().addAll("ghost-btn", "small-btn", "doc-del-btn");
-                del.setTooltip(new Tooltip("Remover esta documenta\u00e7\u00e3o e os arquivos baixados"));
-                del.setOnAction(e -> {
-                    DocRepoUi it = getItem();
-                    if (it != null) deleteDoc(modal, list, rows, count, it);
-                });
-                Region rodapeEspaco = new Region();
-                HBox.setHgrow(rodapeEspaco, Priority.ALWAYS);
-                HBox rodape = new HBox(8, rodapeEspaco, upd, del);
-                rodape.setAlignment(Pos.CENTER_RIGHT);
-
-                info = new VBox(5, titulo, url, meta, msg, rodape);
-                info.setMaxWidth(Double.MAX_VALUE);
-                card = new VBox();
-                card.getChildren().add(info);
-                card.getStyleClass().add("doc-card");
-                card.setMaxWidth(Double.MAX_VALUE);
-                card.prefWidthProperty().bind(Bindings.createDoubleBinding(
-                        () -> Math.max(240, lv.getWidth() - 46), lv.widthProperty()));
-            }
-
-            @Override protected void updateItem(DocRepoUi item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) { setText(null); setGraphic(null); return; }
-
-                nome.setText(docRepoName(item));
-                String cat = docCategoryLabel(item);
-                boolean temCat = !cat.isEmpty();
-                lang.setText(cat);
-                lang.setVisible(temCat);
-                lang.setManaged(temCat);
-
-                selo.setText(docStatusLabel(item.status));
-                selo.getStyleClass().removeAll("doc-badge-ok", "doc-badge-error", "doc-badge-warn", "doc-badge-idle");
-                selo.getStyleClass().add(docStatusStyle(item.status));
-                dot.getStyleClass().removeAll("doc-status-dot-ok", "doc-status-dot-error", "doc-status-dot-warn", "doc-status-dot-idle");
-                dot.getStyleClass().add(docStatusDotStyle(item.status));
-
-                url.setText(item.url == null ? "" : item.url);
-                StringBuilder metaTxt = new StringBuilder();
-                String topics = item.topics == null ? "" : item.topics.trim();
-                if (!topics.isEmpty()) metaTxt.append("Escopo: ").append(topics);
-                if (item.version != null && !item.version.trim().isEmpty()) {
-                    if (metaTxt.length() > 0) metaTxt.append("   \u2022   ");
-                    metaTxt.append("Vers\u00e3o ").append(item.version.trim());
-                }
-                if (metaTxt.length() > 0) metaTxt.append("\n");
-                metaTxt.append("\u00daltima sincroniza\u00e7\u00e3o: ").append(docWhen(item.lastSync))
-                        .append("   \u2022   ").append(item.fileCount).append(" arquivo(s)");
-                meta.setText(metaTxt.toString());
-
-                boolean mostrarMsg = item.message != null && !item.message.isEmpty()
-                        && !"ok".equalsIgnoreCase(item.status);
-                msg.setText(mostrarMsg ? item.message : "");
-                msg.setVisible(mostrarMsg);
-                msg.setManaged(mostrarMsg);
-
-                boolean semId = item.id == null || item.id.isEmpty();
-                upd.setDisable(semId);
-                del.setDisable(semId);
-                setText(null);
-                setGraphic(card);
-            }
-        });
-
-        Button saveBtn = new Button("Salvar");
-        saveBtn.getStyleClass().add("ghost-btn");
-        saveBtn.setTooltip(new Tooltip("Salvar as fontes e metadados informados sem baixar arquivos"));
-        saveBtn.setOnAction(e -> saveDocs(modal, list, rows, count));
-        Button syncBtn = new Button("Sincronizar");
-        syncBtn.getStyleClass().add("primary-cta");
-        syncBtn.setTooltip(new Tooltip("Salvar fontes e baixar/indexar documenta\u00e7\u00e3o"));
-        syncBtn.setOnAction(e -> syncDocs(modal, list, rows, count, null));
-        Region actionSpacer = new Region();
-        HBox.setHgrow(actionSpacer, Priority.ALWAYS);
-        HBox actions = new HBox(8, actionSpacer, saveBtn, syncBtn);
-        actions.setAlignment(Pos.CENTER_RIGHT);
+        final VBox cards = new VBox(10);
+        cards.getStyleClass().add("doc-cards");
+        cards.setMaxWidth(Double.MAX_VALUE);
+        final ScrollPane scroll = new ScrollPane(cards);
+        scroll.getStyleClass().add("doc-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scroll.setPrefHeight(380);
+        scroll.setMinHeight(160);
+        VBox.setVgrow(scroll, Priority.ALWAYS);
 
         Label importedTitle = new Label("Fontes importadas");
         importedTitle.getStyleClass().add("doc-section-title");
 
+        final Runnable doImport = () -> {
+            final String url = urlField.getText() == null ? "" : urlField.getText().trim();
+            if (url.isEmpty()) {
+                status("Informe a URL do repositório GitHub");
+                urlField.requestFocus();
+                return;
+            }
+            importBtn.setDisable(true);
+            runAsync("Importando documentação...", new Task<String>() {
+                @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/docs/repos", "POST",
+                            "{\"url\":" + jsonQuote(url) + "}", true);
+                }
+            }, result -> {
+                importBtn.setDisable(false);
+                String e = extractJsonString(result, "error");
+                if (e != null && !e.isEmpty() && !"null".equals(e)) {
+                    showError(modal, "Importação", e);
+                    return;
+                }
+                urlField.clear();
+                status("Documentação importada: " + url);
+                loadDocs(modal, cards, count);
+            }, err -> {
+                importBtn.setDisable(false);
+                showError(modal, "Importação", err.getMessage());
+            });
+        };
+        importBtn.setOnAction(e -> doImport.run());
+        urlField.setOnAction(e -> doImport.run());
+
         VBox root = new VBox(10,
                 header, hint,
                 new Separator(),
-                urlHeader, rows, actions,
+                importBar,
                 new Separator(),
-                importedTitle, list);
+                importedTitle, scroll);
         root.setPadding(new Insets(16));
         root.getStyleClass().add("side-panel");
 
-        loadDocs(modal, list, rows, count);
+        loadDocs(modal, cards, count);
 
         Scene scene = new Scene(root, 780, 660);
         try {
@@ -2990,203 +2896,302 @@ public class NoturnoDesktop extends Application {
         modal.show();
     }
 
-    /**
-     * Linha de cadastro de uma fonte: URL (travada ap\u00f3s importa\u00e7\u00e3o) + metadados
-     * expl\u00edcitos (nome, categoria, t\u00f3picos/escopo e vers\u00e3o), edit\u00e1veis tamb\u00e9m
-     * para fontes j\u00e1 importadas.
-     */
-    private VBox buildDocUrlRow(final VBox rows, DocRepoUi repo) {
-        DocInputRow in = new DocInputRow();
-        in.locked = repo != null && repo.id != null && !repo.id.isEmpty();
-        in.id = repo == null ? "" : nz(repo.id);
-        in.language = repo == null ? "" : nz(repo.language);
-        in.storageKey = repo == null ? "" : nz(repo.storageKey);
-
-        in.url.setText(repo == null ? "" : nz(repo.url));
-        in.url.setPromptText("https://github.com/usuario/documentacao-java-8");
-        in.url.setMaxWidth(Double.MAX_VALUE);
-        HBox.setHgrow(in.url, Priority.ALWAYS);
-        final HBox urlLine;
-        if (in.locked) {
-            in.url.setEditable(false);
-            in.url.getStyleClass().add("doc-url-locked-field");
-            in.url.setTooltip(new Tooltip("URL importada: n\u00e3o pode ser editada. Use Excluir no cart\u00e3o para remover."));
-            Label selo = new Label("importado");
-            selo.getStyleClass().add("doc-url-locked");
-            urlLine = new HBox(8, in.url, selo);
-            urlLine.setAlignment(Pos.CENTER_LEFT);
-            urlLine.getStyleClass().add("doc-url-line");
-        } else {
-            Button rm = new Button("\u00d7");
-            rm.getStyleClass().addAll("ghost-btn", "small-btn");
-            rm.setTooltip(new Tooltip("Remover esta linha"));
-            rm.setOnAction(e -> rows.getChildren().remove(in.url.getParent().getParent()));
-            urlLine = new HBox(8, in.url, rm);
-            urlLine.setAlignment(Pos.CENTER_LEFT);
-            urlLine.getStyleClass().add("doc-url-line");
+    private void renderDocCards(final Stage modal, final VBox cards, final Label count,
+                                List<DocRepoUi> repos) {
+        if (repos == null) repos = new ArrayList<DocRepoUi>();
+        cards.setUserData(repos);
+        cards.getChildren().clear();
+        for (DocRepoUi repo : repos) {
+            cards.getChildren().add(buildDocCard(modal, cards, count, repo));
         }
+        int n = repos.size();
+        count.setText(n + (n == 1 ? " fonte" : " fontes"));
+    }
 
-        in.title.setText(repo == null ? "" : nz(repo.title));
-        in.title.setPromptText("Nome da fonte (ex.: Documenta\u00e7\u00e3o Java 8)");
-        HBox.setHgrow(in.title, Priority.ALWAYS);
-        in.title.setMaxWidth(Double.MAX_VALUE);
+    private Node buildDocCard(final Stage modal, final VBox cards, final Label count, final DocRepoUi item) {
+        Node icon = DocIconCatalog.badge(item.icon, docRepoName(item), 26);
+        Label nome = new Label(docRepoName(item));
+        nome.getStyleClass().add("doc-card-name");
+        Label lang = new Label(docCategoryLabel(item));
+        lang.getStyleClass().add("doc-pill");
+        boolean temCat = !lang.getText().isEmpty();
+        lang.setVisible(temCat);
+        lang.setManaged(temCat);
+        Label dot = new Label("●");
+        dot.getStyleClass().add("doc-status-dot");
+        dot.getStyleClass().add(docStatusDotStyle(item.status));
+        Label selo = new Label(docStatusLabel(item.status));
+        selo.getStyleClass().add("doc-badge");
+        selo.getStyleClass().add(docStatusStyle(item.status));
+        Region tituloEspaco = new Region();
+        HBox.setHgrow(tituloEspaco, Priority.ALWAYS);
+        HBox titulo = new HBox(8, icon, nome, lang, tituloEspaco, dot, selo);
+        titulo.setAlignment(Pos.CENTER_LEFT);
 
-        in.category.getItems().setAll(DOC_CATEGORIES);
-        in.category.setEditable(true);
-        in.category.setValue(repo == null || nz(repo.category).isEmpty()
-                ? "linguagem" : nz(repo.category));
-        in.category.setTooltip(new Tooltip("Tipo da documenta\u00e7\u00e3o"));
+        Label url = new Label(nz(item.url));
+        url.getStyleClass().add("doc-card-url");
+        url.setWrapText(true);
 
-        in.topics.setText(repo == null ? "" : nz(repo.topics));
-        in.topics.setPromptText("T\u00f3picos/escopo (ex.: java, maven, hibernate)");
-        HBox.setHgrow(in.topics, Priority.ALWAYS);
-        in.topics.setMaxWidth(Double.MAX_VALUE);
-        in.topics.setTooltip(new Tooltip("Palavras-chave que ativam esta fonte no Tooltip, Autocomplete e IA"));
+        StringBuilder metaTxt = new StringBuilder();
+        String topics = nz(item.topics).trim();
+        if (!topics.isEmpty()) metaTxt.append("Escopo: ").append(topics);
+        if (!nz(item.version).trim().isEmpty()) {
+            if (metaTxt.length() > 0) metaTxt.append("   •   ");
+            metaTxt.append("Versão ").append(item.version.trim());
+        }
+        if (metaTxt.length() > 0) metaTxt.append("\n");
+        metaTxt.append("Última sincronização: ").append(docWhen(item.lastSync))
+                .append("   •   ").append(item.fileCount).append(" arquivo(s)");
+        Label meta = new Label(metaTxt.toString());
+        meta.getStyleClass().add("doc-card-meta");
 
-        in.version.setText(repo == null ? "" : nz(repo.version));
-        in.version.setPromptText("Vers\u00e3o");
-        in.version.setPrefWidth(84);
+        boolean mostrarMsg = item.message != null && !item.message.isEmpty()
+                && !"ok".equalsIgnoreCase(item.status);
+        Label msg = new Label(mostrarMsg ? item.message : "");
+        msg.getStyleClass().add("doc-card-msg");
+        msg.setWrapText(true);
+        msg.setVisible(mostrarMsg);
+        msg.setManaged(mostrarMsg);
 
-        HBox metaLine = new HBox(8, in.title, in.category, in.topics, in.version);
-        metaLine.setAlignment(Pos.CENTER_LEFT);
-        metaLine.getStyleClass().add("doc-meta-line");
+        Button edit = new Button("Editar");
+        edit.getStyleClass().addAll("ghost-btn", "small-btn");
+        edit.setTooltip(new Tooltip("Editar nome, categoria, ícone, tópicos e versão"));
+        edit.setOnAction(e -> openDocEditModal(modal, item, cards, count));
+        Button upd = new Button("Atualizar");
+        upd.getStyleClass().addAll("ghost-btn", "small-btn");
+        upd.setTooltip(new Tooltip("Baixar novamente esta documentação"));
+        upd.setOnAction(e -> {
+            if (item.id != null && !item.id.isEmpty()) syncDoc(modal, cards, count, item.id);
+        });
+        Button del = new Button("Excluir");
+        del.getStyleClass().addAll("ghost-btn", "small-btn", "doc-del-btn");
+        del.setTooltip(new Tooltip("Remover esta documentação e os arquivos baixados"));
+        del.setOnAction(e -> deleteDoc(modal, cards, count, item));
+        Region rodapeEspaco = new Region();
+        HBox.setHgrow(rodapeEspaco, Priority.ALWAYS);
+        HBox rodape = new HBox(8, rodapeEspaco, edit, upd, del);
+        rodape.setAlignment(Pos.CENTER_RIGHT);
 
-        VBox row = new VBox(6);
-        row.getStyleClass().add(in.locked ? "doc-input-row" : "doc-input-row-new");
-        row.setUserData(in);
-        row.getChildren().addAll(urlLine, metaLine);
+        VBox info = new VBox(5, titulo, url, meta, msg, rodape);
+        info.setMaxWidth(Double.MAX_VALUE);
+        VBox card = new VBox(info);
+        card.getStyleClass().add("doc-card");
+        card.setMaxWidth(Double.MAX_VALUE);
+        return card;
+    }
+
+    /** Modal de edição dos metadados de uma fonte já importada (URL permanece fixa). */
+    private void openDocEditModal(final Stage parent, final DocRepoUi repo,
+                                  final VBox cards, final Label count) {
+        if (repo == null || repo.id == null || repo.id.isEmpty()) return;
+        final Stage modal = new Stage();
+        modal.initOwner(parent);
+        modal.initModality(Modality.NONE);
+        modal.setTitle("Editar documentação");
+        modal.setMinWidth(520);
+
+        Label title = new Label("Editar: " + docRepoName(repo));
+        title.getStyleClass().add("panel-title");
+        Label url = new Label(nz(repo.url));
+        url.getStyleClass().add("doc-card-url");
+        url.setWrapText(true);
+
+        final TextField titleField = new TextField(nz(repo.title));
+        titleField.setPromptText("Nome da fonte");
+        final ComboBox<String> category = new ComboBox<String>();
+        category.getItems().setAll(DOC_CATEGORIES);
+        category.setEditable(true);
+        category.setValue(nz(repo.category).isEmpty() ? "linguagem" : nz(repo.category));
+        final TextField topicsField = new TextField(nz(repo.topics));
+        topicsField.setPromptText("Tópicos/escopo (ex.: java, maven, hibernate)");
+        final TextField versionField = new TextField(nz(repo.version));
+        versionField.setPromptText("Versão");
+        final TextField langField = new TextField(nz(repo.language));
+        langField.setPromptText("Linguagem/escopo primário");
+        final ComboBox<String> iconField = new ComboBox<String>();
+        iconField.setEditable(true);
+        iconField.getItems().add("(automático)");
+        java.util.List<String> iconKeys = new java.util.ArrayList<String>(DocIconCatalog.keys());
+        Collections.sort(iconKeys);
+        iconField.getItems().addAll(iconKeys);
+        String curIcon = DocIconCatalog.normalize(repo.icon);
+        iconField.setValue(curIcon.isEmpty() ? "(automático)" : curIcon);
+        final StackPane iconPreview = new StackPane();
+        iconPreview.setPrefSize(26, 26);
+        iconPreview.setMinSize(26, 26);
+        final java.util.List<Node> previewChildren = new ArrayList<Node>();
+        Runnable refreshPreview = new Runnable() {
+            @Override public void run() {
+                String v = null;
+                if (iconField.getEditor() != null) v = iconField.getEditor().getText();
+                if (v == null) v = iconField.getValue();
+                if (v == null || v.trim().isEmpty() || "(automático)".equals(v.trim())) v = "";
+                previewChildren.clear();
+                previewChildren.add(DocIconCatalog.badge(v, docRepoName(repo), 26));
+                iconPreview.getChildren().setAll(previewChildren);
+            }
+        };
+        refreshPreview.run();
+        iconField.valueProperty().addListener((obs, o, n) -> refreshPreview.run());
+        if (iconField.getEditor() != null) {
+            iconField.getEditor().textProperty().addListener((obs, o, n) -> refreshPreview.run());
+        }
+        Label iconLabel = new Label("Ícone");
+        iconLabel.getStyleClass().add("muted");
+        iconLabel.setPrefWidth(96);
+        HBox.setHgrow(iconField, Priority.ALWAYS);
+        iconField.setMaxWidth(Double.MAX_VALUE);
+        HBox iconRow = new HBox(8, iconLabel, iconField, iconPreview);
+        iconRow.setAlignment(Pos.CENTER_LEFT);
+
+        VBox form = new VBox(8,
+                formRow("Nome", titleField),
+                formRow("Categoria", category),
+                formRow("Tópicos", topicsField),
+                formRow("Linguagem", langField),
+                formRow("Versão", versionField),
+                iconRow);
+        Button cancel = new Button("Cancelar");
+        cancel.getStyleClass().add("ghost-btn");
+        cancel.setOnAction(e -> modal.close());
+        final Button save = new Button("Salvar");
+        save.getStyleClass().add("primary-cta");
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox actions = new HBox(8, spacer, cancel, save);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+
+        VBox root = new VBox(12, title, url, new Separator(), form, actions);
+        root.setPadding(new Insets(16));
+        root.getStyleClass().add("side-panel");
+
+        save.setOnAction(e -> {
+            @SuppressWarnings("unchecked")
+            List<DocRepoUi> current = cards.getUserData() instanceof List
+                    ? (List<DocRepoUi>) cards.getUserData() : new ArrayList<DocRepoUi>();
+            List<DocRepoUi> updated = new ArrayList<DocRepoUi>();
+            for (DocRepoUi r : current) {
+                DocRepoUi copy = new DocRepoUi();
+                copy.id = r.id;
+                copy.title = r.title;
+                copy.name = r.name;
+                copy.url = r.url;
+                copy.language = r.language;
+                copy.category = r.category;
+                copy.icon = r.icon;
+                copy.topics = r.topics;
+                copy.version = r.version;
+                copy.storageKey = r.storageKey;
+                copy.lastSync = r.lastSync;
+                copy.status = r.status;
+                copy.message = r.message;
+                copy.fileCount = r.fileCount;
+                if (repo.id.equals(r.id)) {
+                    copy.title = titleField.getText() == null ? "" : titleField.getText().trim();
+                    copy.name = copy.title;
+                    copy.category = category.getEditor() != null
+                            ? category.getEditor().getText().trim()
+                            : (category.getValue() == null ? "" : category.getValue().trim());
+                    copy.topics = topicsField.getText() == null ? "" : topicsField.getText().trim();
+                    copy.language = langField.getText() == null ? "" : langField.getText().trim();
+                    copy.version = versionField.getText() == null ? "" : versionField.getText().trim();
+                    String iconText = iconField.getEditor() != null
+                            ? iconField.getEditor().getText()
+                            : (iconField.getValue() == null ? "" : iconField.getValue());
+                    iconText = iconText == null ? "" : iconText.trim();
+                    copy.icon = "(automático)".equals(iconText) ? "" : DocIconCatalog.normalize(iconText);
+                }
+                updated.add(copy);
+            }
+            save.setDisable(true);
+            runAsync("Salvando alterações...", new Task<String>() {
+                @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/docs/repos/save", "POST",
+                            docSourcesJson(updated), true);
+                }
+            }, result -> {
+                save.setDisable(false);
+                modal.close();
+                status("Documentação atualizada");
+                loadDocs(parent, cards, count);
+            }, err -> {
+                save.setDisable(false);
+                showError(modal, "Edição", err.getMessage());
+            });
+        });
+
+        Scene scene = new Scene(root, 540, 420);
+        try {
+            java.net.URL css = getClass().getResource("/style.css");
+            if (css != null) scene.getStylesheets().add(css.toExternalForm());
+        } catch (Exception ignored) { }
+        modal.setScene(scene);
+        modal.show();
+    }
+
+    private static HBox formRow(String label, Region field) {
+        Label l = new Label(label);
+        l.getStyleClass().add("muted");
+        l.setPrefWidth(96);
+        HBox.setHgrow(field, Priority.ALWAYS);
+        field.setMaxWidth(Double.MAX_VALUE);
+        HBox row = new HBox(8, l, field);
+        row.setAlignment(Pos.CENTER_LEFT);
         return row;
     }
 
-    private static List<DocRepoUi> collectDocInputs(VBox rows) {
-        List<DocRepoUi> out = new ArrayList<DocRepoUi>();
-        for (Node n : rows.getChildren()) {
-            if (!(n.getUserData() instanceof DocInputRow)) continue;
-            DocInputRow in = (DocInputRow) n.getUserData();
-            String url = in.url.getText() == null ? "" : in.url.getText().trim();
-            if (url.isEmpty()) continue;
-            DocRepoUi r = new DocRepoUi();
-            r.id = in.id;
-            r.language = in.language;
-            r.storageKey = in.storageKey;
-            r.url = url;
-            r.title = in.title.getText() == null ? "" : in.title.getText().trim();
-            r.name = r.title;
-            r.category = in.category.getEditor() != null
-                    ? in.category.getEditor().getText().trim()
-                    : (in.category.getValue() == null ? "" : in.category.getValue().trim());
-            r.topics = in.topics.getText() == null ? "" : in.topics.getText().trim();
-            r.version = in.version.getText() == null ? "" : in.version.getText().trim();
-            out.add(r);
-        }
-        return out;
-    }
-
-    /** Recarrega as linhas sem perder fontes novas que o usu\u00e1rio ainda n\u00e3o salvou. */
-    private void fillDocRows(VBox rows, List<DocRepoUi> repos) {
-        List<DocRepoUi> pendentes = new ArrayList<DocRepoUi>();
-        for (Node n : rows.getChildren()) {
-            if (!(n.getUserData() instanceof DocInputRow)) continue;
-            DocInputRow in = (DocInputRow) n.getUserData();
-            if (in.locked) continue;
-            DocRepoUi r = new DocRepoUi();
-            r.url = in.url.getText() == null ? "" : in.url.getText().trim();
-            if (r.url.isEmpty()) continue;
-            r.title = in.title.getText() == null ? "" : in.title.getText().trim();
-            r.category = in.category.getEditor() != null
-                    ? in.category.getEditor().getText().trim()
-                    : (in.category.getValue() == null ? "" : in.category.getValue().trim());
-            r.topics = in.topics.getText() == null ? "" : in.topics.getText().trim();
-            r.version = in.version.getText() == null ? "" : in.version.getText().trim();
-            pendentes.add(r);
-        }
-        rows.getChildren().clear();
-        List<String> importadas = new ArrayList<String>();
-        if (repos != null) {
-            for (DocRepoUi r : repos) {
-                if (r.url != null && !r.url.trim().isEmpty()) {
-                    rows.getChildren().add(buildDocUrlRow(rows, r));
-                    importadas.add(r.url.trim());
-                }
-            }
-        }
-        for (DocRepoUi p : pendentes) {
-            if (!importadas.contains(p.url)) rows.getChildren().add(buildDocUrlRow(rows, p));
-        }
-        rows.getChildren().add(buildDocUrlRow(rows, null));
-    }
-
-    private void loadDocs(final Stage owner, final ListView<DocRepoUi> list, final VBox rows, final Label count) {
+    private void loadDocs(final Stage owner, final VBox cards, final Label count) {
         runAsync(null, new Task<String>() {
             @Override protected String call() throws Exception {
                 return httpGet(apiBase() + "/docs/repos", true);
             }
-        }, result -> {
-            List<DocRepoUi> repos = parseDocRepos(result);
-            list.getItems().setAll(repos);
-            fillDocRows(rows, repos);
-            int n = repos.size();
-            count.setText(n + (n == 1 ? " fonte" : " fontes"));
-        }, err -> status("Falha ao carregar documenta\u00e7\u00f5es: " + err.getMessage()));
+        }, result -> renderDocCards(owner, cards, count, parseDocRepos(result)),
+           err -> status("Falha ao carregar documentações: " + err.getMessage()));
     }
 
-    private void saveDocs(final Stage owner, final ListView<DocRepoUi> list, final VBox rows, final Label count) {
-        final List<DocRepoUi> fontes = collectDocInputs(rows);
-        runAsync("Salvando documenta\u00e7\u00f5es...", new Task<String>() {
+    private void syncDoc(final Stage owner, final VBox cards, final Label count, final String id) {
+        final String body = (id == null || id.isEmpty()) ? "{}" : "{\"id\":" + jsonQuote(id) + "}";
+        runAsync("Sincronizando documentação...", new Task<String>() {
             @Override protected String call() throws Exception {
-                return httpSend(apiBase() + "/docs/repos/save", "POST", docSourcesJson(fontes), true);
-            }
-        }, result -> { status("Documenta\u00e7\u00f5es salvas"); loadDocs(owner, list, rows, count); },
-           err -> showError(owner, "Documenta\u00e7\u00e3o", err.getMessage()));
-    }
-
-    private void syncDocs(final Stage owner, final ListView<DocRepoUi> list, final VBox rows, final Label count, final String id) {
-        final List<DocRepoUi> fontes = collectDocInputs(rows);
-        runAsync("Sincronizando documenta\u00e7\u00e3o...", new Task<String>() {
-            @Override protected String call() throws Exception {
-                httpSend(apiBase() + "/docs/repos/save", "POST", docSourcesJson(fontes), true);
-                String body = (id == null || id.isEmpty()) ? "{}" : "{\"id\":" + jsonQuote(id) + "}";
                 return httpSend(apiBase() + "/docs/sync", "POST", body, true);
             }
         }, result -> {
             String e = extractJsonString(result, "error");
-            if (e != null && !e.isEmpty() && !"null".equals(e)) status("Sincroniza\u00e7\u00e3o: " + e);
-            else status("Documenta\u00e7\u00e3o sincronizada");
-            loadDocs(owner, list, rows, count);
-        }, err -> showError(owner, "Sincroniza\u00e7\u00e3o", err.getMessage()));
+            if (e != null && !e.isEmpty() && !"null".equals(e)) status("Sincronização: " + e);
+            else status("Documentação sincronizada");
+            loadDocs(owner, cards, count);
+        }, err -> showError(owner, "Sincronização", err.getMessage()));
     }
 
-    private void deleteDoc(final Stage owner, final ListView<DocRepoUi> list, final VBox rows, final Label count, final DocRepoUi repo) {
+    private void deleteDoc(final Stage owner, final VBox cards, final Label count, final DocRepoUi repo) {
         if (repo == null || repo.id == null || repo.id.isEmpty()) return;
         String nome = docRepoName(repo);
         ButtonType btExcluir = new ButtonType("Excluir", ButtonBar.ButtonData.OK_DONE);
         ButtonType btCancelar = new ButtonType("Cancelar", ButtonBar.ButtonData.CANCEL_CLOSE);
         Alert a = new Alert(Alert.AlertType.CONFIRMATION,
                 "Remover \"" + nome + "\" e apagar os arquivos baixados localmente?\n\n"
-                        + "A documenta\u00e7\u00e3o deixar\u00e1 de aparecer no Tooltip, Autocomplete e nas respostas da IA.",
+                        + "A documentação deixará de aparecer no Tooltip, Autocomplete e nas respostas da IA.",
                 btExcluir, btCancelar);
         a.initOwner(owner);
-        a.setTitle("Excluir documenta\u00e7\u00e3o");
+        a.setTitle("Excluir documentação");
         a.setHeaderText("Excluir " + nome + "?");
         Optional<ButtonType> r = a.showAndWait();
         if (!r.isPresent() || r.get() != btExcluir) return;
         final String id = repo.id;
-        runAsync("Removendo documenta\u00e7\u00e3o...", new Task<String>() {
+        runAsync("Removendo documentação...", new Task<String>() {
             @Override protected String call() throws Exception {
-                // id e "owner/repo": vai na query, nunca no path (%2F e rejeitado pelo Tomcat).
                 return httpSend(apiBase() + "/docs/repos?id=" + urlEnc(id) + "&files=true", "DELETE", "", true);
             }
         }, result -> {
             String e = extractJsonString(result, "error");
             if (e != null && !e.isEmpty() && !"null".equals(e)) {
-                showError(owner, "Remo\u00e7\u00e3o", e);
+                showError(owner, "Remoção", e);
                 return;
             }
-            status("Documenta\u00e7\u00e3o removida: " + nome);
-            loadDocs(owner, list, rows, count);
-        }, err -> showError(owner, "Remo\u00e7\u00e3o", err.getMessage()));
+            status("Documentação removida: " + nome);
+            loadDocs(owner, cards, count);
+        }, err -> showError(owner, "Remoção", err.getMessage()));
     }
-
     private static String docSourcesJson(List<DocRepoUi> fontes) {
         StringBuilder json = new StringBuilder("{\"repos\":[");
         if (fontes != null) {
@@ -3198,6 +3203,7 @@ public class NoturnoDesktop extends Application {
                         .append(",\"name\":").append(jsonQuote(nz(r.name)))
                         .append(",\"language\":").append(jsonQuote(nz(r.language)))
                         .append(",\"category\":").append(jsonQuote(nz(r.category)))
+                        .append(",\"icon\":").append(jsonQuote(nz(r.icon)))
                         .append(",\"topics\":").append(jsonQuote(nz(r.topics)))
                         .append(",\"version\":").append(jsonQuote(nz(r.version)))
                         .append(",\"storageKey\":").append(jsonQuote(nz(r.storageKey)))
@@ -3271,6 +3277,7 @@ public class NoturnoDesktop extends Application {
             r.url = url;
             r.language = nz(extractJsonString(o, "language"));
             r.category = nz(extractJsonString(o, "category"));
+            r.icon = nz(extractJsonString(o, "icon"));
             List<String> topicList = extractJsonStringArray(o, "topics");
             StringBuilder topics = new StringBuilder();
             if (topicList != null) {

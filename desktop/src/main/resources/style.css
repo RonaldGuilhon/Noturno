@@ -1062,6 +1062,15 @@
 .doc-manager .list-cell { -fx-padding: 4 2 4 2; -fx-background-color: transparent; }
 .doc-manager .list-cell:filled:selected { -fx-background-color: transparent; }
 .doc-manager .list-cell:filled:hover { -fx-background-color: transparent; }
+.doc-scroll { -fx-background-color: transparent; -fx-background: transparent; -fx-border-color: transparent; }
+.doc-scroll > .viewport { -fx-background-color: transparent; }
+.doc-scroll .scroll-bar:vertical { -fx-background-color: rgba(255,255,255,0.04); }
+.doc-scroll .scroll-bar:vertical .thumb {
+    -fx-background-color: -c-line-hi;
+    -fx-background-radius: 999;
+    -fx-border-radius: 999;
+}
+.doc-cards { -fx-padding: 0 6 0 0; }
 .doc-card {
     -fx-background-color: -c-surface;
     -fx-border-color: -c-line;
@@ -1072,6 +1081,12 @@
 .doc-card:hover {
     -fx-background-color: -c-surface-hi;
     -fx-border-color: -c-line-hi;
+}
+.doc-icon-badge {
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+    -fx-border-width: 1;
+    -fx-alignment: center;
 }
 .doc-status-dot { -fx-font-size: 10px; }
 .doc-status-dot-ok { -fx-text-fill: -c-ok; }

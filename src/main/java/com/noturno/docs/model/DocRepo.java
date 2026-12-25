@@ -31,6 +31,8 @@ public class DocRepo {
     public String language;
     /** Categoria: linguagem | framework | ferramenta | servidor | arquitetura | seguranca | cli | referencia | geral. */
     public String category;
+    /** Slug do icone da tecnologia (ex.: java, spring, postgresql), resolvido automaticamente na importacao. */
+    public String icon;
     /** Topicos de aplicabilidade usados na busca (ex.: java, maven, hibernate, geral). */
     public List<String> topics = new ArrayList<String>();
     /** Versao opcional da tecnologia (ex.: "8", "17", "21"). */

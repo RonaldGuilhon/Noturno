@@ -170,6 +170,7 @@ public class DocsController {
         r.category = m.get("category") == null ? "" : String.valueOf(m.get("category"));
         r.version = m.get("version") == null ? "" : String.valueOf(m.get("version"));
         r.storageKey = m.get("storageKey") == null ? "" : String.valueOf(m.get("storageKey"));
+        r.icon = m.get("icon") == null ? "" : String.valueOf(m.get("icon"));
         Object topics = m.get("topics");
         if (topics instanceof List) {
             List<String> list = new ArrayList<String>();

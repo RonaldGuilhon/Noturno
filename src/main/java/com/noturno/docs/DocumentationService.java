@@ -47,7 +47,9 @@ public class DocumentationService {
         bootstrapped = true;
         try {
             List<DocRepo> repos = store.loadCatalog();
-            if (normalizeStorageKeys(repos)) store.saveCatalog(repos);
+            boolean changed = normalizeStorageKeys(repos);
+            if (ensureIcons(repos)) changed = true;
+            if (changed) store.saveCatalog(repos);
             if (!repos.isEmpty() && index.search("x", null, 1).isEmpty()) {
                 index.rebuild(repos);
             }
@@ -74,7 +76,28 @@ public class DocumentationService {
     }
 
     public List<DocRepo> listRepos() {
-        return store.loadCatalog();
+        List<DocRepo> repos = store.loadCatalog();
+        if (ensureIcons(repos)) store.saveCatalog(repos);
+        return repos;
+    }
+
+    /** Atribui automaticamente o icone de toda fonte que ainda nao tem um slug valido. */
+    private boolean ensureIcons(List<DocRepo> repos) {
+        boolean changed = false;
+        if (repos == null) return false;
+        for (DocRepo r : repos) {
+            if (r == null) continue;
+            String want = DocIconResolver.detect(r.icon, r);
+            if (!eq(r.icon, want)) {
+                r.icon = want;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    private static boolean eq(String a, String b) {
+        return (a == null ? "" : a).equals(b == null ? "" : b);
     }
 
     /** Cadastra uma URL e sincroniza imediatamente (metodo legado). */
@@ -145,6 +168,21 @@ public class DocumentationService {
             if (repo.status == null) {
                 repo.status = "never";
                 repo.message = "Nunca sincronizado";
+            }
+            // Icone automatico na importacao/edicao, preservando escolha explicita.
+            String explicitIcon = DocIconResolver.canonical(in.icon);
+            if (!explicitIcon.isEmpty()) {
+                repo.icon = explicitIcon;
+            } else {
+                DocRepo probe = new DocRepo();
+                probe.id = repo.id;
+                probe.title = repo.title;
+                probe.name = repo.name;
+                probe.url = repo.url;
+                probe.language = repo.language;
+                probe.category = repo.category;
+                probe.topics = repo.topics;
+                repo.icon = DocIconResolver.detect("", probe);
             }
 
             result.add(repo);
