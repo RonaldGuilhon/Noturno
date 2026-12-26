@@ -85,7 +85,9 @@ public class WorkspaceService {
                       for (Path segment : rel) {
                           String name = segment.toString();
                           // ignora pastas ocultas e pastas de build/dependencias em qualquer nivel
-                          if (name.startsWith(".") || IGNORED_DIRS.contains(name)) return false;
+                            // ignora pastas ocultas e pastas de build/dependencias em qualquer nivel (exceto .noturno)
+                            if (".noturno".equals(name)) continue;
+                            if (name.startsWith(".") || IGNORED_DIRS.contains(name)) return false;
                       }
                       return true;
                   })

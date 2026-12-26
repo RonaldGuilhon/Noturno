@@ -4,11 +4,13 @@ import com.noturno.intelligence.AskProjectService;
 import com.noturno.intelligence.InsightService;
 import com.noturno.intelligence.KnowledgeBaseService;
 import com.noturno.intelligence.ProjectIntelligenceService;
+import com.noturno.intelligence.ProjectMirrorService;
 import com.noturno.intelligence.model.CodeSymbol;
 import com.noturno.intelligence.model.ProjectIndex;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.nio.file.Files;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,15 +27,18 @@ public class IntelligenceController {
     private final KnowledgeBaseService knowledgeBaseService;
     private final InsightService insightService;
     private final AskProjectService askProjectService;
+    private final ProjectMirrorService mirrorService;
 
     public IntelligenceController(ProjectIntelligenceService intelligenceService,
                                   KnowledgeBaseService knowledgeBaseService,
                                   InsightService insightService,
-                                  AskProjectService askProjectService) {
+                                  AskProjectService askProjectService,
+                                  ProjectMirrorService mirrorService) {
         this.intelligenceService = intelligenceService;
         this.knowledgeBaseService = knowledgeBaseService;
         this.insightService = insightService;
         this.askProjectService = askProjectService;
+        this.mirrorService = mirrorService;
     }
 
     @PostMapping("/scan")
@@ -110,5 +115,44 @@ public class IntelligenceController {
     public ResponseEntity<Map<String, Object>> ask(@RequestBody Map<String, String> body) {
         String question = body == null ? null : body.get("question");
         return ResponseEntity.ok(askProjectService.ask(question));
+    }
+
+    // ---------------------- ETAPA 1: Inventario + Espelhamento .netuno ----------------------
+
+    @PostMapping("/mirror/run")
+    public ResponseEntity<Map<String, Object>> mirrorRun() throws Exception {
+        return ResponseEntity.ok(mirrorService.run());
+    }
+
+    @GetMapping("/mirror/status")
+    public ResponseEntity<Map<String, Object>> mirrorStatus() {
+        return ResponseEntity.ok(mirrorService.status());
+    }
+
+    @PostMapping("/mirror/cancel")
+    public ResponseEntity<Map<String, Object>> mirrorCancel() {
+        mirrorService.requestCancel();
+        return ResponseEntity.ok(mirrorService.status());
+    }
+
+    @GetMapping("/mirror/index")
+    public ResponseEntity<Map<String, Object>> mirrorIndex() throws Exception {
+        Map<String, Object> out = new HashMap<String, Object>();
+        java.nio.file.Path root = java.nio.file.Paths.get(".").toAbsolutePath().normalize();
+        // resolve from workspace via status/indexPath if present
+        Map<String, Object> st = mirrorService.status();
+        Object p = st.get("indexPath");
+        if (p != null) {
+            java.nio.file.Path idx = java.nio.file.Paths.get(String.valueOf(p));
+            if (Files.exists(idx)) {
+                out.put("exists", Boolean.TRUE);
+                out.put("path", idx.toString());
+                out.put("content", new String(Files.readAllBytes(idx), java.nio.charset.StandardCharsets.UTF_8));
+                return ResponseEntity.ok(out);
+            }
+        }
+        out.put("exists", Boolean.FALSE);
+        out.put("message", "Indice nao encontrado. Execute o espelhamento.");
+        return ResponseEntity.ok(out);
     }
 }
