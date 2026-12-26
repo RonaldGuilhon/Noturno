@@ -59,6 +59,9 @@ public class CommandService {
     @Autowired(required = false)
     private JdkManagerService jdkManagerService;
 
+    @Autowired(required = false)
+    private com.noturno.env.ToolEnvManagerService toolEnvManagerService;
+
     public CommandService(WorkspaceService workspaceService) {
         this.workspaceService = workspaceService;
     }
@@ -229,27 +232,39 @@ public class CommandService {
     }
     private void applyNoturnoJdkEnv(ProcessBuilder pb) {
         try {
-            if (jdkManagerService == null || pb == null) return;
+            if (pb == null) return;
             String workspaceRoot = null;
             try { if (workspaceService != null && workspaceService.getWorkspaceRoot() != null) workspaceRoot = workspaceService.getWorkspaceRoot().toString(); } catch (Exception ignored) {}
-            String javaHome = jdkManagerService.getJavaHomeForWorkspace(workspaceRoot);
-            if (javaHome == null || javaHome.trim().isEmpty()) return;
-            java.io.File bin = new java.io.File(javaHome, "bin");
-            if (!bin.isDirectory()) return;
             java.util.Map<String, String> env = pb.environment();
-            env.put("JAVA_HOME", javaHome);
-            // prepend bin to PATH (case-insensitive key on Windows)
-            String pathKey = "PATH";
-            for (String k : env.keySet()) { if ("PATH".equalsIgnoreCase(k)) { pathKey = k; break; } }
-            String old = env.get(pathKey);
-            String binPath = bin.getAbsolutePath();
-            if (old == null || old.trim().isEmpty()) {
-                env.put(pathKey, binPath);
-            } else if (!old.toLowerCase().startsWith(binPath.toLowerCase() + ";") && !old.equalsIgnoreCase(binPath)) {
-                env.put(pathKey, binPath + ";" + old);
+            if (jdkManagerService != null) {
+                String javaHome = jdkManagerService.getJavaHomeForWorkspace(workspaceRoot);
+                applyToolHomeEnv(env, "JAVA_HOME", javaHome);
+            }
+            if (toolEnvManagerService != null) {
+                applyToolHomeEnv(env, "MAVEN_HOME", toolEnvManagerService.getHomeForWorkspace("maven", workspaceRoot));
+                String mv = env.get("MAVEN_HOME");
+                if (mv != null && !mv.trim().isEmpty()) env.put("M2_HOME", mv);
+                applyToolHomeEnv(env, "GLASSFISH_HOME", toolEnvManagerService.getHomeForWorkspace("glassfish", workspaceRoot));
             }
         } catch (Exception ignored) {
             // nao bloqueia execucao de comandos
         }
     }
+
+    private void applyToolHomeEnv(java.util.Map<String, String> env, String homeName, String home) {
+        if (home == null || home.trim().isEmpty()) return;
+        java.io.File bin = new java.io.File(home, "bin");
+        env.put(homeName, home);
+        if (!bin.isDirectory()) return;
+        String pathKey = "PATH";
+        for (String k : env.keySet()) { if ("PATH".equalsIgnoreCase(k)) { pathKey = k; break; } }
+        String oldPath = env.get(pathKey);
+        String binPath = bin.getAbsolutePath();
+        if (oldPath == null || oldPath.trim().isEmpty()) {
+            env.put(pathKey, binPath);
+        } else if (!oldPath.toLowerCase().startsWith(binPath.toLowerCase() + ";") && !oldPath.equalsIgnoreCase(binPath)) {
+            env.put(pathKey, binPath + ";" + oldPath);
+        }
+    }
+
 }

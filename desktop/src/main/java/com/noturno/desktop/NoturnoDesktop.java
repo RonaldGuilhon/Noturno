@@ -2820,7 +2820,7 @@ public class NoturnoDesktop extends Application {
         Label jdkSub = new Label("Gerencie JDKs instalados, versao ativa da Noturno e variaveis JAVA_HOME/PATH do usuario.");
         jdkSub.getStyleClass().add("panel-sub");
         jdkSub.setWrapText(true);
-        Button jdkBtn = new Button("Gerenciador de JDKs");
+        Button jdkBtn = new Button("Ambiente Java");
         jdkBtn.getStyleClass().add("ghost-btn");
         jdkBtn.setOnAction(e -> openJdkManager());
         VBox jdkSection = new VBox(10, new Separator(), jdkTitle, jdkSub, new HBox(8, jdkBtn));
@@ -3085,10 +3085,25 @@ public class NoturnoDesktop extends Application {
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
         HBox titleBar = buildModalTitleBar(modal, "Gerenciador de JDKs");
-        VBox main = new VBox(0, titleBar, content);
-        main.getStyleClass().add("side-panel");
+        javafx.scene.control.TabPane tabs = new javafx.scene.control.TabPane();
+        tabs.getStyleClass().add("jdk-tabs");
+        tabs.setTabClosingPolicy(javafx.scene.control.TabPane.TabClosingPolicy.UNAVAILABLE);
+
+        StackPane jdkStack = new StackPane(content, jdkLoadingOverlay);
         VBox.setVgrow(content, Priority.ALWAYS);
-        StackPane root = new StackPane(main, jdkLoadingOverlay);
+        javafx.scene.control.Tab jdkTab = new javafx.scene.control.Tab("JDKs", jdkStack);
+        jdkTab.setClosable(false);
+
+        javafx.scene.control.Tab mavenTab = new javafx.scene.control.Tab("Maven", buildToolEnvTab(modal, "maven", "Maven", "MAVEN_HOME", "Gerencie instalacoes do Maven e o MAVEN_HOME do Windows / Noturno / projeto."));
+        mavenTab.setClosable(false);
+        javafx.scene.control.Tab gfTab = new javafx.scene.control.Tab("GlassFish", buildToolEnvTab(modal, "glassfish", "GlassFish", "GLASSFISH_HOME", "Gerencie instalacoes do GlassFish e o GLASSFISH_HOME do Windows / Noturno / projeto."));
+        gfTab.setClosable(false);
+        tabs.getTabs().addAll(jdkTab, mavenTab, gfTab);
+
+        VBox main = new VBox(0, titleBar, tabs);
+        main.getStyleClass().add("side-panel");
+        VBox.setVgrow(tabs, Priority.ALWAYS);
+        StackPane root = new StackPane(main);
 
         Scene scene = new Scene(root, 980, 700);
         try { java.net.URL css = getClass().getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
@@ -3097,6 +3112,179 @@ public class NoturnoDesktop extends Application {
         load.run();
     }
 
+    private Node buildToolEnvTab(final Stage modal, final String tool, final String label, final String envName, final String hint) {
+        final Label title = new Label(label);
+        title.getStyleClass().add("jdk-title");
+        final Label sub = new Label(hint);
+        sub.getStyleClass().add("muted");
+        sub.setWrapText(true);
+        VBox headText = new VBox(2, title, sub);
+
+        final Button refreshBtn = new Button("Detectar");
+        refreshBtn.getStyleClass().add("ghost-btn");
+        final Button clearProjectBtn = new Button("Limpar do projeto");
+        clearProjectBtn.getStyleClass().add("ghost-btn");
+        HBox headActions = new HBox(8, clearProjectBtn, refreshBtn);
+        headActions.setAlignment(Pos.CENTER_RIGHT);
+        Region headSpacer = new Region(); HBox.setHgrow(headSpacer, Priority.ALWAYS);
+        HBox header = new HBox(12, headText, headSpacer, headActions);
+        header.setAlignment(Pos.TOP_LEFT);
+
+        final Label winValue = new Label("...");
+        final Label noturnoValue = new Label("...");
+        final Label projectValue = new Label("...");
+        final Label verValue = new Label("...");
+
+        GridPane summary = new GridPane();
+        summary.setHgap(10); summary.setVgap(6); summary.getStyleClass().add("jdk-summary");
+        addJdkSummaryRow(summary, 0, envName + " (Windows):", winValue);
+        addJdkSummaryRow(summary, 1, label + " na Noturno:", noturnoValue);
+        addJdkSummaryRow(summary, 2, label + " do projeto:", projectValue);
+        addJdkSummaryRow(summary, 3, "Versão ativa:", verValue);
+
+        final VBox list = new VBox(8);
+        list.getStyleClass().add("jdk-list");
+        final Label listCount = new Label("");
+        listCount.getStyleClass().add("doc-count");
+        final ProgressIndicator spinner = new ProgressIndicator(); spinner.setMaxSize(34,34); spinner.setPrefSize(34,34);
+        final Label loadingText = new Label("Carregando..."); loadingText.getStyleClass().add("jdk-loading-text"); loadingText.setStyle("-fx-text-fill: #f1f3f6; -fx-font-size: 12px; -fx-font-weight: 600;");
+        VBox loadingCard = new VBox(10, spinner, loadingText); loadingCard.setAlignment(Pos.CENTER); loadingCard.getStyleClass().add("jdk-loading-card"); loadingCard.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        loadingCard.setStyle("-fx-background-color: #15171a; -fx-border-color: #2a2d32; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 22 30 22 30;");
+        final StackPane overlay = new StackPane(loadingCard); overlay.setAlignment(Pos.CENTER); overlay.getStyleClass().add("jdk-loading-overlay"); overlay.setVisible(false); overlay.setManaged(false); overlay.setPickOnBounds(true);
+        overlay.setStyle("-fx-background-color: rgba(0,0,0,0.45);");
+
+        ScrollPane scroll = new ScrollPane(list); scroll.setFitToWidth(true); scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER); scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED); scroll.getStyleClass().add("jdk-scroll");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+
+        Label listTitle = new Label("Instalações detectadas"); listTitle.getStyleClass().add("section-label");
+        Region sp = new Region(); HBox.setHgrow(sp, Priority.ALWAYS);
+        HBox listHeader = new HBox(8, listTitle, sp, listCount); listHeader.setAlignment(Pos.CENTER_LEFT);
+
+        final Label details = new Label("Selecione uma instalação para ver detalhes."); details.getStyleClass().add("muted"); details.setWrapText(true);
+
+        final String[] lastJson = new String[1];
+        final Runnable[] loadRef = new Runnable[1];
+        loadRef[0] = new Runnable() { @Override public void run() {
+            loadingText.setText("Carregando...");
+            overlay.setVisible(true); overlay.setManaged(true);
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception {
+                String wr = getCurrentWorkspaceRootCached();
+                String q = (wr == null || wr.trim().isEmpty()) ? "" : ("?workspaceRoot=" + urlEnc(wr));
+                return httpGet(apiBase() + "/tools/" + urlEnc(tool) + "/status" + q, true);
+            }}, json -> {
+                lastJson[0] = json;
+                renderToolStatus(modal, tool, label, envName, list, listCount, winValue, noturnoValue, projectValue, verValue, details, json, loadRef[0]);
+                overlay.setVisible(false); overlay.setManaged(false);
+            }, err -> {
+                overlay.setVisible(false); overlay.setManaged(false);
+                list.getChildren().clear();
+                Label errLbl = new Label("Falha ao carregar: " + err.getMessage()); errLbl.getStyleClass().add("muted"); errLbl.setWrapText(true); list.getChildren().add(errLbl);
+                details.setText("Falha: " + err.getMessage());
+            });
+        }};
+        final Runnable load = loadRef[0];
+        refreshBtn.setOnAction(e -> load.run());
+        clearProjectBtn.setOnAction(e -> {
+            String wr = getCurrentWorkspaceRootCached();
+            if (wr == null || wr.trim().isEmpty()) { status("Abra um projeto antes de limpar o " + label + " do projeto."); return; }
+            runAsync("Limpando " + label + " do projeto...", new Task<String>() { @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/tools/" + urlEnc(tool) + "/select-project", "POST", "{\"workspaceRoot\":" + jsonQuote(wr) + ",\"path\":\"\"}", true);
+            }}, r -> { status(label + " do projeto limpo."); load.run(); }, err -> showError(modal, label, err.getMessage()));
+        });
+
+        VBox content = new VBox(12, header, new Separator(), summary, details, new Separator(), listHeader, scroll);
+        content.setPadding(new Insets(16)); content.getStyleClass().add("jdk-content");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        StackPane stack = new StackPane(content, overlay);
+        VBox.setVgrow(stack, Priority.ALWAYS);
+
+        // initial load when tab is first shown
+        Platform.runLater(load);
+        return stack;
+    }
+
+    private void renderToolStatus(final Stage owner, final String tool, final String label, final String envName,
+                                  final VBox list, final Label listCount,
+                                  final Label winValue, final Label noturnoValue, final Label projectValue, final Label verValue,
+                                  final Label details, String json, final Runnable reload) {
+        list.getChildren().clear();
+        if (json == null || json.trim().isEmpty()) { listCount.setText("0"); return; }
+        winValue.setText(nz(extractJsonString(json, "windowsHome"), "(não definido)"));
+        noturnoValue.setText(nz(extractJsonString(json, "noturnoHome"), "(usar padrão/global)"));
+        projectValue.setText(nz(extractJsonString(json, "projectHome"), "(usar Noturno/global)"));
+        String v = extractJsonString(json, "versionLine"); String exe = extractJsonString(json, "activeExe");
+        verValue.setText(!nz(v,"").isEmpty() ? v : (!nz(exe,"").isEmpty() ? exe : "(não encontrado)"));
+
+        java.util.List<String> objs = extractJsonObjects(json, "installations");
+        listCount.setText(objs.size() + (objs.size() == 1 ? " instalação" : " instalações"));
+        if (objs.isEmpty()) {
+            Label empty = new Label("Nenhuma instalação detectada. Clique em Detectar ou verifique se está no PATH/" + envName + "."); empty.getStyleClass().add("muted"); empty.setWrapText(true); list.getChildren().add(empty);
+        }
+        for (String obj : objs) {
+            final String path = extractJsonString(obj, "path");
+            final String name = nz(extractJsonString(obj, "name"), path);
+            final String version = nz(extractJsonString(obj, "version"), "?");
+            final String exep = nz(extractJsonString(obj, "exe"), "");
+            final String source = nz(extractJsonString(obj, "source"), "");
+            final boolean activeWin = obj.contains("\"activeWindows\":true");
+            final boolean activeNot = obj.contains("\"activeNoturno\":true");
+            final boolean activeProj = obj.contains("\"activeProject\":true");
+
+            Label nameLbl = new Label(name); nameLbl.getStyleClass().add("jdk-name");
+            Label verLbl = new Label(version); verLbl.getStyleClass().add("jdk-version");
+            HBox badges = new HBox(6); badges.setAlignment(Pos.CENTER_LEFT);
+            if (activeWin) badges.getChildren().add(jdkBadge("Windows", "jdk-badge-win"));
+            if (activeNot) badges.getChildren().add(jdkBadge("Noturno", "jdk-badge-noturno"));
+            if (activeProj) badges.getChildren().add(jdkBadge("Projeto", "jdk-badge-project"));
+            Region topSp = new Region(); HBox.setHgrow(topSp, Priority.ALWAYS);
+            HBox top = new HBox(10, nameLbl, verLbl, topSp, badges); top.setAlignment(Pos.CENTER_LEFT);
+            Label pathLbl = new Label(shortenPath(path)); pathLbl.getStyleClass().addAll("muted","jdk-path"); pathLbl.setTooltip(new Tooltip(path));
+            Label meta = new Label((!exep.isEmpty() ? exep : "") + (!source.isEmpty() ? (exep.isEmpty()?"":"  ·  ") + "fonte: " + source : ""));
+            meta.getStyleClass().addAll("muted","jdk-meta"); meta.setWrapText(true);
+
+            Button useProject = new Button("Usar no projeto"); useProject.getStyleClass().add("ghost-btn");
+            Button useNoturno = new Button("Usar na Noturno"); useNoturno.getStyleClass().add("ghost-btn");
+            Button applyWin = new Button("Aplicar Windows (Usuário)"); applyWin.getStyleClass().add("ghost-btn");
+            Button applyWinSys = new Button("Aplicar Windows (Sistema/Admin)"); applyWinSys.getStyleClass().add("ghost-btn");
+            Button verifyBtn = new Button("Verificar"); verifyBtn.getStyleClass().add("ghost-btn");
+            Button openBtn = new Button("Abrir pasta"); openBtn.getStyleClass().add("ghost-btn");
+
+            useProject.setOnAction(e -> {
+                String wr = getCurrentWorkspaceRootCached();
+                if (wr == null || wr.trim().isEmpty()) { status("Abra um projeto antes."); return; }
+                runAsync("Definindo " + label + " do projeto...", new Task<String>() { @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/tools/" + urlEnc(tool) + "/select-project", "POST", "{\"workspaceRoot\":" + jsonQuote(wr) + ",\"path\":" + jsonQuote(path) + "}", true);
+                }}, r -> { status(label + " do projeto atualizado."); reload.run(); }, err -> showError(owner, label, err.getMessage()));
+            });
+            useNoturno.setOnAction(e -> runAsync("Definindo " + label + " da Noturno...", new Task<String>() { @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/tools/" + urlEnc(tool) + "/select", "POST", "{\"path\":" + jsonQuote(path) + "}", true);
+            }}, r -> { status(label + " da Noturno atualizado."); reload.run(); }, err -> showError(owner, label, err.getMessage())));
+            applyWin.setOnAction(e -> {
+                Alert c = new Alert(Alert.AlertType.CONFIRMATION); c.initOwner(owner); c.setTitle("Aplicar no Windows (Usuário)"); c.setHeaderText("Aplicar " + label + " no usuário atual?"); c.setContentText(envName + "=" + path + "\nPATH será atualizado para incluir o bin.\nUm backup será salvo em ~/.noturno/backups.");
+                c.showAndWait().ifPresent(bt -> { if (bt == ButtonType.OK) runAsync("Aplicando no Windows...", new Task<String>() { @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/tools/" + urlEnc(tool) + "/apply-windows", "POST", "{\"path\":" + jsonQuote(path) + ",\"confirm\":true,\"scope\":\"user\"}", true);
+                }}, r -> { Alert ok = new Alert(Alert.AlertType.INFORMATION); ok.initOwner(owner); ok.setTitle(label); ok.setHeaderText(null); ok.setContentText("Aplicado no Windows (Usuário). Abra um novo terminal para ver efeito completo."); ok.showAndWait(); reload.run(); }, err -> showError(owner, label, err.getMessage())); });
+            });
+            applyWinSys.setOnAction(e -> {
+                Alert c = new Alert(Alert.AlertType.CONFIRMATION); c.initOwner(owner); c.setTitle("Aplicar no Windows (Sistema)"); c.setHeaderText("Aplicar " + label + " no SISTEMA (todos os usuários)?"); c.setContentText(envName + "=" + path + "\nPode exigir Administrador. Um backup será salvo.");
+                c.showAndWait().ifPresent(bt -> { if (bt == ButtonType.OK) runAsync("Aplicando no Windows (Sistema)...", new Task<String>() { @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/tools/" + urlEnc(tool) + "/apply-windows", "POST", "{\"path\":" + jsonQuote(path) + ",\"confirm\":true,\"scope\":\"machine\"}", true);
+                }}, r -> { Alert ok2 = new Alert(Alert.AlertType.INFORMATION); ok2.initOwner(owner); ok2.setTitle(label); ok2.setHeaderText(null); ok2.setContentText("Aplicado no Windows (Sistema). Abra um novo terminal para ver efeito completo."); ok2.showAndWait(); reload.run(); }, err -> showError(owner, label, err.getMessage())); });
+            });
+            verifyBtn.setOnAction(e -> runAsync("Verificando " + label + "...", new Task<String>() { @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/tools/" + urlEnc(tool) + "/verify", "POST", "{\"path\":" + jsonQuote(path) + "}", true);
+            }}, r -> { String vv = extractJsonString(r, "version"); Alert vi = new Alert(Alert.AlertType.INFORMATION); vi.initOwner(owner); vi.setTitle("Verificação " + label); vi.setHeaderText(null); vi.setContentText((!nz(vv,"").isEmpty()?vv:nz(extractJsonString(r,"version"),"(sem versão)")) + "\n\n" + path); vi.showAndWait(); }, err -> showError(owner, "Verificação " + label, err.getMessage())));
+            openBtn.setOnAction(e -> { try { if (java.awt.Desktop.isDesktopSupported()) java.awt.Desktop.getDesktop().open(new File(path)); } catch (Exception ex) { showError(owner, "Abrir pasta", ex.getMessage()); } });
+
+            Region aSp = new Region(); HBox.setHgrow(aSp, Priority.ALWAYS);
+            HBox actions = new HBox(6, useProject, useNoturno, applyWin, applyWinSys, aSp, verifyBtn, openBtn);
+            actions.setAlignment(Pos.CENTER_LEFT); actions.getStyleClass().add("jdk-card-actions");
+
+            VBox card = new VBox(6, top, pathLbl, meta, actions); card.getStyleClass().add("jdk-card"); if (activeProj || activeNot) card.getStyleClass().add("jdk-card-active");
+            card.setOnMouseClicked(ev -> details.setText(name + "\n" + path + (!exep.isEmpty()?"\nExecutável: "+exep:"") + (!version.isEmpty()?"\nVersão: "+version:"")));
+            list.getChildren().add(card);
+        }
+    }
     private void addJdkSummaryRow(GridPane grid, int row, String label, Label value) {
         Label l = new Label(label);
         l.getStyleClass().add("jdk-summary-label");
@@ -3914,6 +4102,7 @@ public class NoturnoDesktop extends Application {
     }
 
     private static String nz(String s) { return (s == null || "null".equals(s)) ? "" : s; }
+    private static String nz(String s, String fallback) { String v = nz(s); return v.isEmpty() ? (fallback == null ? "" : fallback) : v; }
 
     private Node buildEditorShell() {
         editorTabs = new TabPane();

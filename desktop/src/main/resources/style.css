@@ -1269,3 +1269,12 @@
     -fx-font-weight: 600;
 }
 .jdk-loading-overlay .progress-indicator { -fx-progress-color: -c-accent; }
+
+/* Tool env tabs */
+.jdk-tabs { -fx-background-color: transparent; }
+.jdk-tabs .tab-header-area .tab-header-background { -fx-background-color: #0f1012; -fx-border-color: #23262b; -fx-border-width: 0 0 1 0; }
+.jdk-tabs .tab { -fx-background-color: #141618; -fx-background-radius: 6 6 0 0; -fx-padding: 6 14 6 14; }
+.jdk-tabs .tab:selected { -fx-background-color: #1a1d21; }
+.jdk-tabs .tab-label { -fx-text-fill: #cfd3da; -fx-font-size: 12px; -fx-font-weight: 600; }
+.jdk-tabs .tab:selected .tab-label { -fx-text-fill: #f2f4f7; }
+.jdk-tabs .focus-indicator { -fx-border-color: transparent; }
