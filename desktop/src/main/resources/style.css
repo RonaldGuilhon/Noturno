@@ -100,6 +100,17 @@
 /* ---- Controles da janela (barra de título própria) ---- */
 .win-controls { -fx-padding: 0 0 0 2; }
 .win-btn { -fx-padding: 0; -fx-background-radius: 6; }
+
+/* Barra de titulo dos modais (sem barra nativa do Windows) */
+.modal-titlebar {
+    -fx-background-color: #000000;
+    -fx-padding: 8 10 8 12;
+    -fx-border-color: transparent transparent -c-line transparent;
+    -fx-border-width: 0 0 1 0;
+}
+.modal-titlebar .panel-title {
+    -fx-font-size: 12px;
+}
 .brand-bar {
     -fx-background-color: linear-gradient(to bottom, #12151a, -c-bg);
     -fx-padding: 12 18 10 18;
@@ -1124,3 +1135,122 @@
 .doc-del-btn { -fx-text-fill: #f2a3a3; }
 .doc-del-btn:hover { -fx-background-color: rgba(239,107,107,0.12); -fx-border-color: rgba(239,107,107,0.35); }
 .doc-del-btn:pressed { -fx-background-color: rgba(239,107,107,0.20); }
+
+/* ---- JDK manager modal (simples/enxuto) ---- */
+.jdk-content { -fx-background-color: -c-bg; }
+.jdk-title { -fx-text-fill: -c-fg-strong; -fx-font-size: 16px; -fx-font-weight: 800; }
+.jdk-summary {
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 10 12 10 12;
+}
+.jdk-summary-label { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; -fx-font-weight: 700; }
+.jdk-summary-value {
+    -fx-text-fill: -c-fg;
+    -fx-font-size: 11px;
+    -fx-font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+}
+.jdk-details {
+    -fx-text-fill: -c-fg-faint;
+    -fx-font-size: 10px;
+    -fx-font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+}
+.jdk-scroll { -fx-background-color: transparent; -fx-background: transparent; -fx-border-color: transparent; }
+.jdk-scroll > .viewport { -fx-background-color: transparent; }
+.jdk-list { -fx-padding: 2 4 2 0; }
+.jdk-card {
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 10 12 10 12;
+}
+.jdk-card:hover { -fx-background-color: -c-surface-hi; -fx-border-color: -c-line-hi; }
+.jdk-card-active { -fx-border-color: -c-accent-line; }
+.jdk-card-title { -fx-text-fill: -c-fg-strong; -fx-font-size: 12.5px; -fx-font-weight: 700; }
+.jdk-card-meta { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; }
+.jdk-card-path {
+    -fx-text-fill: -c-fg-faint;
+    -fx-font-size: 10px;
+    -fx-font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+}
+.jdk-card-actions { -fx-padding: 2 0 0 0; }
+.jdk-version-pill {
+    -fx-text-fill: -c-accent;
+    -fx-background-color: transparent;
+    -fx-border-color: -c-accent-line;
+    -fx-border-radius: 999;
+    -fx-background-radius: 999;
+    -fx-padding: 1 7 1 7;
+    -fx-font-size: 9px;
+    -fx-font-weight: 700;
+}
+.jdk-badge {
+    -fx-padding: 2 7 2 7;
+    -fx-background-radius: 999;
+    -fx-font-size: 9px;
+    -fx-font-weight: 700;
+}
+.jdk-badge-project { -fx-text-fill: #ffd86a; -fx-background-color: rgba(245,200,76,0.12); }
+.jdk-badge-noturno { -fx-text-fill: #b9d7ff; -fx-background-color: rgba(120,170,255,0.10); }
+.jdk-badge-windows { -fx-text-fill: -c-ok; -fx-background-color: rgba(110,231,183,0.10); }
+.jdk-install-card {
+    -fx-background-color: transparent;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 10 12 10 12;
+}
+.jdk-input {
+    -fx-background-color: -c-bg-deep;
+    -fx-text-fill: -c-fg;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-padding: 6 10 6 10;
+}
+.jdk-progress { -fx-accent: -c-accent; }
+.jdk-progress .bar { -fx-background-color: -c-accent; -fx-background-radius: 999; }
+.jdk-progress .track { -fx-background-color: rgba(255,255,255,0.08); -fx-background-radius: 999; }
+.jdk-log {
+    -fx-text-fill: -c-fg-dim;
+    -fx-font-size: 10px;
+    -fx-font-family: "JetBrains Mono", "Cascadia Mono", "Consolas", monospace;
+}
+.jdk-empty {
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 14;
+}
+
+/* modal titlebar buttons (match IDE) */
+.modal-titlebar .win-btn {
+    -fx-background-color: transparent;
+    -fx-border-color: transparent;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+    -fx-padding: 0;
+    -fx-min-width: 30;
+    -fx-pref-width: 30;
+    -fx-max-width: 30;
+    -fx-min-height: 28;
+    -fx-pref-height: 28;
+    -fx-max-height: 28;
+    -fx-cursor: hand;
+}
+.modal-titlebar .win-btn:hover {
+    -fx-background-color: rgba(255,255,255,0.08);
+    -fx-border-color: transparent;
+}
+.modal-titlebar .win-close:hover {
+    -fx-background-color: #e5484d;
+}
+.modal-titlebar .win-btn:pressed {
+    -fx-background-color: rgba(255,255,255,0.14);
+}
+.jdk-loading { -fx-padding: 18 6 18 6; }
+.jdk-loading .progress-indicator { -fx-progress-color: -c-accent; }

@@ -1,7 +1,9 @@
 package com.noturno.service;
 
 import com.noturno.config.OllamaConfig;
+import com.noturno.env.JdkManagerService;
 import com.noturno.model.ExecRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -53,6 +55,9 @@ public class CommandService {
     private static final int DEFAULT_TIMEOUT_SECONDS = 30;
 
     private final WorkspaceService workspaceService;
+
+    @Autowired(required = false)
+    private JdkManagerService jdkManagerService;
 
     public CommandService(WorkspaceService workspaceService) {
         this.workspaceService = workspaceService;
@@ -108,6 +113,7 @@ public class CommandService {
             ProcessBuilder pb = new ProcessBuilder(args);
             pb.directory(cwd.toFile());
             pb.redirectErrorStream(true);
+            applyNoturnoJdkEnv(pb);
 
             Process process = pb.start();
             StringBuilder output = new StringBuilder();
@@ -220,5 +226,30 @@ public class CommandService {
         public void setOutput(String output) { this.output = output; }
         public int getExitCode() { return exitCode; }
         public void setExitCode(int exitCode) { this.exitCode = exitCode; }
+    }
+    private void applyNoturnoJdkEnv(ProcessBuilder pb) {
+        try {
+            if (jdkManagerService == null || pb == null) return;
+            String workspaceRoot = null;
+            try { if (workspaceService != null && workspaceService.getWorkspaceRoot() != null) workspaceRoot = workspaceService.getWorkspaceRoot().toString(); } catch (Exception ignored) {}
+            String javaHome = jdkManagerService.getJavaHomeForWorkspace(workspaceRoot);
+            if (javaHome == null || javaHome.trim().isEmpty()) return;
+            java.io.File bin = new java.io.File(javaHome, "bin");
+            if (!bin.isDirectory()) return;
+            java.util.Map<String, String> env = pb.environment();
+            env.put("JAVA_HOME", javaHome);
+            // prepend bin to PATH (case-insensitive key on Windows)
+            String pathKey = "PATH";
+            for (String k : env.keySet()) { if ("PATH".equalsIgnoreCase(k)) { pathKey = k; break; } }
+            String old = env.get(pathKey);
+            String binPath = bin.getAbsolutePath();
+            if (old == null || old.trim().isEmpty()) {
+                env.put(pathKey, binPath);
+            } else if (!old.toLowerCase().startsWith(binPath.toLowerCase() + ";") && !old.equalsIgnoreCase(binPath)) {
+                env.put(pathKey, binPath + ";" + old);
+            }
+        } catch (Exception ignored) {
+            // nao bloqueia execucao de comandos
+        }
     }
 }
