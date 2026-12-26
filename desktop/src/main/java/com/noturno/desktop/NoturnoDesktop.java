@@ -2834,9 +2834,15 @@ public class NoturnoDesktop extends Application {
         return box;
     }
 
-    // ---------------- Variaveis de Ambiente / JDKs ----------------
+    private volatile String lastJdkStatusJson;
 
     // ---------------- Variaveis de Ambiente / JDKs ----------------
+
+    private volatile String lastJdkStatusJson;
+
+    // ---------------- Variaveis de Ambiente / JDKs ----------------
+
+    private volatile String lastJdkStatusJson;
 
     // ---------------- Variaveis de Ambiente / JDKs ----------------
 
@@ -2958,6 +2964,7 @@ public class NoturnoDesktop extends Application {
                     }
                 }, json -> {
                     lastJson[0] = json;
+                    lastJdkStatusJson = json;
                     renderJdkStatus(modal, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes.isSelected());
                     status("JDKs atualizados");
                 }, err -> {
@@ -2972,7 +2979,7 @@ public class NoturnoDesktop extends Application {
             }
         };
 
-        showRuntimes.setOnAction(e -> { if (lastJson[0] != null) renderJdkStatus(modal, list, listCount, winValue, noturnoValue, projectValue, details, lastJson[0], showRuntimes.isSelected()); });
+        showRuntimes.setOnAction(e -> { String j = lastJdkStatusJson != null ? lastJdkStatusJson : lastJson[0]; if (j != null) renderJdkStatus(modal, list, listCount, winValue, noturnoValue, projectValue, details, j, showRuntimes.isSelected()); });
         refreshBtn.setOnAction(e -> load.run());
         diagBtn.setOnAction(e -> {
             final String wr = getCurrentWorkspaceRootCached();
@@ -3027,7 +3034,7 @@ public class NoturnoDesktop extends Application {
                         String st = httpGet(apiBase() + "/jdk/install-status", true);
                         final String msg = nz(extractJsonString(st, "message"));
                         final String phase = nz(extractJsonString(st, "phase"));
-                        final String pct = nz(extractJsonString(st, "percent"));
+                        final int pctNum = extractJsonInt(st, "percent"); final String pct = String.valueOf(pctNum);
                         final String ilog = nz(extractJsonString(st, "log"));
                         Platform.runLater(() -> {
                             double p = 0;
@@ -3336,13 +3343,19 @@ public class NoturnoDesktop extends Application {
     private void openJdkManagerRefresh(final Stage owner, final VBox list, final Label listCount,
                                        final Label winValue, final Label noturnoValue, final Label projectValue,
                                        final Label details, final boolean showRuntimes) {
+        Label loading = new Label("Atualizando...");
+        loading.getStyleClass().add("muted");
+        list.getChildren().setAll(loading);
         runAsync(null, new Task<String>() {
             @Override protected String call() throws Exception {
                 String wr = getCurrentWorkspaceRootCached();
                 String q = (wr == null || wr.trim().isEmpty()) ? "" : ("?workspaceRoot=" + urlEnc(wr));
                 return httpGet(apiBase() + "/jdk/status" + q, true);
             }
-        }, json -> renderJdkStatus(owner, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes),
+        }, json -> { lastJdkStatusJson = json; renderJdkStatus(owner, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes); },
+           err -> status("Falha ao atualizar JDKs: " + err.getMessage()));
+    }
+        }, json -> { lastJdkStatusJson = json; renderJdkStatus(owner, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes); },
            err -> status("Falha ao atualizar JDKs: " + err.getMessage()));
     }
 

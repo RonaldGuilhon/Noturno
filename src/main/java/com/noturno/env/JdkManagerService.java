@@ -801,22 +801,45 @@ public class JdkManagerService {
         if (json == null) return new String[]{null, null, null};
         Matcher nm = Pattern.compile("\"name\"\\s*:\\s*\"([^\"]+\\.zip)\"", Pattern.CASE_INSENSITIVE).matcher(json);
         if (!nm.find()) {
-            Matcher nm2 = Pattern.compile("\"name\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
-            if (nm2.find()) name = nm2.group(1);
-            return new String[]{name, findJsonString(json, "link"), findJsonString(json, "checksum")};
+            return new String[]{null, null, null};
         }
         name = nm.group(1);
         int center = nm.start();
-        int from = Math.max(0, center - 2000);
-        int to = Math.min(json.length(), center + 4000);
+        int from = Math.max(0, center - 3000);
+        int to = Math.min(json.length(), center + 5000);
         String window = json.substring(from, to);
-        link = findJsonString(window, "link");
-        checksum = findJsonString(window, "checksum");
-        if (isBlank(link)) link = findJsonString(json, "link");
-        if (isBlank(checksum)) checksum = findJsonString(json, "checksum");
+        // prefer link that points to a .zip
+        Matcher lm = Pattern.compile("\"link\"\\s*:\\s*\"([^\"]+\\.zip[^\"]*)\"", Pattern.CASE_INSENSITIVE).matcher(window);
+        if (lm.find()) {
+            link = lm.group(1);
+            int lpos = lm.start();
+            // pick checksum closest to the zip link (can appear before or after)
+            Matcher cm = Pattern.compile("\"checksum\"\\s*:\\s*\"([^\"]+)\"").matcher(window);
+            int bestDist = Integer.MAX_VALUE;
+            while (cm.find()) {
+                int dist = Math.abs(cm.start() - lpos);
+                if (dist < bestDist) { bestDist = dist; checksum = cm.group(1); }
+            }
+        } else {
+            link = findJsonString(window, "link");
+            checksum = findJsonString(window, "checksum");
+        }
+        if (isBlank(link)) {
+            Matcher lm2 = Pattern.compile("\"link\"\\s*:\\s*\"([^\"]+\\.zip[^\"]*)\"", Pattern.CASE_INSENSITIVE).matcher(json);
+            if (lm2.find()) link = lm2.group(1);
+        }
+        if (isBlank(checksum)) {
+            if (!isBlank(link)) {
+                int idx = json.indexOf(link);
+                if (idx >= 0) {
+                    String around = json.substring(Math.max(0, idx - 1500), Math.min(json.length(), idx + 1500));
+                    checksum = findJsonString(around, "checksum");
+                }
+            }
+            if (isBlank(checksum)) checksum = findJsonString(json, "checksum");
+        }
         return new String[]{name, link, checksum};
     }
-
     private String findJsonString(String json, String key) {
         if (json == null) return null;
         Matcher m = Pattern.compile("\"" + Pattern.quote(key) + "\"\\s*:\\s*\"([^\"]+)\"").matcher(json);
