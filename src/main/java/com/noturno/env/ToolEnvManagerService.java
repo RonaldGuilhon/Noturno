@@ -4,11 +4,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 
 import java.io.*;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.security.MessageDigest;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 @Service
 public class ToolEnvManagerService {
@@ -16,12 +23,26 @@ public class ToolEnvManagerService {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private final Path configFile;
     private final Path backupDir;
+    private final Path toolsDir;
+    private final Map<String, InstallJob> installJobs = new ConcurrentHashMap<String, InstallJob>();
+
+    public static class InstallJob {
+        public volatile String id;
+        public volatile String tool;
+        public volatile String version;
+        public volatile String status = "RUNNING"; // RUNNING|DONE|ERROR
+        public volatile String message = "";
+        public volatile int percent = 0;
+        public volatile String installedPath;
+        public volatile String log = "";
+    }
 
     public ToolEnvManagerService() {
         String home = System.getProperty("user.home");
         Path base = Paths.get(home, ".noturno");
         this.configFile = base.resolve("tools-env.json");
         this.backupDir = base.resolve("backups");
+        this.toolsDir = base.resolve("tools");
     }
 
     public static class Spec {
@@ -385,6 +406,228 @@ public class ToolEnvManagerService {
             if (!isBlank(tc.noturnoHome) && new File(tc.noturnoHome).isDirectory()) return new File(tc.noturnoHome).getAbsolutePath();
         }
         return null;
+    }
+
+    // ---------------- catalog / install ----------------
+
+    public List<Map<String, Object>> catalog(String tool) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        if ("maven".equalsIgnoreCase(tool)) {
+            out.add(cat("maven", "3.9.9", "https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.zip", "https://archive.apache.org/dist/maven/maven-3/3.9.9/binaries/apache-maven-3.9.9-bin.zip.sha512"));
+            out.add(cat("maven", "3.9.8", "https://archive.apache.org/dist/maven/maven-3/3.9.8/binaries/apache-maven-3.9.8-bin.zip", "https://archive.apache.org/dist/maven/maven-3/3.9.8/binaries/apache-maven-3.9.8-bin.zip.sha512"));
+            out.add(cat("maven", "3.9.6", "https://archive.apache.org/dist/maven/maven-3/3.9.6/binaries/apache-maven-3.9.6-bin.zip", "https://archive.apache.org/dist/maven/maven-3/3.9.6/binaries/apache-maven-3.9.6-bin.zip.sha512"));
+            out.add(cat("maven", "3.8.8", "https://archive.apache.org/dist/maven/maven-3/3.8.8/binaries/apache-maven-3.8.8-bin.zip", "https://archive.apache.org/dist/maven/maven-3/3.8.8/binaries/apache-maven-3.8.8-bin.zip.sha512"));
+        } else if ("glassfish".equalsIgnoreCase(tool)) {
+            out.add(cat("glassfish", "7.0.21", "https://download.eclipse.org/ee4j/glassfish/glassfish-7.0.21.zip", null));
+            out.add(cat("glassfish", "7.0.15", "https://download.eclipse.org/ee4j/glassfish/glassfish-7.0.15.zip", null));
+            out.add(cat("glassfish", "6.2.5", "https://download.eclipse.org/ee4j/glassfish/glassfish-6.2.5.zip", null));
+            out.add(cat("glassfish", "5.1.0", "https://download.eclipse.org/ee4j/glassfish/glassfish-5.1.0.zip", null));
+        }
+        return out;
+    }
+
+    private Map<String, Object> cat(String tool, String version, String url, String shaUrl) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        m.put("tool", tool); m.put("version", version); m.put("url", url); m.put("shaUrl", shaUrl);
+        m.put("name", ("maven".equals(tool) ? "Maven " : "GlassFish ") + version);
+        return m;
+    }
+
+    public synchronized InstallJob startInstall(String tool, String version) throws Exception {
+        Spec sp = spec(tool);
+        Map<String, Object> item = findCatalogItem(tool, version);
+        if (item == null) throw new IllegalArgumentException("Versao nao encontrada no catalogo: " + version);
+        final String url = String.valueOf(item.get("url"));
+        final String shaUrl = item.get("shaUrl") == null ? null : String.valueOf(item.get("shaUrl"));
+        final InstallJob job = new InstallJob();
+        job.id = tool + "-" + version + "-" + System.currentTimeMillis();
+        job.tool = sp.tool; job.version = version;
+        job.message = "Iniciando download...";
+        job.log = "Preparando instalacao de " + sp.tool + " " + version + "\n";
+        installJobs.put(job.id, job);
+
+        final Path targetRoot = toolsDir.resolve(sp.tool);
+        final Path destDir = targetRoot.resolve(sp.tool + "-" + version.replace('.', '_'));
+        if (Files.exists(destDir)) {
+            // if already exists and looks valid, return as done
+            if (isToolHome(destDir.toFile(), sp)) {
+                job.status = "DONE"; job.percent = 100; job.installedPath = destDir.toAbsolutePath().toString();
+                job.message = "Já instalado."; job.log += "Já existe: " + destDir + "\n";
+                return job;
+            }
+        }
+
+        Thread t = new Thread(new Runnable() { public void run() {
+            try {
+                Files.createDirectories(targetRoot);
+                Path tmp = Files.createTempFile("noturno-" + sp.tool + "-", ".zip");
+                try {
+                    job.message = "Baixando..."; job.log += "URL: " + url + "\n";
+                    downloadToFile(url, tmp, job);
+                    if (!isBlank(shaUrl)) {
+                        job.message = "Verificando checksum..."; job.log += "Baixando checksum: " + shaUrl + "\n";
+                        String sha = downloadText(shaUrl).trim();
+                        String expected = sha.split("\\s+")[0].trim();
+                        String algo = expected.length() == 128 ? "SHA-512" : (expected.length() == 64 ? "SHA-256" : null);
+                        if (algo != null) {
+                            String got = shaFile(tmp, algo);
+                            job.log += "Checksum esperado ("+algo+"): " + expected + "\n";
+                            job.log += "Checksum calculado: " + got + "\n";
+                            if (!expected.equalsIgnoreCase(got)) {
+                                throw new IOException("Checksum invalido para o pacote baixado");
+                            }
+                        } else {
+                            job.log += "Checksum ignorado (formato desconhecido).\n";
+                        }
+                    } else {
+                        job.log += "Sem checksum publicado para esta versao (download sem verificacao de hash).\n";
+                    }
+                    job.message = "Extraindo..."; job.percent = Math.max(job.percent, 90);
+                    Path extractRoot = targetRoot.resolve(".tmp-extract-" + System.currentTimeMillis());
+                    Files.createDirectories(extractRoot);
+                    unzip(tmp, extractRoot);
+                    Path home = detectExtractedHome(extractRoot, sp);
+                    if (home == null) throw new IOException("Nao foi possivel localizar o diretorio do " + sp.tool + " apos extracao.");
+                    if (Files.exists(destDir)) deleteRecursive(destDir);
+                    Files.createDirectories(destDir.getParent());
+                    Files.move(home, destDir);
+                    // cleanup extract root
+                    try { deleteRecursive(extractRoot); } catch (Exception ignored) {}
+                    if (!isToolHome(destDir.toFile(), sp)) throw new IOException("Instalacao extraida, mas o executavel nao foi encontrado.");
+                    job.installedPath = destDir.toAbsolutePath().toString();
+                    job.percent = 100; job.status = "DONE"; job.message = "Instalacao concluida.";
+                    job.log += "Instalado em: " + job.installedPath + "\n";
+                } finally {
+                    try { Files.deleteIfExists(tmp); } catch (Exception ignored) {}
+                }
+            } catch (Exception e) {
+                job.status = "ERROR";
+                job.message = e.getMessage() == null ? "Falha na instalacao" : e.getMessage();
+                job.log += "ERRO: " + job.message + "\n";
+            }
+        } }, "noturno-tool-install-" + sp.tool);
+        t.setDaemon(true);
+        t.start();
+        return job;
+    }
+
+    public InstallJob getInstallJob(String id) { return id == null ? null : installJobs.get(id); }
+
+    private Map<String, Object> findCatalogItem(String tool, String version) {
+        for (Map<String, Object> it : catalog(tool)) {
+            if (version != null && version.equalsIgnoreCase(String.valueOf(it.get("version")))) return it;
+        }
+        return null;
+    }
+
+    private void downloadToFile(String urlStr, Path dest, InstallJob job) throws Exception {
+        HttpURLConnection conn = openConnection(urlStr);
+        int code = conn.getResponseCode();
+        if (code >= 300 && code < 400) {
+            String loc = conn.getHeaderField("Location");
+            if (!isBlank(loc)) { conn.disconnect(); conn = openConnection(loc); code = conn.getResponseCode(); }
+        }
+        if (code != 200) throw new IOException("HTTP " + code + " ao baixar pacote");
+        long total = conn.getContentLengthLong();
+        InputStream in = conn.getInputStream();
+        OutputStream out = null;
+        try {
+            out = Files.newOutputStream(dest);
+            byte[] buf = new byte[8192]; int n; long read = 0; long lastPct = -1;
+            while ((n = in.read(buf)) >= 0) {
+                out.write(buf, 0, n); read += n;
+                if (total > 0) {
+                    int pct = (int) Math.max(1, Math.min(89, (read * 89L) / total));
+                    job.percent = pct;
+                    if (pct != lastPct && pct % 5 == 0) { job.message = "Baixando... " + pct + "%"; lastPct = pct; }
+                } else {
+                    job.message = "Baixando... " + (read / (1024*1024)) + " MB";
+                }
+            }
+        } finally {
+            try { if (out != null) out.close(); } catch (Exception ignored) {}
+            try { in.close(); } catch (Exception ignored) {}
+            conn.disconnect();
+        }
+    }
+
+    private HttpURLConnection openConnection(String urlStr) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+        conn.setInstanceFollowRedirects(true);
+        conn.setConnectTimeout(15000);
+        conn.setReadTimeout(60000);
+        conn.setRequestProperty("User-Agent", "Noturno/2.0 (Windows; Java)");
+        conn.setRequestProperty("Accept", "*/*");
+        return conn;
+    }
+
+    private String downloadText(String urlStr) throws Exception {
+        HttpURLConnection conn = openConnection(urlStr);
+        try {
+            int code = conn.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = conn.getHeaderField("Location");
+                if (!isBlank(loc)) { conn.disconnect(); conn = openConnection(loc); code = conn.getResponseCode(); }
+            }
+            if (code != 200) throw new IOException("HTTP " + code + " ao baixar checksum");
+            return readAll(conn.getInputStream());
+        } finally { conn.disconnect(); }
+    }
+
+    private String shaFile(Path file, String algo) throws Exception {
+        MessageDigest md = MessageDigest.getInstance(algo);
+        InputStream in = Files.newInputStream(file);
+        try {
+            byte[] buf = new byte[8192]; int n; while ((n = in.read(buf)) >= 0) md.update(buf, 0, n);
+        } finally { try { in.close(); } catch (Exception ignored) {} }
+        byte[] d = md.digest(); StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < d.length; i++) sb.append(String.format("%02x", d[i]));
+        return sb.toString();
+    }
+
+    private void unzip(Path zip, Path dest) throws Exception {
+        InputStream fis = Files.newInputStream(zip);
+        ZipInputStream zis = null;
+        try {
+            zis = new ZipInputStream(new BufferedInputStream(fis));
+            ZipEntry e;
+            byte[] buf = new byte[8192];
+            while ((e = zis.getNextEntry()) != null) {
+                Path out = dest.resolve(e.getName()).normalize();
+                if (!out.startsWith(dest)) throw new IOException("Entrada ZIP invalida: " + e.getName());
+                if (e.isDirectory()) { Files.createDirectories(out); continue; }
+                if (out.getParent() != null) Files.createDirectories(out.getParent());
+                OutputStream os = Files.newOutputStream(out);
+                try { int n; while ((n = zis.read(buf)) >= 0) os.write(buf, 0, n); } finally { try { os.close(); } catch (Exception ignored) {} }
+                zis.closeEntry();
+            }
+        } finally {
+            try { if (zis != null) zis.close(); } catch (Exception ignored) {}
+            try { fis.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private Path detectExtractedHome(Path extractRoot, Spec sp) {
+        // common case: single top-level folder which is the tool home
+        if (isToolHome(extractRoot.toFile(), sp)) return extractRoot;
+        File[] kids = extractRoot.toFile().listFiles();
+        if (kids == null) return null;
+        for (File k : kids) {
+            if (k != null && isToolHome(k, sp)) return k.toPath();
+            if (k != null && k.isDirectory()) {
+                File[] grand = k.listFiles();
+                if (grand != null) for (File g : grand) if (g != null && isToolHome(g, sp)) return g.toPath();
+            }
+        }
+        return null;
+    }
+
+    private void deleteRecursive(Path p) throws IOException {
+        if (p == null || !Files.exists(p)) return;
+        Files.walkFileTree(p, new java.nio.file.SimpleFileVisitor<Path>() {
+            @Override public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attrs) throws IOException { Files.deleteIfExists(file); return java.nio.file.FileVisitResult.CONTINUE; }
+            @Override public java.nio.file.FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException { Files.deleteIfExists(dir); return java.nio.file.FileVisitResult.CONTINUE; }
+        });
     }
 
     // ----- helpers (reuse simple logic) -----

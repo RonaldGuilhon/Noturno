@@ -13,6 +13,8 @@ public class JdkStatus {
     private String activeJavaExe;
     private String activeJavacExe;
     private String projectJdkPath;
+    /** Versao Java exigida pelo projeto (detectada de pom.xml/build.gradle), ou null. */
+    private String projectJavaVersion;
     private List<JdkInstallation> installations = new ArrayList<JdkInstallation>();
     private List<String> warnings = new ArrayList<String>();
 
@@ -34,6 +36,8 @@ public class JdkStatus {
     public void setActiveJavacExe(String activeJavacExe) { this.activeJavacExe = activeJavacExe; }
     public String getProjectJdkPath() { return projectJdkPath; }
     public void setProjectJdkPath(String projectJdkPath) { this.projectJdkPath = projectJdkPath; }
+    public String getProjectJavaVersion() { return projectJavaVersion; }
+    public void setProjectJavaVersion(String projectJavaVersion) { this.projectJavaVersion = projectJavaVersion; }
     public List<JdkInstallation> getInstallations() { return installations; }
     public void setInstallations(List<JdkInstallation> installations) { this.installations = installations; }
     public List<String> getWarnings() { return warnings; }

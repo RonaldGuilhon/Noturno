@@ -42,6 +42,10 @@ public class JdkManagerService {
         if (!isBlank(workspaceRoot) && cfg.projectJdks != null) {
             s.setProjectJdkPath(cfg.projectJdks.get(normalizePath(workspaceRoot)));
         }
+        // Detecta a versao Java exigida pelo projeto (pom.xml / build.gradle).
+        String required = detectProjectJavaVersion(workspaceRoot);
+        s.setProjectJavaVersion(required);
+        int requiredMajor = parseMajor(required);
         List<JdkInstallation> list = scanInstallations();
         String windowsHome = normalizePath(s.getWindowsJavaHome());
         String activeJava = normalizePath(s.getActiveJavaExe());
@@ -53,11 +57,118 @@ public class JdkManagerService {
             j.setActiveWindows(byWinHome || byExe);
             j.setActiveNoturno(!isBlank(cfg.noturnoJdkPath) && jHome.equalsIgnoreCase(normalizePath(cfg.noturnoJdkPath)));
             j.setActiveProject(!isBlank(projectHome) && jHome.equalsIgnoreCase(normalizePath(projectHome)));
+            j.setRecommended(requiredMajor > 0 && j.getMajor() == requiredMajor);
         }
         s.setInstallations(list);
         if (isBlank(s.getWindowsJavaHome())) s.getWarnings().add("JAVA_HOME do usuario nao esta definido no Windows.");
         if (isBlank(s.getActiveJavacExe())) s.getWarnings().add("javac nao encontrado no PATH atual.");
+        // Aviso inteligente: JDK do projeto ativo nao corresponde a versao exigida.
+        if (requiredMajor > 0 && !isBlank(projectHome)) {
+            JdkInstallation active = null;
+            for (JdkInstallation j : list) if (j.isActiveProject()) { active = j; break; }
+            if (active != null && active.getMajor() != requiredMajor) {
+                s.getWarnings().add("Projeto exige Java " + requiredMajor + " mas o JDK do projeto e Java " + active.getMajor() + ".");
+            }
+        }
         return s;
+    }
+
+    /**
+     * Detecta a versao Java alvo do projeto lendo pom.xml (maven.compiler.source/target,
+     * java.version, release) ou build.gradle (sourceCompatibility/targetCompatibility).
+     * Retorna null se nao encontrar ou nao houver workspace.
+     */
+    private String detectProjectJavaVersion(String workspaceRoot) {
+        if (isBlank(workspaceRoot)) return null;
+        File root = new File(workspaceRoot);
+        if (!root.isDirectory()) return null;
+        File pom = new File(root, "pom.xml");
+        if (pom.isFile()) {
+            String v = readPomJavaVersion(pom);
+            if (!isBlank(v)) return v;
+        }
+        File gradle = new File(root, "build.gradle");
+        if (gradle.isFile()) {
+            String v = readGradleJavaVersion(gradle);
+            if (!isBlank(v)) return v;
+        }
+        return null;
+    }
+
+    private String readPomJavaVersion(File pom) {
+        try {
+            String xml = new String(Files.readAllBytes(pom.toPath()), StandardCharsets.UTF_8);
+            String[] props = {"maven.compiler.release", "maven.compiler.source", "maven.compiler.target", "java.version"};
+            for (String p : props) {
+                String v = extractTag(xml, p);
+                if (!isBlank(v)) return resolveProperty(v, xml);
+            }
+            String pluginBlock = extractBlock(xml, "maven-compiler-plugin");
+            if (pluginBlock != null) {
+                for (String t : new String[]{"release", "source", "target"}) {
+                    String v = extractTag(pluginBlock, t);
+                    if (!isBlank(v)) return resolveProperty(v, xml);
+                }
+            }
+            String s = extractTag(xml, "source");
+            String t = extractTag(xml, "target");
+            if (!isBlank(s)) return resolveProperty(s, xml);
+            if (!isBlank(t)) return resolveProperty(t, xml);
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private String readGradleJavaVersion(File gradle) {
+        try {
+            String txt = new String(Files.readAllBytes(gradle.toPath()), StandardCharsets.UTF_8);
+            String[] keys = {"sourceCompatibility", "targetCompatibility"};
+            for (String k : keys) {
+                int i = txt.indexOf(k);
+                if (i >= 0) {
+                    int eq = txt.indexOf('=', i);
+                    if (eq > i && eq - i < 80) {
+                        String val = txt.substring(eq + 1).trim();
+                        int nl = val.indexOf('\n');
+                        if (nl > 0) val = val.substring(0, nl);
+                        val = val.trim().replace("'", "").replace("\"", "").trim();
+                        if (val.startsWith("JavaVersion.VERSION_")) val = val.substring("JavaVersion.VERSION_".length()).replace('_', '.');
+                        if (!isBlank(val)) return val;
+                    }
+                }
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private static String extractTag(String xml, String tag) {
+        Pattern p = Pattern.compile("<" + Pattern.quote(tag) + ">([^<]*)</" + Pattern.quote(tag) + ">");
+        Matcher m = p.matcher(xml);
+        return m.find() ? m.group(1).trim() : null;
+    }
+
+    private static String extractBlock(String xml, String artifactId) {
+        String key = "<artifactId>" + artifactId + "</artifactId>";
+        int i = xml.indexOf(key);
+        if (i < 0) return null;
+        // encontra o <plugin> que abre este bloco
+        int pluginStart = xml.lastIndexOf("<plugin>", i);
+        if (pluginStart < 0) return null;
+        int pluginEnd = xml.indexOf("</plugin>", pluginStart);
+        if (pluginEnd < 0) return null;
+        return xml.substring(pluginStart, pluginEnd + "</plugin>".length());
+    }
+
+    private String resolveProperty(String value, String pomXml) {
+        if (value == null || !value.contains("${")) return value;
+        Matcher m = Pattern.compile("\\$\\{([^}]+)\\}").matcher(value);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String prop = m.group(1).trim();
+            String resolved = extractTag(pomXml, prop);
+            m.appendReplacement(sb, Matcher.quoteReplacement(resolved != null ? resolved : m.group(0)));
+        }
+        m.appendTail(sb);
+        return sb.toString().trim();
     }
 
     public synchronized List<JdkInstallation> scanInstallations() {

@@ -1196,6 +1196,14 @@
 .jdk-badge-project { -fx-text-fill: #ffd86a; -fx-background-color: rgba(245,200,76,0.12); }
 .jdk-badge-noturno { -fx-text-fill: #b9d7ff; -fx-background-color: rgba(120,170,255,0.10); }
 .jdk-badge-windows { -fx-text-fill: -c-ok; -fx-background-color: rgba(110,231,183,0.10); }
+.jdk-badge-recommended { -fx-text-fill: #ff9d5c; -fx-background-color: rgba(255,157,92,0.14); -fx-font-weight: 700; }
+.jdk-recommend-banner {
+    -fx-background-color: rgba(255,157,92,0.08);
+    -fx-border-color: rgba(255,157,92,0.35);
+    -fx-border-radius: 8; -fx-background-radius: 8;
+    -fx-padding: 10 14 10 14;
+}
+.jdk-recommend-text { -fx-text-fill: #f1f3f6; -fx-font-size: 12px; -fx-font-weight: 600; }
 .jdk-install-card {
     -fx-background-color: transparent;
     -fx-border-color: -c-line;
@@ -1278,3 +1286,20 @@
 .jdk-tabs .tab-label { -fx-text-fill: #cfd3da; -fx-font-size: 12px; -fx-font-weight: 600; }
 .jdk-tabs .tab:selected .tab-label { -fx-text-fill: #f2f4f7; }
 .jdk-tabs .focus-indicator { -fx-border-color: transparent; }
+/* modal shell: same black edge gap as main layout */
+.modal-shell {
+    -fx-background-color: #000000;
+    -fx-padding: 6 8 8 8;
+}
+.modal-shell > .side-panel,
+.modal-shell > .pane-card {
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+}
+.modal-card {
+    -fx-background-color: -c-bg;
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+    -fx-border-color: -c-line;
+    -fx-border-width: 1;
+}

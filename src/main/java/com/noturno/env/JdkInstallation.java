@@ -14,6 +14,8 @@ public class JdkInstallation {
     private boolean activeNoturno;
     private boolean activeWindows;
     private boolean activeProject;
+    /** Verdadeiro quando a versao major deste JDK corresponde a versao exigida pelo projeto. */
+    private boolean recommended;
     private String source;
 
     public String getId() { return id; }
@@ -42,6 +44,8 @@ public class JdkInstallation {
     public void setActiveProject(boolean activeProject) { this.activeProject = activeProject; }
     public boolean isActiveWindows() { return activeWindows; }
     public void setActiveWindows(boolean activeWindows) { this.activeWindows = activeWindows; }
+    public boolean isRecommended() { return recommended; }
+    public void setRecommended(boolean recommended) { this.recommended = recommended; }
     public String getSource() { return source; }
     public void setSource(String source) { this.source = source; }
 }

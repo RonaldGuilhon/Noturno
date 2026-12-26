@@ -43,4 +43,41 @@ public class ToolEnvController {
         String scope = body == null ? "user" : String.valueOf(body.get("scope"));
         return service.applyWindows(tool, path, confirm, scope);
     }
+
+    @GetMapping("/{tool}/catalog")
+    public Object catalog(@PathVariable String tool) {
+        return service.catalog(tool);
+    }
+
+    @PostMapping("/{tool}/install")
+    public Object install(@PathVariable String tool, @RequestBody Map<String, String> body) throws Exception {
+        String version = body == null ? null : body.get("version");
+        if (version == null || version.trim().isEmpty()) throw new IllegalArgumentException("version obrigatoria");
+        com.noturno.env.ToolEnvManagerService.InstallJob job = service.startInstall(tool, version.trim());
+        Map<String, Object> out = new java.util.LinkedHashMap<String, Object>();
+        out.put("ok", Boolean.TRUE);
+        out.put("jobId", job.id);
+        out.put("status", job.status);
+        out.put("message", job.message);
+        return out;
+    }
+
+    @GetMapping("/{tool}/install-status")
+    public Object installStatus(@PathVariable String tool, @RequestParam("jobId") String jobId) {
+        com.noturno.env.ToolEnvManagerService.InstallJob job = service.getInstallJob(jobId);
+        Map<String, Object> out = new java.util.LinkedHashMap<String, Object>();
+        if (job == null) {
+            out.put("ok", Boolean.FALSE); out.put("error", "Job nao encontrado"); return out;
+        }
+        out.put("ok", Boolean.TRUE);
+        out.put("jobId", job.id);
+        out.put("tool", job.tool);
+        out.put("version", job.version);
+        out.put("status", job.status);
+        out.put("message", job.message);
+        out.put("percent", Integer.valueOf(job.percent));
+        out.put("installedPath", job.installedPath);
+        out.put("log", job.log);
+        return out;
+    }
 }
