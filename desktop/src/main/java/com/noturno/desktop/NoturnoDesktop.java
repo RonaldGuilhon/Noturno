@@ -2891,15 +2891,25 @@ public class NoturnoDesktop extends Application {
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
         final ProgressIndicator jdkSpinner = new ProgressIndicator();
-        jdkSpinner.setMaxSize(26, 26);
-        jdkSpinner.setPrefSize(26, 26);
+        jdkSpinner.setMaxSize(34, 34);
+        jdkSpinner.setPrefSize(34, 34);
         final Label jdkLoadingText = new Label("Carregando JDKs...");
-        jdkLoadingText.getStyleClass().add("muted");
-        final HBox jdkLoading = new HBox(10, jdkSpinner, jdkLoadingText);
-        jdkLoading.setAlignment(Pos.CENTER_LEFT);
-        jdkLoading.getStyleClass().add("jdk-loading");
-        list.getChildren().add(jdkLoading);
-
+        jdkLoadingText.getStyleClass().add("jdk-loading-text");
+        jdkLoadingText.setId("jdk-loading-text");
+        jdkLoadingText.setStyle("-fx-text-fill: #f1f3f6; -fx-font-size: 12px; -fx-font-weight: 600;");
+        VBox jdkLoadingCard = new VBox(10, jdkSpinner, jdkLoadingText);
+        jdkLoadingCard.setAlignment(Pos.CENTER);
+        jdkLoadingCard.getStyleClass().add("jdk-loading-card");
+        jdkLoadingCard.setMaxSize(Region.USE_PREF_SIZE, Region.USE_PREF_SIZE);
+        jdkLoadingCard.setStyle("-fx-background-color: #15171a; -fx-border-color: #2a2d32; -fx-border-radius: 10; -fx-background-radius: 10; -fx-padding: 22 30 22 30;");
+        final StackPane jdkLoadingOverlay = new StackPane(jdkLoadingCard);
+        jdkLoadingOverlay.setAlignment(Pos.CENTER);
+        jdkLoadingOverlay.getStyleClass().add("jdk-loading-overlay");
+        jdkLoadingOverlay.setId("jdk-loading-overlay");
+        jdkLoadingOverlay.setVisible(true);
+        jdkLoadingOverlay.setManaged(true);
+        jdkLoadingOverlay.setPickOnBounds(true);
+        jdkLoadingOverlay.setStyle("-fx-background-color: rgba(0,0,0,0.45);");
         Label listTitle = new Label("Instalações detectadas");
         listTitle.getStyleClass().add("section-label");
         final Label listCount = new Label("");
@@ -2946,8 +2956,9 @@ public class NoturnoDesktop extends Application {
         final String[] lastJson = new String[1];
         final Runnable load = new Runnable() {
             @Override public void run() {
-                list.getChildren().setAll(jdkLoading);
                 jdkLoadingText.setText("Carregando JDKs...");
+                jdkLoadingOverlay.setVisible(true);
+                jdkLoadingOverlay.setManaged(true);
                 runAsync("Detectando JDKs...", new Task<String>() {
                     @Override protected String call() throws Exception {
                         String wr = getCurrentWorkspaceRootCached();
@@ -2959,8 +2970,12 @@ public class NoturnoDesktop extends Application {
                     lastJdkStatusJson = json;
                     renderJdkStatus(modal, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes.isSelected());
                     status("JDKs atualizados");
+                    jdkLoadingOverlay.setVisible(false);
+                    jdkLoadingOverlay.setManaged(false);
                 }, err -> {
                     list.getChildren().clear();
+                    jdkLoadingOverlay.setVisible(false);
+                    jdkLoadingOverlay.setManaged(false);
                     Label errLbl = new Label("Falha ao carregar JDKs: " + err.getMessage());
                     errLbl.getStyleClass().add("muted");
                     errLbl.setWrapText(true);
@@ -3070,9 +3085,10 @@ public class NoturnoDesktop extends Application {
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
         HBox titleBar = buildModalTitleBar(modal, "Gerenciador de JDKs");
-        VBox root = new VBox(0, titleBar, content);
-        root.getStyleClass().add("side-panel");
+        VBox main = new VBox(0, titleBar, content);
+        main.getStyleClass().add("side-panel");
         VBox.setVgrow(content, Priority.ALWAYS);
+        StackPane root = new StackPane(main, jdkLoadingOverlay);
 
         Scene scene = new Scene(root, 980, 700);
         try { java.net.URL css = getClass().getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
@@ -3335,17 +3351,24 @@ public class NoturnoDesktop extends Application {
     private void openJdkManagerRefresh(final Stage owner, final VBox list, final Label listCount,
                                        final Label winValue, final Label noturnoValue, final Label projectValue,
                                        final Label details, final boolean showRuntimes) {
-        Label loading = new Label("Atualizando...");
-        loading.getStyleClass().add("muted");
-        list.getChildren().setAll(loading);
+        final Node ov = owner.getScene() != null ? owner.getScene().lookup("#jdk-loading-overlay") : null;
+        final Node lt = owner.getScene() != null ? owner.getScene().lookup("#jdk-loading-text") : null;
+        if (lt instanceof Label) Platform.runLater(() -> ((Label) lt).setText("Atualizando..."));
+        if (ov != null) { ov.setVisible(true); ov.setManaged(true); }
         runAsync(null, new Task<String>() {
             @Override protected String call() throws Exception {
                 String wr = getCurrentWorkspaceRootCached();
                 String q = (wr == null || wr.trim().isEmpty()) ? "" : ("?workspaceRoot=" + urlEnc(wr));
                 return httpGet(apiBase() + "/jdk/status" + q, true);
             }
-        }, json -> { lastJdkStatusJson = json; renderJdkStatus(owner, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes); },
-           err -> status("Falha ao atualizar JDKs: " + err.getMessage()));
+        }, json -> {
+            lastJdkStatusJson = json;
+            renderJdkStatus(owner, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes);
+            if (ov != null) { ov.setVisible(false); ov.setManaged(false); }
+        }, err -> {
+            if (ov != null) { ov.setVisible(false); ov.setManaged(false); }
+            status("Falha ao atualizar JDKs: " + err.getMessage());
+        });
     }
 
     // ---------------- Documentacao (repositorios GitHub de docs) ----------------

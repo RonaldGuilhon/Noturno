@@ -1252,5 +1252,20 @@
 .modal-titlebar .win-btn:pressed {
     -fx-background-color: rgba(255,255,255,0.14);
 }
-.jdk-loading { -fx-padding: 18 6 18 6; }
-.jdk-loading .progress-indicator { -fx-progress-color: -c-accent; }
+.jdk-loading-overlay {
+    -fx-background-color: rgba(0,0,0,0.45);
+}
+.jdk-loading-card {
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 10;
+    -fx-background-radius: 10;
+    -fx-padding: 22 30 22 30;
+    -fx-effect: dropshadow(gaussian, rgba(0,0,0,0.35), 18, 0.2, 0, 4);
+}
+.jdk-loading-text {
+    -fx-text-fill: -c-fg;
+    -fx-font-size: 12px;
+    -fx-font-weight: 600;
+}
+.jdk-loading-overlay .progress-indicator { -fx-progress-color: -c-accent; }
