@@ -43,15 +43,16 @@ public class JdkManagerService {
             s.setProjectJdkPath(cfg.projectJdks.get(normalizePath(workspaceRoot)));
         }
         List<JdkInstallation> list = scanInstallations();
-        String activeHome = normalizePath(firstNonBlank(cfg.noturnoJdkPath, s.getWindowsJavaHome()));
+        String windowsHome = normalizePath(s.getWindowsJavaHome());
         String activeJava = normalizePath(s.getActiveJavaExe());
         String projectHome = (!isBlank(workspaceRoot) && cfg.projectJdks != null) ? cfg.projectJdks.get(normalizePath(workspaceRoot)) : null;
         for (JdkInstallation j : list) {
-            boolean byHome = !activeHome.isEmpty() && normalizePath(j.getPath()).equalsIgnoreCase(activeHome);
+            String jHome = normalizePath(j.getPath());
+            boolean byWinHome = !isBlank(windowsHome) && jHome.equalsIgnoreCase(windowsHome);
             boolean byExe = !activeJava.isEmpty() && normalizePath(j.getJavaExe()).equalsIgnoreCase(activeJava);
-            j.setActiveWindows(byHome || byExe || (!isBlank(s.getWindowsJavaHome()) && normalizePath(s.getWindowsJavaHome()).equalsIgnoreCase(normalizePath(j.getPath()))));
-            j.setActiveNoturno(!isBlank(cfg.noturnoJdkPath) && normalizePath(j.getPath()).equalsIgnoreCase(normalizePath(cfg.noturnoJdkPath)));
-            j.setActiveProject(!isBlank(projectHome) && normalizePath(j.getPath()).equalsIgnoreCase(normalizePath(projectHome)));
+            j.setActiveWindows(byWinHome || byExe);
+            j.setActiveNoturno(!isBlank(cfg.noturnoJdkPath) && jHome.equalsIgnoreCase(normalizePath(cfg.noturnoJdkPath)));
+            j.setActiveProject(!isBlank(projectHome) && jHome.equalsIgnoreCase(normalizePath(projectHome)));
         }
         s.setInstallations(list);
         if (isBlank(s.getWindowsJavaHome())) s.getWarnings().add("JAVA_HOME do usuario nao esta definido no Windows.");

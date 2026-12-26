@@ -2838,14 +2838,6 @@ public class NoturnoDesktop extends Application {
 
     // ---------------- Variaveis de Ambiente / JDKs ----------------
 
-    private volatile String lastJdkStatusJson;
-
-    // ---------------- Variaveis de Ambiente / JDKs ----------------
-
-    private volatile String lastJdkStatusJson;
-
-    // ---------------- Variaveis de Ambiente / JDKs ----------------
-
     private void openJdkManager() {
         final Stage modal = new Stage();
         modal.initOwner(primaryStage());
@@ -3352,9 +3344,6 @@ public class NoturnoDesktop extends Application {
                 String q = (wr == null || wr.trim().isEmpty()) ? "" : ("?workspaceRoot=" + urlEnc(wr));
                 return httpGet(apiBase() + "/jdk/status" + q, true);
             }
-        }, json -> { lastJdkStatusJson = json; renderJdkStatus(owner, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes); },
-           err -> status("Falha ao atualizar JDKs: " + err.getMessage()));
-    }
         }, json -> { lastJdkStatusJson = json; renderJdkStatus(owner, list, listCount, winValue, noturnoValue, projectValue, details, json, showRuntimes); },
            err -> status("Falha ao atualizar JDKs: " + err.getMessage()));
     }
