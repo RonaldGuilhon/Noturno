@@ -86,6 +86,8 @@ public class NciDocService {
                 else unchanged++;
             }
 
+            int removed = cleanupOrphanFileDocs(root, docs);
+
             List<String> issues = validator.validate(root, docs, bundle);
             NciManifest manifest = buildManifest(bundle, docs, previous, issues, useAi);
             store.saveManifest(root, manifest);
@@ -101,15 +103,55 @@ public class NciDocService {
             out.put("docCount", Integer.valueOf(docs.size()));
             out.put("written", Integer.valueOf(written));
             out.put("unchanged", Integer.valueOf(unchanged));
+            out.put("removedOrphans", Integer.valueOf(removed));
             out.put("staleCount", Integer.valueOf(manifest.staleCount));
             out.put("aiEnabled", Boolean.valueOf(useAi));
             out.put("validationValid", Boolean.valueOf(manifest.validationValid));
             out.put("validationIssues", issues);
             out.put("message", "Documentacao gerada em .noturno");
+            appendHistory(root, "generate", docs.size(), written, unchanged, removed, issues);
             return out;
         } finally {
             generating = false;
         }
+    }
+
+    private void appendHistory(Path root, String action, int docs, int written, int unchanged, int removed, List<String> issues) {
+        try {
+            Path dir = store.noturnoDir(root).resolve("index");
+            Files.createDirectories(dir);
+            Path f = dir.resolve("analysis-history.log");
+            String ts = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date());
+            String line = ts + " | action=" + action + " | docs=" + docs + " | written=" + written + " | unchanged=" + unchanged + " | removedOrphans=" + removed + " | issues=" + (issues == null ? 0 : issues.size()) + System.lineSeparator();
+            Files.write(f, line.getBytes(StandardCharsets.UTF_8), java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+        } catch (Exception ignored) { }
+    }
+
+    private int cleanupOrphanFileDocs(Path root, List<NciDoc> docs) {
+        int removed = 0;
+        try {
+            Path filesDir = store.noturnoDir(root).resolve("files").normalize();
+            if (!Files.isDirectory(filesDir)) return 0;
+            java.util.Set<String> expected = new java.util.HashSet<String>();
+            for (NciDoc d : docs) {
+                if (d == null || d.path == null) continue;
+                if (d.path.startsWith("files/")) expected.add(d.path.replace('\\', '/'));
+            }
+            final Path base = store.noturnoDir(root).normalize();
+            final java.util.List<Path> toDelete = new java.util.ArrayList<Path>();
+            Files.walkFileTree(filesDir, new java.nio.file.SimpleFileVisitor<Path>() {
+                @Override public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
+                    Path rel = base.relativize(file.normalize());
+                    String rp = rel.toString().replace('\\', '/');
+                    if (rp.endsWith(".md") && !expected.contains(rp)) toDelete.add(file);
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
+            for (Path p : toDelete) {
+                try { Files.deleteIfExists(p); removed++; } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) { }
+        return removed;
     }
 
     public Map<String, Object> status() {

@@ -213,7 +213,7 @@ public class NoturnoDesktop extends Application {
     private final List<String> kbHistoryPaths = new ArrayList<String>();  // histórico de caminhos visitados
     private Label kbBreadcrumb;              // breadcrumb na barra superior
     // Busca mais completa
-    private boolean kbSearchByCategory = true; // começa com filtro por categoria
+    private String kbSelectedCategory = "all"; // filtro por categoria
     // Layout e legibilidade
     private boolean kbShowMetadata = true;   // mostra metadados (confidence, stale, aiEnhanced) nos itens da árvore
     private VBox favoritesBox;               // caixa de favoritos do explorer
@@ -659,7 +659,7 @@ public class NoturnoDesktop extends Application {
         Button navGit = railBtn(railIcon("M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4zm-4 0H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3z"), "Git");
         Button navProj = railBtn(railIcon("M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"), "Projetos");
         Button navTerm = railBtn(railIcon("M7 6L5.6 7.4L9.2 11L5.6 14.6L7 16L12 11ZM13 15h7v2h-7z"), "Terminal");
-        Button navIntel = railBtn(railIcon("M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"), "Intelig\u00eancia do Projeto");
+        Button navIntel = railBtn(railIcon("M9 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H9v1zm3-19C8.14 2 5 5.14 5 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.86-3.14-7-7-7z"), "Analisador do Projeto");
         Button navActivity = railBtn(railIcon("M23 8c0 1.1-.9 2-2 2-.18 0-.35-.02-.51-.07l-3.56 3.55c.05.16.07.37.07.52 0 1.1-.9 2-2 2s-2-.9-2-2c0-.15.02-.36.07-.52l-2.55-2.55c-.16.05-.37.07-.52.07s-.36-.02-.52-.07l-4.55 4.56c.05.16.07.36.07.51 0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2c.15 0 .36.02.51.07l4.56-4.55C8.02 9.36 8 9.15 8 9c0-1.1.9-2 2-2s2 .9 2 2c0 .15-.02.36-.07.52l2.55 2.55c.16-.05.37-.07.52-.07s.36.02.52.07l3.55-3.56C19.02 8.35 19 8.18 19 8c0-1.1.9-2 2-2s2 .9 2 2z"), "Atividade do agente");
         Button navKb = railBtn(railIcon("M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"), "Base de Conhecimento (NCI)");
         Region grow = new Region(); VBox.setVgrow(grow, Priority.ALWAYS);
@@ -817,8 +817,8 @@ public class NoturnoDesktop extends Application {
         if (intelligenceModal == null) {
             VBox panel = buildIntelligencePanel();
             intelligenceModal = new Stage();
-            styleModalStage(intelligenceModal, "Inteligencia do Projeto");
-            HBox titleBar = buildModalTitleBar(intelligenceModal, "Inteligencia do Projeto");
+            styleModalStage(intelligenceModal, "Analisador do Projeto");
+            HBox titleBar = buildModalTitleBar(intelligenceModal, "Analisador do Projeto");
             VBox root = new VBox(0, titleBar, panel);
             VBox.setVgrow(panel, Priority.ALWAYS);
             Scene scene = new Scene(root, 820, 760);
@@ -831,7 +831,7 @@ public class NoturnoDesktop extends Application {
 
     private VBox buildIntelligencePanel() {
         // ---- Cabeçalho (padrão panel-header do projeto) ----
-        Label kicker = new Label("INTELIG\u00caNCIA DO PROJETO");
+        Label kicker = new Label("ANALISADOR DO PROJETO");
         kicker.getStyleClass().add("panel-kicker");
         VBox titles = new VBox(1, kicker);
 
@@ -1827,36 +1827,39 @@ public class NoturnoDesktop extends Application {
     }
 
     private void openKnowledgeBaseTab() {
-        // Se já houver modal aberto, trazemos ao primeiro plano
         if (kbModalStage != null && kbModalStage.isShowing()) {
             kbModalStage.toFront();
-            // Recarregar árvore por si foi gerada docs enquanto estava fechado
             refreshKbTree();
-            loadKbDoc("analysis/INDEX.md");
+            if (kbCurrentPath == null || kbCurrentPath.trim().isEmpty()) {
+                loadKbDoc("analysis/INDEX.md");
+            } else {
+                loadKbDoc(kbCurrentPath, false);
+            }
             return;
         }
         kbModalStage = new Stage();
         styleModalStage(kbModalStage, "Base de Conhecimento - NCI");
         kbModalStage.setMaximized(true);
         kbModalStage.initOwner(editorTabs.getScene().getWindow());
-        kbModalStage.setOnHiding(e -> kbModalStage = null);
-        kbModalStage.setOnShowing(e -> {
-            // garantir que o foco retorne ao stage quando fechado
-        });
-        // Constrói o conteúdo dentro do stage
+        kbModalStage.setOnHiding(e -> { stopKbPoll(); kbModalStage = null; });
         VBox modalContent = buildKnowledgeBaseModalContent();
         HBox titleBar = buildModalTitleBar(kbModalStage, "Base de Conhecimento - NCI");
-        VBox root = new VBox(0, titleBar, modalContent);
+        VBox card = new VBox(0, titleBar, modalContent);
+        card.getStyleClass().addAll("side-panel", "modal-card");
         VBox.setVgrow(modalContent, Priority.ALWAYS);
+        StackPane root = new StackPane(card);
+        root.getStyleClass().add("modal-shell");
         Scene scene = new Scene(root, 1200, 900);
         try { java.net.URL css = NoturnoDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
         kbModalStage.setScene(scene);
-        // Carregar documentos existentes ao abrir
         refreshKbTree();
-        loadKbDoc("analysis/INDEX.md");
+        if (kbCurrentPath == null || kbCurrentPath.trim().isEmpty()) {
+            loadKbDoc("analysis/INDEX.md");
+        } else {
+            loadKbDoc(kbCurrentPath, false);
+        }
         kbModalStage.show();
     }
-
     private Node buildKnowledgeBaseView() {
         Label kicker = new Label("NCI / INTELIGÊNCIA DE CÓDIGO NOTURNO");
         kicker.getStyleClass().add("panel-kicker");
@@ -1929,27 +1932,29 @@ public class NoturnoDesktop extends Application {
 
         // Filtro por categoria
         ToggleGroup catGroup = new ToggleGroup();
+        RadioButton rbAll = new RadioButton("Todos");
+        rbAll.setToggleGroup(catGroup); rbAll.setUserData("all"); rbAll.setSelected(true);
         RadioButton rbAnalysis = new RadioButton("Análise");
-        rbAnalysis.setToggleGroup(catGroup);
-        rbAnalysis.setUserData("analysis");
-        rbAnalysis.setSelected(true);
-        rbAnalysis.setOnAction(e -> { kbSearchByCategory = "analysis".equals(rbAnalysis.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        rbAnalysis.setToggleGroup(catGroup); rbAnalysis.setUserData("analysis");
         RadioButton rbFiles = new RadioButton("Arquivos");
-        rbFiles.setToggleGroup(catGroup);
-        rbFiles.setUserData("files");
-        rbFiles.setOnAction(e -> { kbSearchByCategory = "files".equals(rbFiles.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        rbFiles.setToggleGroup(catGroup); rbFiles.setUserData("files");
         RadioButton rbDiags = new RadioButton("Diagramas");
-        rbDiags.setToggleGroup(catGroup);
-        rbDiags.setUserData("diagrams");
-        rbDiags.setOnAction(e -> { kbSearchByCategory = "diagrams".equals(rbDiags.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
+        rbDiags.setToggleGroup(catGroup); rbDiags.setUserData("diagrams");
         RadioButton rbDatabase = new RadioButton("Banco de dados");
-        rbDatabase.setToggleGroup(catGroup);
-        rbDatabase.setUserData("database");
-        rbDatabase.setOnAction(e -> { kbSearchByCategory = "database".equals(rbDatabase.getUserData()); buildKbTree(kbSearchField == null ? "" : kbSearchField.getText()); });
-        HBox catBar = new HBox(6, rbAnalysis, rbFiles, rbDiags, rbDatabase);
+        rbDatabase.setToggleGroup(catGroup); rbDatabase.setUserData("database");
+        Runnable applyCat = new Runnable() { @Override public void run() {
+            Object ud = catGroup.getSelectedToggle() == null ? "all" : catGroup.getSelectedToggle().getUserData();
+            kbSelectedCategory = ud == null ? "all" : String.valueOf(ud);
+            buildKbTree(kbSearchField == null ? "" : kbSearchField.getText());
+        }};
+        rbAll.setOnAction(e -> applyCat.run());
+        rbAnalysis.setOnAction(e -> applyCat.run());
+        rbFiles.setOnAction(e -> applyCat.run());
+        rbDiags.setOnAction(e -> applyCat.run());
+        rbDatabase.setOnAction(e -> applyCat.run());
+        HBox catBar = new HBox(10, rbAll, rbAnalysis, rbFiles, rbDiags, rbDatabase);
         catBar.setAlignment(Pos.CENTER_LEFT);
-        catBar.setVisible(false);
-
+        catBar.getStyleClass().add("kb-cat-bar");
         kbTree = new TreeView<NciDocEntry>();
         kbTree.getStyleClass().add("kb-tree");
         kbTree.setShowRoot(false);
@@ -2066,14 +2071,17 @@ public class NoturnoDesktop extends Application {
     private void buildKbTree(String filter) {
         if (kbTree == null) return;
         String q = filter == null ? "" : filter.trim().toLowerCase(Locale.ROOT);
+        String cat = kbSelectedCategory == null ? "all" : kbSelectedCategory;
         TreeItem<NciDocEntry> root = new TreeItem<NciDocEntry>(
                 new NciDocEntry("Base de Conhecimento", "root", "", "", false, false));
         root.setExpanded(true);
         Map<String, TreeItem<NciDocEntry>> dirs = new LinkedHashMap<String, TreeItem<NciDocEntry>>();
+        int count = 0;
         for (NciDocEntry d : kbDocs) {
+            if (!kbMatchesCategory(d, cat)) continue;
             String hay = (d.path + " " + d.kind + " " + d.source).toLowerCase(Locale.ROOT);
             if (!q.isEmpty() && !hay.contains(q)) continue;
-            String dir = d.path.contains("/") ? d.path.substring(0, d.path.lastIndexOf('/')) : "(raiz)";
+            String dir = d.path.contains("/") ? d.path.substring(0, d.path.lastIndexOf('/') ) : "(raiz)";
             TreeItem<NciDocEntry> group = dirs.get(dir);
             if (group == null) {
                 NciDocEntry groupEntry = new NciDocEntry(dir, "directory", "", "", false, false);
@@ -2085,15 +2093,21 @@ public class NoturnoDesktop extends Application {
             }
             TreeItem<NciDocEntry> item = new TreeItem<NciDocEntry>(d);
             group.getChildren().add(item);
+            count++;
         }
         if (root.getChildren().isEmpty()) {
-            root.getChildren().add(new TreeItem<NciDocEntry>(
-                    new NciDocEntry("Nenhum documento encontrado", "empty", "", "", false, false)));
+            String msg = kbDocs.isEmpty() ? "Nenhuma documentação gerada. Clique em \"Analisar + gerar\"." : "Nenhum documento encontrado para o filtro.";
+            NciDocEntry empty = new NciDocEntry(msg, "empty", "", "", false, false);
+            empty.label = msg;
+            root.getChildren().add(new TreeItem<NciDocEntry>(empty));
         }
         kbTree.setRoot(root);
+        if (kbStatusLabel != null && kbDocs != null && !kbDocs.isEmpty()) {
+            if (!q.isEmpty() || !"all".equals(cat)) kbStatusLabel.setText(count + " documento(s) no filtro");
+        }
     }
 
-    /** Nome em pt-BR para os agrupamentos da árvore da base de conhecimento (os caminhos reais não mudam). */
+    /** Nome em pt-BR para os agrupamentos da árvore da base de conhecimento. */
     private static String kbDirLabel(String dir) {
         if (dir == null || dir.isEmpty()) return "(raiz)";
         String d = dir.replace('\\', '/');
@@ -2106,6 +2120,16 @@ public class NoturnoDesktop extends Application {
         if (d.equals("symbols") || d.startsWith("symbols/")) return "Símbolos" + d.substring("symbols".length());
         if (d.equals("index") || d.startsWith("index/")) return "Índice" + d.substring("index".length());
         return d;
+    }
+
+    private boolean kbMatchesCategory(NciDocEntry d, String cat) {
+        if (d == null || cat == null || "all".equals(cat)) return true;
+        String p = d.path == null ? "" : d.path.replace('\\', '/');
+        if ("analysis".equals(cat)) return p.startsWith("analysis/") || p.equals("analysis");
+        if ("files".equals(cat)) return p.startsWith("files/") || p.equals("files");
+        if ("diagrams".equals(cat)) return p.startsWith("diagrams/") || p.equals("diagrams");
+        if ("database".equals(cat)) return p.startsWith("database/") || p.equals("database");
+        return true;
     }
 
     private void searchKnowledge(String q) {
@@ -2136,15 +2160,31 @@ public class NoturnoDesktop extends Application {
 
     private void loadKbDoc(final String path, boolean recordHistory) {
         if (path == null || path.trim().isEmpty()) return;
-        kbCurrentPath = path;
+        final String safe = path.replace('\\', '/').trim();
+        kbCurrentPath = safe;
         if (recordHistory) {
-            kbHistoryPaths.add(path);
-            kbCurrentIndex = kbHistoryPaths.size() - 1;
+            if (kbHistoryPaths.isEmpty() || !safe.equals(kbHistoryPaths.get(kbHistoryPaths.size() - 1))) {
+                // truncate forward history when navigating to a new doc
+                while (kbHistoryPaths.size() > kbCurrentIndex + 1 && kbCurrentIndex >= 0) {
+                    kbHistoryPaths.remove(kbHistoryPaths.size() - 1);
+                }
+                kbHistoryPaths.add(safe);
+                kbCurrentIndex = kbHistoryPaths.size() - 1;
+            } else {
+                kbCurrentIndex = kbHistoryPaths.size() - 1;
+            }
+        } else {
+            // keep index in sync if path exists in history
+            if (kbCurrentIndex < 0 || kbCurrentIndex >= kbHistoryPaths.size() || !safe.equals(kbHistoryPaths.get(kbCurrentIndex))) {
+                int idx = kbHistoryPaths.lastIndexOf(safe);
+                if (idx >= 0) kbCurrentIndex = idx;
+            }
         }
         if (kbBreadcrumb != null) {
-            kbBreadcrumb.setText("Histórico " + (kbCurrentIndex + 1) + "/" + kbHistoryPaths.size() + " · " + path);
+            int total = Math.max(1, kbHistoryPaths.size());
+            int pos = kbCurrentIndex >= 0 ? (kbCurrentIndex + 1) : 1;
+            kbBreadcrumb.setText("Histórico " + pos + "/" + total + " • " + safe);
         }
-        final String safe = path.replace('\\', '/').trim();
         if (kbDocPathLabel != null) kbDocPathLabel.setText(safe);
         if (kbContent != null) kbContent.getChildren().setAll(new Label("Carregando " + safe + "..."));
         runAsync("Abrindo documento NCI...", new Task<String>() {
@@ -2154,11 +2194,14 @@ public class NoturnoDesktop extends Application {
         }, result -> {
             String md = extractJsonString(result, "content");
             if (md == null) md = extractJsonStringLoose(result, "content");
-            if (md == null) md = "# Documento indisponível\n\nNão identificado com evidência no código analisado.";
+            boolean found = !"false".equals(String.valueOf(extractJsonString(result, "found")));
+            if (md == null || md.trim().isEmpty()) {
+                md = "# Documento indisponível\\n\\nNão foi possível carregar o conteúdo deste documento.\\n\\n- Caminho: `" + safe + "`\\n- Dica: clique em **Analisar + gerar** para criar/atualizar a base.";
+            }
             try {
                 if (kbContent != null) kbContent.getChildren().setAll(renderMarkdown(md, safe));
                 if (kbScroll != null) kbScroll.setVvalue(0);
-                kbStatus("Aberto: " + safe);
+                kbStatus((found ? "Aberto: " : "Não encontrado: ") + safe);
             } catch (Throwable t) {
                 if (kbContent != null) kbContent.getChildren().setAll(new Label("Falha ao renderizar: " + t.getMessage()));
             }
@@ -2184,14 +2227,13 @@ public class NoturnoDesktop extends Application {
 
     // --- Navegação/Histórico ---
     private void navigateKbHistory(int delta) {
-        if (kbDocs.isEmpty()) return;
-        kbCurrentIndex += delta;
-        // bounds check
-        if (kbCurrentIndex < 0) kbCurrentIndex = 0;
-        if (kbCurrentIndex >= kbDocs.size()) kbCurrentIndex = kbDocs.size() - 1;
-        NciDocEntry entry = kbDocs.get(kbCurrentIndex);
-        if (entry == null) return;
-        loadKbDoc(entry.path, false);
+        if (kbHistoryPaths.isEmpty()) return;
+        int next = kbCurrentIndex + delta;
+        if (next < 0 || next >= kbHistoryPaths.size()) return;
+        kbCurrentIndex = next;
+        String path = kbHistoryPaths.get(kbCurrentIndex);
+        if (path == null || path.trim().isEmpty()) return;
+        loadKbDoc(path, false);
     }
 
     private void setKbBusy(boolean busy, String msg) {
@@ -2206,112 +2248,134 @@ public class NoturnoDesktop extends Application {
         if (kbStatusLabel != null) kbStatusLabel.setText(msg == null ? "" : msg);
     }
 
-    private void generateNciDocs(final boolean ai) {
-        setKbBusy(true, "Gerando documentação NCI...");
+    private void generateNciDocs(boolean ai) {
+        setKbBusy(true, ai ? "Gerando documentação com IA..." : "Gerando documentação NCI...");
         runAsync("Gerando documentação NCI...", new Task<String>() {
             @Override protected String call() throws Exception {
-                String body = "{\"full\":true,\"ai\":" + ai + "}";
-                return httpSend(apiBase() + "/nci/docs/generate", "POST", body, true);
+                return httpSend(apiBase() + "/nci/docs/generate", "POST", "{\"full\":true,\"ai\":" + (ai ? "true" : "false") + "}", true);
             }
         }, result -> {
-            setKbBusy(false, null);
-            String count = extractJsonRaw(result, "docCount");
-            String valid = extractJsonRaw(result, "validationValid");
-            kbStatus("Documentação gerada" + (count == null ? "" : ": " + count + " documento(s)")
-                    + " · validação=" + (valid == null ? "?" : valid));
-            log("[nci docs] " + (result == null ? "ok" : result.trim()));
+            boolean generated = result != null && result.contains("\"generated\":true");
+            String msg = extractJsonStringLoose(result, "message");
+            int count = extractJsonInt(result, "docCount");
+            int stale = extractJsonInt(result, "staleCount");
+            boolean valid = result != null && result.contains("\"validationValid\":true");
+            setKbBusy(false, generated ? ("Documentação gerada (" + count + " docs)") : (msg != null && !msg.isEmpty() ? msg : "Geração concluída"));
             refreshKbTree();
-            loadKbDoc("analysis/INDEX.md");
-            refreshWorkspace(true);
+            if (generated) {
+                if (kbCurrentPath == null || kbCurrentPath.trim().isEmpty()) loadKbDoc("analysis/INDEX.md");
+            }
+            if (generated) status("Base NCI atualizada: " + count + " docs, " + stale + " stale, valid=" + valid);
+            else status("NCI: " + (msg != null && !msg.isEmpty() ? msg : "nenhuma documentação gerada"));
+
         }, err -> {
-            setKbBusy(false, null);
-            kbStatus("Falha ao gerar documentação: " + compactError(err.getMessage()));
-            showError("Erro ao gerar documentação NCI", err.getMessage());
+            setKbBusy(false, "Falha ao gerar documentação");
+            status("Falha ao gerar docs NCI: " + err.getMessage());
+
         });
     }
 
     private void scanAndGenerateNciDocs() {
         openKnowledgeBaseTab();
-        setKbBusy(true, "Analisando projeto com NCI...");
-        final Timeline poll = new Timeline(new KeyFrame(Duration.seconds(1), ev -> pollNciScanStatus()));
-        poll.setCycleCount(Timeline.INDEFINITE);
-        kbPoll = poll;
-        poll.play();
-        runAsync("Analisando projeto com NCI...", new Task<String>() {
+        setKbBusy(true, "Analisando projeto (NCI)...");
+        startKbScanPoll();
+        runAsync("Analisando projeto (NCI)...", new Task<String>() {
             @Override protected String call() throws Exception {
                 return httpSend(apiBase() + "/nci/scan", "POST", "{\"full\":true}", true);
             }
         }, result -> {
-            poll.stop();
-            if (kbPoll == poll) kbPoll = null;
+            stopKbPoll();
+            String scanMsg = extractJsonStringLoose(result, "message");
+            boolean cancelled = scanMsg != null && scanMsg.toLowerCase(Locale.ROOT).contains("cancel");
             scanKbStatus();
+            if (cancelled) {
+                setKbBusy(false, "Análise cancelada");
+                status("Análise NCI cancelada.");
+                return;
+            }
             generateNciDocs(kbAiToggle != null && kbAiToggle.isSelected());
         }, err -> {
-            poll.stop();
-            if (kbPoll == poll) kbPoll = null;
-            setKbBusy(false, null);
-            kbStatus("Falha no scan NCI: " + compactError(err.getMessage()));
-            showError("Erro no scan NCI", err.getMessage());
+            stopKbPoll();
+            setKbBusy(false, "Falha na análise NCI");
+            status("Falha ao analisar projeto: " + err.getMessage());
+
         });
+    }
+
+    private void startKbScanPoll() {
+        stopKbPoll();
+        kbPoll = new Timeline(new KeyFrame(Duration.millis(1000), e -> pollNciScanStatus()));
+        kbPoll.setCycleCount(Timeline.INDEFINITE);
+        kbPoll.play();
+    }
+
+    private void stopKbPoll() {
+        if (kbPoll != null) { try { kbPoll.stop(); } catch (Exception ignored) {} kbPoll = null; }
     }
 
     private void pollNciScanStatus() {
-        Task<String> t = new Task<String>() {
+        runAsync(null, new Task<String>() {
             @Override protected String call() throws Exception {
                 return httpGet(apiBase() + "/nci/status", true);
             }
-        };
-        t.setOnSucceeded(e -> {
-            String scan = extractJsonObject(t.getValue(), "scan");
-            if (scan == null) return;
-            String total = extractJsonRaw(scan, "filesTotal");
-            String done = extractJsonRaw(scan, "filesProcessed");
-            String msg = extractJsonString(scan, "message");
-            kbStatus("Scan NCI: " + (done == null ? "?" : done) + "/" + (total == null ? "?" : total)
-                    + (msg == null ? "" : " · " + msg));
-        });
-        Thread th = new Thread(t, "nci-status-poll");
-        th.setDaemon(true);
-        th.start();
+        }, result -> {
+            String msg = extractJsonStringLoose(result, "message");
+            String scan = extractJsonObject(result, "scan");
+            int total = extractJsonInt(scan, "filesTotal");
+            int done = extractJsonInt(scan, "filesProcessed");
+            String scanMsg = extractJsonStringLoose(scan, "message");
+            boolean running = scan != null && scan.contains("\"running\":true");
+            if (kbStatusLabel != null) {
+                String base = (scanMsg != null && !scanMsg.isEmpty()) ? scanMsg : (msg != null ? msg : "Analisando...");
+                kbStatusLabel.setText(total > 0 ? (base + " (" + done + "/" + total + ")") : base);
+            }
+            if (!running && kbPoll != null) {
+                // keep polling controlled by scanAndGenerateNciDocs lifecycle; do not stop here abruptly
+            }
+        }, err -> { /* silencioso durante polling */ });
     }
 
     private void scanKbStatus() {
-        Task<String> t = new Task<String>() {
-            @Override protected String call() throws Exception { return httpGet(apiBase() + "/nci/status", true); }
-        };
-        t.setOnSucceeded(e -> {
-            String msg = extractJsonString(t.getValue(), "message");
-            if (msg != null) kbStatus("Scan NCI: " + msg);
-        });
-        Thread th = new Thread(t, "nci-scan-status");
-        th.setDaemon(true);
-        th.start();
+        runAsync(null, new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/nci/status", true);
+            }
+        }, result -> {
+            String msg = extractJsonStringLoose(result, "message");
+            if (kbStatusLabel != null) kbStatusLabel.setText(msg != null ? msg : "NCI pronto");
+        }, err -> { /* silencioso */ });
     }
 
     private void nciDocsStatus() {
-        runAsync("Consultando status NCI...", new Task<String>() {
-            @Override protected String call() throws Exception { return httpGet(apiBase() + "/nci/docs/status", true); }
+        runAsync(null, new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/nci/docs/status", true);
+            }
         }, result -> {
-            String generated = extractJsonRaw(result, "generated");
-            String count = extractJsonRaw(result, "docCount");
-            String stale = extractJsonRaw(result, "staleCount");
-            String valid = extractJsonRaw(result, "validationValid");
-            kbStatus("Status: gerado=" + generated + " · documentos=" + (count == null ? "?" : count)
-                    + " · obsoletos=" + (stale == null ? "?" : stale)
-                    + " · válido=" + (valid == null ? "?" : valid));
-        }, err -> kbStatus("Falha ao consultar status: " + compactError(err.getMessage())));
+            boolean generated = result != null && result.contains("\"generated\":true");
+            int count = extractJsonInt(result, "docCount");
+            int stale = extractJsonInt(result, "staleCount");
+            boolean valid = result != null && result.contains("\"validationValid\":true");
+            boolean generating = result != null && result.contains("\"generating\":true");
+            kbStatus((generating ? "Gerando documentação... " : "") + "NCI: " + (generated ? "gerado" : "não gerado") + " (" + count + " docs, stale=" + stale + ", valid=" + valid + ")");
+        }, err -> kbStatus("NCI status indisponível: " + compactError(err.getMessage())));
     }
 
     private void cancelNciOperation() {
-        if (kbPoll != null) { kbPoll.stop(); kbPoll = null; }
-        runAsync("Cancelando scan NCI...", new Task<String>() {
+        stopKbPoll();
+        setKbBusy(false, "Cancelando...");
+        runAsync("Cancelando operação NCI...", new Task<String>() {
             @Override protected String call() throws Exception {
                 return httpSend(apiBase() + "/nci/scan/cancel", "POST", "{}", true);
             }
         }, result -> {
-            setKbBusy(false, null);
-            kbStatus("Cancelamento do scan NCI solicitado");
-        }, err -> log("[nci cancel] " + err.getMessage()));
+            setKbBusy(false, "Operação cancelada");
+            status("Operação NCI cancelada (scan).");
+            nciDocsStatus();
+        }, err -> {
+            setKbBusy(false, "Falha ao cancelar");
+            status("Falha ao cancelar NCI: " + err.getMessage());
+        });
     }
 
     private static List<NciDocEntry> parseKbDocs(String json) {
@@ -2814,13 +2878,13 @@ public class NoturnoDesktop extends Application {
         synBtn.setOnAction(e -> openSyntaxSettings());
         VBox synSection = new VBox(10, new Separator(), synTitle, synSub, new HBox(8, synBtn));
 
-        // Secao Variaveis de Ambiente / JDKs
-        Label jdkTitle = new Label("Variaveis de Ambiente");
+        // Secao Variaveis de Ambiente / Ferramentas
+        Label jdkTitle = new Label("Variáveis de Ambiente");
         jdkTitle.getStyleClass().add("panel-title");
-        Label jdkSub = new Label("Gerencie JDKs instalados, versao ativa da Noturno e variaveis JAVA_HOME/PATH do usuario.");
+        Label jdkSub = new Label("Gerencie JDK, Maven e GlassFish: instalações, versão ativa da Noturno e variáveis do usuário/sistema.");
         jdkSub.getStyleClass().add("panel-sub");
         jdkSub.setWrapText(true);
-        Button jdkBtn = new Button("Ambiente Java");
+        Button jdkBtn = new Button("Gerenciar ambiente");
         jdkBtn.getStyleClass().add("ghost-btn");
         jdkBtn.setOnAction(e -> openJdkManager());
         VBox jdkSection = new VBox(10, new Separator(), jdkTitle, jdkSub, new HBox(8, jdkBtn));
@@ -2842,13 +2906,13 @@ public class NoturnoDesktop extends Application {
         final Stage modal = new Stage();
         modal.initOwner(primaryStage());
         modal.initModality(Modality.NONE);
-        styleModalStage(modal, "Gerenciador de JDKs");
+        styleModalStage(modal, "Gerenciador de Ambiente");
         modal.setMinWidth(900);
         modal.setMinHeight(620);
 
-        final Label title = new Label("JDKs e variáveis de ambiente");
+        final Label title = new Label("Ambiente de desenvolvimento");
         title.getStyleClass().add("jdk-title");
-        final Label sub = new Label("Gerencie versões do Java, o JDK da Noturno e o JDK do projeto atual.");
+        final Label sub = new Label("Gerencie JDK, Maven e GlassFish: instalações detectadas, seleção da Noturno/projeto e variáveis do Windows.");
         sub.getStyleClass().add("muted");
         sub.setWrapText(true);
         VBox headText = new VBox(2, title, sub);
@@ -2923,15 +2987,46 @@ public class NoturnoDesktop extends Application {
         majorBox.getItems().addAll("8", "11", "17", "21", "25");
         majorBox.setValue("17");
         majorBox.getStyleClass().add("jdk-input");
-        majorBox.setPrefWidth(96);
+        majorBox.setPrefWidth(140);
+        majorBox.setMaxWidth(Double.MAX_VALUE);
 
-        final TextField targetDir = new TextField();
-        targetDir.setPromptText("Pasta de instalação (opcional)");
-        targetDir.getStyleClass().add("jdk-input");
-        HBox.setHgrow(targetDir, Priority.ALWAYS);
+        final String[] targetDirValue = new String[]{""};
+        final Label targetDirLabel = new Label("Pasta padrão (automática)");
+        targetDirLabel.getStyleClass().add("muted");
+        targetDirLabel.setWrapText(true);
+        targetDirLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(targetDirLabel, Priority.ALWAYS);
+        final Button pickDirBtn = new Button("Pasta de instalação...");
+        pickDirBtn.getStyleClass().addAll("ghost-btn", "small-btn");
+        pickDirBtn.setMinWidth(150);
+        final Button clearDirBtn = new Button("Limpar");
+        clearDirBtn.getStyleClass().addAll("ghost-btn", "small-btn");
+        clearDirBtn.setVisible(false);
+        clearDirBtn.setManaged(false);
+        pickDirBtn.setOnAction(e -> {
+            javafx.stage.DirectoryChooser dc = new javafx.stage.DirectoryChooser();
+            dc.setTitle("Escolher pasta de instalação (opcional)");
+            if (targetDirValue[0] != null && !targetDirValue[0].trim().isEmpty()) {
+                try { java.io.File cur = new java.io.File(targetDirValue[0]); if (cur.isDirectory()) dc.setInitialDirectory(cur); } catch (Exception ignored) {}
+            }
+            java.io.File chosen = dc.showDialog(modal);
+            if (chosen != null) {
+                targetDirValue[0] = chosen.getAbsolutePath();
+                targetDirLabel.setText(targetDirValue[0]);
+                targetDirLabel.setStyle("-fx-text-fill: #e6e8eb;");
+                clearDirBtn.setVisible(true); clearDirBtn.setManaged(true);
+            }
+        });
+        clearDirBtn.setOnAction(e -> {
+            targetDirValue[0] = "";
+            targetDirLabel.setText("Pasta padrão (automática)");
+            targetDirLabel.setStyle("");
+            clearDirBtn.setVisible(false); clearDirBtn.setManaged(false);
+        });
 
         final Button installBtn = new Button("Instalar");
         installBtn.getStyleClass().add("primary-cta");
+        installBtn.setMinWidth(110);
         final ProgressBar progress = new ProgressBar(0);
         progress.setMaxWidth(Double.MAX_VALUE);
         progress.getStyleClass().add("jdk-progress");
@@ -2943,11 +3038,14 @@ public class NoturnoDesktop extends Application {
         log.setVisible(false);
         log.setManaged(false);
 
-        HBox installRow = new HBox(8, majorBox, targetDir, installBtn);
+        HBox installRow = new HBox(8, majorBox, pickDirBtn, clearDirBtn, installBtn);
         installRow.setAlignment(Pos.CENTER_LEFT);
+        HBox dirRow = new HBox(8, new Label("Destino:"), targetDirLabel);
+        dirRow.setAlignment(Pos.CENTER_LEFT);
+        ((Label) dirRow.getChildren().get(0)).getStyleClass().add("muted");
         Label installTitle = new Label("Instalar JDK (Temurin)");
         installTitle.getStyleClass().add("section-label");
-        VBox installCard = new VBox(8, installTitle, installRow, progress, log);
+        VBox installCard = new VBox(8, installTitle, installRow, dirRow, progress, log);
         installCard.getStyleClass().add("jdk-install-card");
 
         final String[] lastJson = new String[1];
@@ -3021,7 +3119,7 @@ public class NoturnoDesktop extends Application {
         });
         installBtn.setOnAction(e -> {
             final String major = majorBox.getValue();
-            final String dir = targetDir.getText() == null ? "" : targetDir.getText().trim();
+            final String dir = targetDirValue[0] == null ? "" : targetDirValue[0].trim();
             installBtn.setDisable(true);
             progress.setVisible(true); progress.setManaged(true); progress.setProgress(0);
             log.setVisible(true); log.setManaged(true);
@@ -3080,19 +3178,19 @@ public class NoturnoDesktop extends Application {
         content.getStyleClass().add("jdk-content");
         VBox.setVgrow(scroll, Priority.ALWAYS);
 
-        HBox titleBar = buildModalTitleBar(modal, "Gerenciador de JDKs");
+        HBox titleBar = buildModalTitleBar(modal, "Gerenciador de Ambiente");
         javafx.scene.control.TabPane tabs = new javafx.scene.control.TabPane();
         tabs.getStyleClass().add("jdk-tabs");
         tabs.setTabClosingPolicy(javafx.scene.control.TabPane.TabClosingPolicy.UNAVAILABLE);
 
         StackPane jdkStack = new StackPane(content, jdkLoadingOverlay);
         VBox.setVgrow(content, Priority.ALWAYS);
-        javafx.scene.control.Tab jdkTab = new javafx.scene.control.Tab("JDKs", jdkStack);
+        javafx.scene.control.Tab jdkTab = new javafx.scene.control.Tab("Java (JDK)", jdkStack);
         jdkTab.setClosable(false);
 
-        javafx.scene.control.Tab mavenTab = new javafx.scene.control.Tab("Maven", buildToolEnvTab(modal, "maven", "Maven", "MAVEN_HOME", "Gerencie instalacoes do Maven e o MAVEN_HOME do Windows / Noturno / projeto."));
+        javafx.scene.control.Tab mavenTab = new javafx.scene.control.Tab("Maven", buildToolEnvTab(modal, "maven", "Maven", "MAVEN_HOME", "Gerencie instalações do Maven e o MAVEN_HOME do Windows / Noturno / projeto."));
         mavenTab.setClosable(false);
-        javafx.scene.control.Tab gfTab = new javafx.scene.control.Tab("GlassFish", buildToolEnvTab(modal, "glassfish", "GlassFish", "GLASSFISH_HOME", "Gerencie instalacoes do GlassFish e o GLASSFISH_HOME do Windows / Noturno / projeto."));
+        javafx.scene.control.Tab gfTab = new javafx.scene.control.Tab("GlassFish", buildToolEnvTab(modal, "glassfish", "GlassFish", "GLASSFISH_HOME", "Gerencie instalações do GlassFish e o GLASSFISH_HOME do Windows / Noturno / projeto."));
         gfTab.setClosable(false);
         tabs.getTabs().addAll(jdkTab, mavenTab, gfTab);
 
@@ -3194,15 +3292,53 @@ public class NoturnoDesktop extends Application {
         installTitle.getStyleClass().add("section-label");
         final ComboBox<String> versionBox = new ComboBox<String>();
         versionBox.setPrefWidth(220);
-        versionBox.getStyleClass().add("jdk-combo");
+        versionBox.setMaxWidth(Double.MAX_VALUE);
+        versionBox.getStyleClass().add("jdk-input");
+
+        final String[] targetDirValue = new String[]{""};
+        final Label targetDirLabel = new Label("Pasta padrão (automática)");
+        targetDirLabel.getStyleClass().add("muted");
+        targetDirLabel.setWrapText(true);
+        targetDirLabel.setMaxWidth(Double.MAX_VALUE);
+        HBox.setHgrow(targetDirLabel, Priority.ALWAYS);
+        final Button pickDirBtn = new Button("Pasta de instalação...");
+        pickDirBtn.getStyleClass().addAll("ghost-btn", "small-btn");
+        pickDirBtn.setMinWidth(150);
+        final Button clearDirBtn = new Button("Limpar");
+        clearDirBtn.getStyleClass().addAll("ghost-btn", "small-btn");
+        clearDirBtn.setVisible(false); clearDirBtn.setManaged(false);
+        pickDirBtn.setOnAction(e -> {
+            javafx.stage.DirectoryChooser dc = new javafx.stage.DirectoryChooser();
+            dc.setTitle("Escolher pasta de instalação (opcional)");
+            if (targetDirValue[0] != null && !targetDirValue[0].trim().isEmpty()) {
+                try { java.io.File cur = new java.io.File(targetDirValue[0]); if (cur.isDirectory()) dc.setInitialDirectory(cur); } catch (Exception ignored) {}
+            }
+            java.io.File chosen = dc.showDialog(modal);
+            if (chosen != null) {
+                targetDirValue[0] = chosen.getAbsolutePath();
+                targetDirLabel.setText(targetDirValue[0]);
+                targetDirLabel.setStyle("-fx-text-fill: #e6e8eb;");
+                clearDirBtn.setVisible(true); clearDirBtn.setManaged(true);
+            }
+        });
+        clearDirBtn.setOnAction(e -> {
+            targetDirValue[0] = "";
+            targetDirLabel.setText("Pasta padrão (automática)");
+            targetDirLabel.setStyle("");
+            clearDirBtn.setVisible(false); clearDirBtn.setManaged(false);
+        });
+
         final Button installBtn = new Button("Instalar");
         installBtn.getStyleClass().add("primary-cta");
+        installBtn.setMinWidth(110);
         final ProgressBar progress = new ProgressBar(0);
-        progress.setPrefWidth(220);
+        progress.setMaxWidth(Double.MAX_VALUE);
+        progress.getStyleClass().add("jdk-progress");
         progress.setVisible(false); progress.setManaged(false);
         final Label installLog = new Label("");
-        installLog.getStyleClass().add("muted");
+        installLog.getStyleClass().add("jdk-log");
         installLog.setWrapText(true);
+        installLog.setVisible(false); installLog.setManaged(false);
 
         final java.util.List<String[]> catalogItems = new java.util.ArrayList<String[]>();
         final Runnable loadCatalog = new Runnable() { @Override public void run() {
@@ -3219,7 +3355,7 @@ public class NoturnoDesktop extends Application {
                     String s = json.trim();
                     if (s.startsWith("[")) s = s.substring(1);
                     if (s.endsWith("]")) s = s.substring(0, s.length()-1);
-                    String[] parts = s.split("\\},\\s*\\{");
+                    String[] parts = s.split("\\\\},\\\\s*\\\\{");
                     for (String p : parts) { String o = p; if (!o.startsWith("{")) o = "{" + o; if (!o.endsWith("}")) o = o + "}"; objs.add(o); }
                 }
                 for (String o : objs) {
@@ -3228,7 +3364,7 @@ public class NoturnoDesktop extends Application {
                     if (!ver.isEmpty()) { catalogItems.add(new String[]{ver,name}); versionBox.getItems().add(name + "  (" + ver + ")"); }
                 }
                 if (!versionBox.getItems().isEmpty()) versionBox.getSelectionModel().select(0);
-            }, err -> { installLog.setText("Falha ao carregar catálogo: " + err.getMessage()); });
+            }, err -> { installLog.setText("Falha ao carregar catálogo: " + err.getMessage()); installLog.setVisible(true); installLog.setManaged(true); });
         }};
         loadCatalog.run();
 
@@ -3236,9 +3372,13 @@ public class NoturnoDesktop extends Application {
             int idx = versionBox.getSelectionModel().getSelectedIndex();
             if (idx < 0 || idx >= catalogItems.size()) { status("Selecione uma versão."); return; }
             final String ver = catalogItems.get(idx)[0];
-            installBtn.setDisable(true); progress.setVisible(true); progress.setManaged(true); progress.setProgress(-1); installLog.setText("Iniciando instalação de " + label + " " + ver + "...");
+            final String dir = targetDirValue[0] == null ? "" : targetDirValue[0].trim();
+            installBtn.setDisable(true); progress.setVisible(true); progress.setManaged(true); progress.setProgress(-1);
+            installLog.setVisible(true); installLog.setManaged(true);
+            installLog.setText("Iniciando instalação de " + label + " " + ver + "...");
             runAsync(null, new Task<String>() { @Override protected String call() throws Exception {
-                return httpSend(apiBase() + "/tools/" + urlEnc(tool) + "/install", "POST", "{\"version\":" + jsonQuote(ver) + "}", true);
+                String body = "{\"version\":" + jsonQuote(ver) + ",\"targetDir\":" + jsonQuote(dir) + "}";
+                return httpSend(apiBase() + "/tools/" + urlEnc(tool) + "/install", "POST", body, true);
             }}, resp -> {
                 final String jobId = extractJsonString(resp, "jobId");
                 if (jobId == null || jobId.trim().isEmpty()) { installBtn.setDisable(false); progress.setVisible(false); progress.setManaged(false); installLog.setText("Falha ao iniciar instalação."); return; }
@@ -3273,9 +3413,12 @@ public class NoturnoDesktop extends Application {
             }, err -> { installBtn.setDisable(false); progress.setVisible(false); progress.setManaged(false); installLog.setText("Erro: " + err.getMessage()); showError(modal, "Instalação " + label, err.getMessage()); });
         });
 
-        HBox installRow = new HBox(8, versionBox, installBtn, progress);
+        HBox installRow = new HBox(8, versionBox, pickDirBtn, clearDirBtn, installBtn);
         installRow.setAlignment(Pos.CENTER_LEFT);
-        VBox installCard = new VBox(8, installTitle, installRow, installLog);
+        HBox dirRow = new HBox(8, new Label("Destino:"), targetDirLabel);
+        dirRow.setAlignment(Pos.CENTER_LEFT);
+        ((Label) dirRow.getChildren().get(0)).getStyleClass().add("muted");
+        VBox installCard = new VBox(8, installTitle, installRow, dirRow, progress, installLog);
         installCard.getStyleClass().add("jdk-install-card");
 
         VBox content = new VBox(12, header, new Separator(), summary, details, new Separator(), listHeader, scroll, new Separator(), installCard);

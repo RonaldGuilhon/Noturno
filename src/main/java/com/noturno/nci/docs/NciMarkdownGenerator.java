@@ -59,6 +59,7 @@ public class NciMarkdownGenerator {
         docs.addAll(generateFiles(root, bundle, byId, symbolDoc, explainer, reuse, aiEnabled));
         docs.addAll(generateDiagrams(bundle, byId, symbolDoc));
         docs.addAll(generateDatabase(bundle));
+        docs.addAll(generateDictionaries(bundle, symbolDoc));
         return docs;
     }
 
@@ -99,6 +100,11 @@ public class NciMarkdownGenerator {
                     if (j == 0) continue;
                     sb.append("- [").append(names[j]).append("](").append(names[j]).append(".md)\n");
                 }
+                sb.append("- [Índice global (arquivos + dicionários)](GLOBAL_INDEX.md)\n");
+                sb.append("- [Dicionário de classes](CLASSES.md)\n");
+                sb.append("- [Dicionário de métodos](METHODS.md)\n");
+                sb.append("- [Dicionário de variáveis](VARIABLES.md)\n");
+                sb.append("- [Dicionário de imports](IMPORTS.md)\n");
                 sb.append("- [Diagramas](../diagrams/SYSTEM_ARCHITECTURE.md)\n");
                 sb.append("- [Banco de dados](../database/DATABASE_SCHEMA.md)\n\n");
                 appendCoverage(sb, bundle);
@@ -367,6 +373,17 @@ public class NciMarkdownGenerator {
                 sb.append("> Limitação da análise: ").append(cell(entry.error)).append("\n\n");
             }
 
+            sb.append("## Identificação\n\n");
+            sb.append("| Campo | Valor |\n|---|---|\n");
+            sb.append("| Nome | `").append(code(fileName(entry.path))).append("` |\n");
+            sb.append("| Caminho | `").append(code(entry.path)).append("` |\n");
+            sb.append("| Linguagem | `").append(code(language)).append("` |\n");
+            sb.append("| Status da análise | `").append(code(entry.status == null ? NciConstants.STATUS_OK : entry.status)).append("` |\n");
+            sb.append("| Hash | `").append(code(shortHash(entry.hash))).append("` |\n\n");
+            sb.append("## Finalidade\n\n");
+            sb.append("Documentação estrutural gerada automaticamente para este arquivo. ");
+            sb.append("A finalidade funcional detalhada deve ser confirmada no código-fonte e, quando disponível, no resumo por IA.\n\n");
+
             if (ai) {
                 sb.append("## Visão geral (IA)\n\n").append(explanation).append("\n\n");
             }
@@ -413,9 +430,21 @@ public class NciMarkdownGenerator {
                     .append("Exceções: ").append(NONE).append("\n\n")
                     .append("Efeitos colaterais: ").append(NONE).append("\n\n");
             sb.append("## Documentos relacionados\n\n")
+                    .append("- [Índice global](../../analysis/GLOBAL_INDEX.md)\n")
                     .append("- [Visão geral](../../analysis/PROJECT_OVERVIEW.md)\n")
                     .append("- [Arquitetura](../../analysis/ARCHITECTURE.md)\n")
-                    .append("- [Dependências](../../analysis/DEPENDENCIES.md)\n");
+                    .append("- [Dependências](../../analysis/DEPENDENCIES.md)\n")
+                    .append("- [Dicionário de classes](../../analysis/CLASSES.md)\n")
+                    .append("- [Dicionário de métodos](../../analysis/METHODS.md)\n")
+                    .append("- [Dicionário de variáveis](../../analysis/VARIABLES.md)\n")
+                    .append("- [Dicionário de imports](../../analysis/IMPORTS.md)\n")
+                    .append("- [Diagrama de arquitetura](../../diagrams/SYSTEM_ARCHITECTURE.md)\n")
+                    .append("- [Diagrama de dependências](../../diagrams/MODULE_DEPENDENCIES.md)\n");
+
+            sb.append("\n## Impactos e rastreabilidade\n\n");
+            sb.append("- Arquivo-fonte: `").append(code(entry.path)).append("`\n");
+            sb.append("- Hash de análise: `").append(code(shortHash(entry.hash))).append("`\n");
+            sb.append("- Esta documentação é gerada por análise estrutural; valide regras de negócio no código original.\n");
 
             out.add(doc("file:" + entry.path, path, "file", entry.path, entry.hash,
                     redactor.redact(sb.toString()), ai ? "FACT+AI" : "FACT", ai));
@@ -423,13 +452,35 @@ public class NciMarkdownGenerator {
         return out;
     }
 
+    private static String stableElementId(NciSymbol s) {
+        if (s == null) return "UNKNOWN";
+        String kind = (s.kind == null ? "SYMBOL" : s.kind).toUpperCase(Locale.ROOT);
+        String qn = s.qualifiedName == null ? s.name : s.qualifiedName;
+        String owner = "";
+        if (qn != null && qn.contains("#")) owner = qn.substring(0, qn.indexOf('#'));
+        else if (s.file != null) owner = s.file;
+        if ("METHOD".equals(kind) || "FUNCTION".equals(kind) || "CONSTRUCTOR".equals(kind)) {
+            String sig = s.signature == null ? s.name : s.signature;
+            return kind + ":" + owner + "#" + (sig == null ? "unknown" : sig);
+        }
+        if ("FIELD".equals(kind) || "VARIABLE".equals(kind) || "CONSTANT".equals(kind)) {
+            return "FIELD:" + owner + "#" + (s.name == null ? "unknown" : s.name);
+        }
+        if ("CLASS".equals(kind) || "INTERFACE".equals(kind) || "ENUM".equals(kind)) {
+            return kind + ":" + (qn == null ? "unknown" : qn);
+        }
+        return kind + ":" + (qn == null ? shortHash(s.id) : qn);
+    }
+
     private static void appendSymbol(StringBuilder sb, String currentDocPath, NciSymbol s,
                                      Map<String, NciSymbol> byId,
                                      Map<String, String> symbolDoc,
                                      NciCallGraph graph) {
         String anchor = anchor(s);
+        String stableId = stableElementId(s);
         sb.append("### <a id=\"").append(anchor).append("\"></a> `")
                 .append(code(s.qualifiedName == null ? s.name : s.qualifiedName)).append("`\n\n");
+        sb.append("- ID estável: `").append(code(stableId)).append("`\n");
         sb.append("- Tipo: `").append(code(s.kind)).append("` (confiança: `")
                 .append(code(s.confidence == null ? "FACT" : s.confidence)).append("`)\n");
         sb.append("- Assinatura: `").append(code(s.signature == null ? s.name : s.signature)).append("`\n");
@@ -440,19 +491,43 @@ public class NciMarkdownGenerator {
                 ? NONE : s.returnType)).append("\n");
         sb.append("- Origem: `").append(code(s.source == null ? "parser" : s.source)).append("`\n");
         if (s.file != null && !s.file.trim().isEmpty() && s.startLine > 0) {
-            sb.append("- Saltar para origem: [").append(code(fileName(s.file))).append(':').append(s.startLine)
+            sb.append("- Pular para origem: [").append(code(fileName(s.file))).append(":").append(s.startLine)
                     .append("](").append(sourceLink(currentDocPath, s.file)).append("#L")
                     .append(s.startLine).append(")\n");
         }
-
         if (graph != null) {
             appendRefs(sb, currentDocPath, "Chamadores", graph.callers.get(s.id), byId, symbolDoc);
             appendRefs(sb, currentDocPath, "Chamados", graph.callees.get(s.id), byId, symbolDoc);
+            appendMethodFlowMermaid(sb, s, graph, byId);
         }
-        sb.append("- Dependências: ").append(NONE).append("\n");
-        sb.append("- Exceções: ").append(NONE).append("\n");
-        sb.append("- Efeitos: ").append(NONE).append("\n");
-        sb.append("- Referência estável: `nci://symbol/").append(code(s.id)).append("`\n\n");
+        sb.append("- Referência NCI: `nci://symbol/").append(code(s.id)).append("`\n\n");
+    }
+
+    private static void appendMethodFlowMermaid(StringBuilder sb, NciSymbol s, NciCallGraph graph, Map<String, NciSymbol> byId) {
+        if (s == null || graph == null) return;
+        String kind = s.kind == null ? "" : s.kind;
+        if (!("method".equals(kind) || "function".equals(kind) || "constructor".equals(kind))) return;
+        List<String> callees = graph.callees == null ? null : graph.callees.get(s.id);
+        if (callees == null || callees.isEmpty()) return;
+        sb.append("- Fluxo (Mermaid):\n\n");
+        sb.append("```mermaid\nflowchart TD\n");
+        String from = "  A[\"" + safeMermaid(s.name == null ? "metodo" : s.name) + "\"]";
+        sb.append(from).append("\n");
+        int i = 0;
+        for (String id : callees) {
+            if (id == null) continue;
+            NciSymbol t = byId.get(id);
+            String name = t == null ? shortId(id) : (t.name == null ? shortId(id) : t.name);
+            String node = "N" + (i++) + "[\"" + safeMermaid(name) + "\"]";
+            sb.append("  A --> ").append(node).append("\n");
+            if (i >= 12) { sb.append("  A --> M[\"...mais chamadas\"]\n"); break; }
+        }
+        sb.append("```\n");
+    }
+
+    private static String safeMermaid(String s) {
+        if (s == null) return "";
+        return s.replace("\"", "'").replace("\n", " ").replace("\r", " ");
     }
 
     private static void appendRefs(StringBuilder sb, String currentDocPath, String label, List<String> ids,
@@ -688,6 +763,244 @@ public class NciMarkdownGenerator {
         String safe = content == null || content.trim().isEmpty()
                 ? "# Documento indisponível\n\n" + NONE + "\n" : content;
         return new NciDoc(id, path, kind, source, hash, safe, confidence, ai);
+    }
+
+    // ----------------------------------------------------------- dictionaries
+
+    private List<NciDoc> generateDictionaries(NciAnalysisBundle bundle, Map<String, String> symbolDoc) {
+        List<NciDoc> out = new ArrayList<NciDoc>();
+        if (bundle == null) return out;
+        String model = bundle.model == null ? "" : bundle.model;
+        List<NciSymbol> symbols = (bundle.symbols != null && bundle.symbols.symbols != null)
+                ? bundle.symbols.symbols : new ArrayList<NciSymbol>();
+        out.add(makeDictionaryDoc("CLASSES", "Dicionário de classes", bundle, model, symbols, symbolDoc, new String[]{"class"}));
+        out.add(makeDictionaryDoc("INTERFACES", "Dicionário de interfaces/enums", bundle, model, symbols, symbolDoc, new String[]{"interface","enum"}));
+        out.add(makeDictionaryDoc("METHODS", "Dicionário de métodos/funções", bundle, model, symbols, symbolDoc, new String[]{"method","function"}));
+        out.add(makeDictionaryDoc("CONSTRUCTORS", "Dicionário de construtores", bundle, model, symbols, symbolDoc, new String[]{"constructor"}));
+        out.add(makeDictionaryDoc("VARIABLES", "Dicionário de atributos/variáveis/constantes", bundle, model, symbols, symbolDoc, new String[]{"field","variable","constant"}));
+        out.add(makeImportsDictionary(bundle, model));
+        out.add(makeDependenciesDictionary(bundle, model));
+        out.add(makeHeuristicDictionary("ENDPOINTS", "Dicionário de endpoints (heurística)", bundle, model, symbols, symbolDoc));
+        out.add(makeHeuristicDictionary("EXCEPTIONS", "Dicionário de exceções/erros (heurística)", bundle, model, symbols, symbolDoc));
+        out.add(makeHeuristicDictionary("ANNOTATIONS", "Dicionário de anotações (heurística)", bundle, model, symbols, symbolDoc));
+        out.add(makeDatabaseDictionary(bundle, model));
+        out.add(makeAnalysisHistoryDoc(bundle, model));
+        out.add(makeGlobalIndex(bundle, model));
+        return out;
+    }
+
+    private NciDoc makeDictionaryDoc(String name, String title, NciAnalysisBundle bundle, String model,
+                                     List<NciSymbol> symbols, Map<String, String> symbolDoc, String[] kinds) {
+        String path = "analysis/" + name + ".md";
+        StringBuilder sb = new StringBuilder();
+        sb.append(front("analysis:" + name, "", "", "FACT", false, bundle.generatedAt, model));
+        sb.append("# ").append(title).append("\n\n");
+        sb.append("Gerado a partir do índice NCI. Cada item aponta para a documentação do arquivo de origem.\n\n");
+        sb.append("| ID estável | Nome | Tipo | Arquivo | Linha | Doc |\n");
+        sb.append("|---|---|---|---|---:|---|\n");
+        int count = 0;
+        for (NciSymbol s : symbols) {
+            if (s == null || s.kind == null) continue;
+            boolean ok = false;
+            for (String k : kinds) { if (k.equals(s.kind)) { ok = true; break; } }
+            if (!ok) continue;
+            String doc = symbolDoc.get(s.id);
+            String link = (doc == null) ? "-" : "[abrir](" + relativeDocLink(path, doc) + "#" + anchor(s) + ")";
+            sb.append("| `").append(code(stableElementId(s))).append("` | `")
+                    .append(code(s.qualifiedName == null ? s.name : s.qualifiedName)).append("` | `")
+                    .append(code(s.kind)).append("` | `").append(code(s.file)).append("` | ")
+                    .append(s.startLine).append(" | ").append(link).append(" |\n");
+            count++;
+        }
+        if (count == 0) sb.append("\n").append(NONE).append("\n");
+        sb.append("\n## Referências\n\n")
+                .append("- [Índice](INDEX.md)\n")
+                .append("- [Índice global](GLOBAL_INDEX.md)\n")
+                .append("- [Dependências](DEPENDENCIES.md)\n");
+        return doc("analysis:" + name, path, "analysis", "", "", redactor.redact(sb.toString()), "FACT", false);
+    }
+
+    private NciDoc makeImportsDictionary(NciAnalysisBundle bundle, String model) {
+        String name = "IMPORTS";
+        String path = "analysis/" + name + ".md";
+        StringBuilder sb = new StringBuilder();
+        sb.append(front("analysis:" + name, "", "", "FACT", false, bundle.generatedAt, model));
+        sb.append("# Dicionário de imports/dependências declaradas\n\n");
+        sb.append("| Arquivo | Import/Tipo |\n|---|---|\n");
+        int count = 0;
+        if (bundle.fileIndex != null && bundle.fileIndex.files != null) {
+            for (NciFileEntry entry : bundle.fileIndex.files) {
+                if (entry == null) continue;
+                for (String imp : entry.imports) {
+                    sb.append("| `").append(code(entry.path)).append("` | `").append(code(imp)).append("` |\n");
+                    count++;
+                }
+            }
+        }
+        if (count == 0) sb.append("\n").append(NONE).append("\n");
+        sb.append("\n- [Índice global](GLOBAL_INDEX.md)\n");
+        return doc("analysis:" + name, path, "analysis", "", "", redactor.redact(sb.toString()), "FACT", false);
+    }
+
+    private NciDoc makeDependenciesDictionary(NciAnalysisBundle bundle, String model) {
+        String name = "DEPENDENCIES_GRAPH";
+        String path = "analysis/" + name + ".md";
+        StringBuilder sb = new StringBuilder();
+        sb.append(front("analysis:" + name, "", "", "FACT", false, bundle.generatedAt, model));
+        sb.append("# Dicionário de dependências\n\n");
+        sb.append("| Nome | Versão | Tipo | Escopo | Evidência |\n|---|---|---|---|---|\n");
+        int count = 0;
+        if (bundle.dependencies != null && bundle.dependencies.dependencies != null) {
+            for (NciDependency d : bundle.dependencies.dependencies) {
+                if (d == null) continue;
+                sb.append("| `").append(code(d.name)).append("` | `").append(code(d.version))
+                        .append("` | `").append(code(d.kind)).append("` | `").append(code(d.scope))
+                        .append("` | `").append(code(d.evidenceFile)).append("` |\n");
+                count++;
+                if (count >= 500) { sb.append("\n> Lista limitada a 500 itens.\n"); break; }
+            }
+        }
+        if (count == 0) sb.append("\n").append(NONE).append("\n");
+        sb.append("\n- [Dependências (resumo)](DEPENDENCIES.md)\n- [Índice global](GLOBAL_INDEX.md)\n");
+        return doc("analysis:" + name, path, "analysis", "", "", redactor.redact(sb.toString()), "FACT", false);
+    }
+
+    private NciDoc makeHeuristicDictionary(String name, String title, NciAnalysisBundle bundle, String model,
+                                     List<NciSymbol> symbols, Map<String, String> symbolDoc) {
+        String path = "analysis/" + name + ".md";
+        StringBuilder sb = new StringBuilder();
+        sb.append(front("analysis:" + name, "", "", "FACT", false, bundle.generatedAt, model));
+        sb.append("# ").append(title).append("\n\n");
+        sb.append("Gerado por heurística a partir dos nomes/assinaturas indexados (pode conter falsos negativos).\n\n");
+        sb.append("| Evidência | Tipo | Arquivo | Linha | Doc |\n|---|---|---|---:|---|\n");
+        int count = 0;
+        for (NciSymbol s : symbols) {
+            if (s == null) continue;
+            String hay = ((s.name == null ? "" : s.name) + " " + (s.signature == null ? "" : s.signature) + " " + (s.qualifiedName == null ? "" : s.qualifiedName)).toLowerCase(Locale.ROOT);
+            boolean match = false;
+            String kindLabel = "symbol";
+            if ("ENDPOINTS".equals(name)) {
+                match = hay.contains("mapping") || hay.contains("@get") || hay.contains("@post") || hay.contains("@put") || hay.contains("@delete")
+                        || hay.contains("@path") || hay.contains("route") || hay.contains("endpoint") || hay.contains("/api");
+                kindLabel = "endpoint-candidate";
+            } else if ("EXCEPTIONS".equals(name)) {
+                match = hay.contains("exception") || hay.contains("error") || hay.contains("throw") || hay.contains("fail");
+                kindLabel = "exception/error-candidate";
+            } else if ("ANNOTATIONS".equals(name)) {
+                match = hay.contains("@") || hay.contains("annotation");
+                kindLabel = "annotation-candidate";
+            }
+            String doc = symbolDoc.get(s.id);
+            String link = (doc == null) ? "-" : "[abrir](" + relativeDocLink(path, doc) + "#" + anchor(s) + ")";
+            sb.append("| `").append(code(s.qualifiedName == null ? s.name : s.qualifiedName)).append("` | `")
+                    .append(code(kindLabel)).append("` | `").append(code(s.file)).append("` | ")
+                    .append(s.startLine).append(" | ").append(link).append(" |\n");
+            count++;
+            if (count >= 500) { sb.append("\n> Lista limitada a 500 itens.\n"); break; }
+        }
+        if (count == 0) sb.append("\n").append(NONE).append("\n");
+        sb.append("\n## Referências\n\n- [Índice global](GLOBAL_INDEX.md)\n- [Índice](INDEX.md)\n");
+        return doc("analysis:" + name, path, "analysis", "", "", redactor.redact(sb.toString()), "FACT", false);
+    }
+
+    private NciDoc makeDatabaseDictionary(NciAnalysisBundle bundle, String model) {
+        String name = "DATABASE";
+        String path = "analysis/" + name + ".md";
+        StringBuilder sb = new StringBuilder();
+        sb.append(front("analysis:" + name, "", "", "FACT", false, bundle.generatedAt, model));
+        sb.append("# Dicionário de banco de dados\n\n");
+        sb.append("## Tabelas (evidências)\n\n");
+        if (bundle.databaseMap != null && bundle.databaseMap.tables != null && !bundle.databaseMap.tables.isEmpty()) {
+            sb.append("| Tabela | Colunas | Chaves PK | Chaves FK | Origem | Linha |\n|---|---|---|---|---|---:|\n");
+            for (com.noturno.nci.model.NciDatabaseMap.Table t : bundle.databaseMap.tables) {
+                if (t == null) continue;
+                String cols = (t.columns == null || t.columns.isEmpty()) ? NONE : code(String.join(", ", t.columns));
+                String pks = (t.primaryKeys == null || t.primaryKeys.isEmpty()) ? "-" : code(String.join(", ", t.primaryKeys));
+                String fks = (t.foreignKeys == null || t.foreignKeys.isEmpty()) ? "-" : code(String.join(", ", t.foreignKeys));
+                sb.append("| `").append(code(t.name)).append("` | ").append(cols).append(" | ").append(pks).append(" | ").append(fks)
+                        .append(" | `").append(code(t.evidenceFile)).append("` | ").append(t.line).append(" |\n");
+            }
+        } else { sb.append(NONE).append("\n"); }
+        sb.append("\n## Entidades mapeadas\n\n");
+        if (bundle.databaseMap != null && bundle.databaseMap.entities != null && !bundle.databaseMap.entities.isEmpty()) {
+            sb.append("| Entidade | Tabela | Origem | Linha |\n|---|---|---|---:|\n");
+            for (com.noturno.nci.model.NciDatabaseMap.Entity e : bundle.databaseMap.entities) {
+                if (e == null) continue;
+                sb.append("| `").append(code(e.name)).append("` | `").append(code(e.tableName)).append("` | `").append(code(e.evidenceFile)).append("` | ").append(e.line).append(" |\n");
+            }
+        } else { sb.append(NONE).append("\n"); }
+        sb.append("\n## Conexões (valores redigidos)\n\n");
+        if (bundle.databaseMap != null && bundle.databaseMap.connections != null && !bundle.databaseMap.connections.isEmpty()) {
+            sb.append("| Propriedade | Driver | Origem | Modo |\n|---|---|---|---|\n");
+            for (com.noturno.nci.model.NciDatabaseMap.Connection c : bundle.databaseMap.connections) {
+                if (c == null) continue;
+                sb.append("| `").append(code(c.property)).append("` | `").append(code(c.driver)).append("` | `").append(code(c.evidenceFile)).append("` | `").append(code(c.mode)).append("` |\n");
+            }
+        } else { sb.append(NONE).append("\n"); }
+        sb.append("\n## Referências\n\n- [Banco de dados (resumo)](../database/DATABASE_SCHEMA.md)\n- [Índice global](GLOBAL_INDEX.md)\n");
+        return doc("analysis:" + name, path, "analysis", "", "", redactor.redact(sb.toString()), "FACT", false);
+    }
+
+    private NciDoc makeAnalysisHistoryDoc(NciAnalysisBundle bundle, String model) {
+        String name = "ANALYSIS_HISTORY";
+        String path = "analysis/" + name + ".md";
+        StringBuilder sb = new StringBuilder();
+        sb.append(front("analysis:" + name, "", "", "FACT", false, bundle.generatedAt, model));
+        sb.append("# Histórico de análise NCI\n\n");
+        sb.append("Este documento registra o estado da última geração. O histórico detalhado por execução fica em `.noturno/index/analysis-history.log`.\n\n");
+        sb.append("| Campo | Valor |\n|---|---|\n");
+        sb.append("| Gerado em | `").append(code(new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(new java.util.Date(bundle.generatedAt)))).append("` |\n");
+        sb.append("| Projeto | `").append(code(bundle.projectId == null ? "" : bundle.projectId)).append("` |\n");
+        int files = (bundle.fileIndex != null && bundle.fileIndex.files != null) ? bundle.fileIndex.files.size() : 0;
+        int syms = (bundle.symbols != null && bundle.symbols.symbols != null) ? bundle.symbols.symbols.size() : 0;
+        sb.append("| Arquivos indexados | ").append(files).append(" |\n");
+        sb.append("| Símbolos indexados | ").append(syms).append(" |\n");
+        sb.append("\n## Política de atualização\n\n");
+        sb.append("- Docs por arquivo são regeneradas quando o hash do arquivo muda (ou na geração completa).\n");
+        sb.append("- Docs órfãs de arquivos removidos são limpas durante a geração.\n");
+        sb.append("- Referências cruzadas e dicionários globais são regenerados a cada geração.\n");
+        sb.append("- O código-fonte original permanece como fonte da verdade.\n");
+        sb.append("\n## Referências\n\n- [Índice global](GLOBAL_INDEX.md)\n- [Índice](INDEX.md)\n");
+        return doc("analysis:" + name, path, "analysis", "", "", redactor.redact(sb.toString()), "FACT", false);
+    }
+
+    private NciDoc makeGlobalIndex(NciAnalysisBundle bundle, String model) {
+        String name = "GLOBAL_INDEX";
+        String path = "analysis/" + name + ".md";
+        StringBuilder sb = new StringBuilder();
+        sb.append(front("analysis:" + name, "", "", "FACT", false, bundle.generatedAt, model));
+        sb.append("# Índice global da base NCI\n\n");
+        sb.append("Ponto de entrada para navegação da documentação por arquivo e por dicionários.\n\n");
+        sb.append("## Dicionários\n\n");
+        sb.append("- [Classes](CLASSES.md)\n");
+        sb.append("- [Interfaces/Enums](INTERFACES.md)\n");
+        sb.append("- [Métodos/Funções](METHODS.md)\n");
+        sb.append("- [Construtores](CONSTRUCTORS.md)\n");
+        sb.append("- [Atributos/Variáveis/Constantes](VARIABLES.md)\n");
+        sb.append("- [Imports](IMPORTS.md)\n");
+        sb.append("- [Dependências (grafo)](DEPENDENCIES_GRAPH.md)\n");
+        sb.append("- [Dependências (resumo)](DEPENDENCIES.md)\n");
+        sb.append("- [Endpoints (heurística)](ENDPOINTS.md)\n");
+        sb.append("- [Exceções/Erros (heurística)](EXCEPTIONS.md)\n");
+        sb.append("- [Anotações (heurística)](ANNOTATIONS.md)\n");
+        sb.append("- [Banco de dados (dicionário)](DATABASE.md)\n");
+        sb.append("- [Arquitetura](ARCHITECTURE.md)\n");
+        sb.append("- [Fluxos de dados](DATA_FLOWS.md)\n");
+        sb.append("- [Banco de dados (resumo)](../database/DATABASE_SCHEMA.md)\n");
+        sb.append("- [Diagrama de arquitetura](../diagrams/SYSTEM_ARCHITECTURE.md)\n");
+        sb.append("- [Histórico de análise](ANALYSIS_HISTORY.md)\n");
+        sb.append("\n## Arquivos documentados\n\n");
+        if (bundle.fileIndex != null && bundle.fileIndex.files != null) {
+            for (NciFileEntry entry : bundle.fileIndex.files) {
+                if (entry == null || entry.path == null) continue;
+                String docPath = fileDocPath(entry);
+                sb.append("- `").append(code(entry.path)).append("` → [doc](")
+                        .append(relativeDocLink(path, docPath)).append(")\n");
+            }
+        } else {
+            sb.append(NONE).append("\n");
+        }
+        return doc("analysis:" + name, path, "analysis", "", "", redactor.redact(sb.toString()), "FACT", false);
     }
 
     static String fileDocPath(NciFileEntry entry) {

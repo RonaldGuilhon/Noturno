@@ -107,9 +107,17 @@ public class ToolEnvManagerService {
         }
         List<ToolInstallation> list = scan(sp);
         String effectiveProject = s.getProjectHome();
+        String winHomeNorm = normalizePath(winHome);
+        boolean anyWinHomeMatch = false;
         for (ToolInstallation it : list) {
             String p = normalizePath(it.getPath());
-            it.setActiveWindows(!isBlank(winHome) && p.equalsIgnoreCase(normalizePath(winHome)));
+            if (!isBlank(winHomeNorm) && p.equalsIgnoreCase(winHomeNorm)) { anyWinHomeMatch = true; break; }
+        }
+        for (ToolInstallation it : list) {
+            String p = normalizePath(it.getPath());
+            boolean byWinHome = !isBlank(winHomeNorm) && p.equalsIgnoreCase(winHomeNorm);
+            // Prioriza o HOME efetivo do Windows (Usuário; fallback Sistema), sem heurística ambígua.
+            it.setActiveWindows(byWinHome);
             it.setActiveNoturno(!isBlank(tc.noturnoHome) && p.equalsIgnoreCase(normalizePath(tc.noturnoHome)));
             it.setActiveProject(!isBlank(effectiveProject) && p.equalsIgnoreCase(normalizePath(effectiveProject)));
         }
@@ -433,7 +441,7 @@ public class ToolEnvManagerService {
         return m;
     }
 
-    public synchronized InstallJob startInstall(String tool, String version) throws Exception {
+    public synchronized InstallJob startInstall(String tool, String version, String targetDir) throws Exception {
         Spec sp = spec(tool);
         Map<String, Object> item = findCatalogItem(tool, version);
         if (item == null) throw new IllegalArgumentException("Versao nao encontrada no catalogo: " + version);
@@ -446,7 +454,7 @@ public class ToolEnvManagerService {
         job.log = "Preparando instalacao de " + sp.tool + " " + version + "\n";
         installJobs.put(job.id, job);
 
-        final Path targetRoot = toolsDir.resolve(sp.tool);
+        final Path targetRoot = isBlank(targetDir) ? toolsDir.resolve(sp.tool) : Paths.get(targetDir.trim());
         final Path destDir = targetRoot.resolve(sp.tool + "-" + version.replace('.', '_'));
         if (Files.exists(destDir)) {
             // if already exists and looks valid, return as done

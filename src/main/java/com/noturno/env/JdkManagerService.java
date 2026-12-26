@@ -50,11 +50,18 @@ public class JdkManagerService {
         String windowsHome = normalizePath(s.getWindowsJavaHome());
         String activeJava = normalizePath(s.getActiveJavaExe());
         String projectHome = (!isBlank(workspaceRoot) && cfg.projectJdks != null) ? cfg.projectJdks.get(normalizePath(workspaceRoot)) : null;
+        boolean anyWinHomeMatch = false;
+        for (JdkInstallation j : list) {
+            String jHome = normalizePath(j.getPath());
+            if (!isBlank(windowsHome) && jHome.equalsIgnoreCase(windowsHome)) { anyWinHomeMatch = true; break; }
+        }
         for (JdkInstallation j : list) {
             String jHome = normalizePath(j.getPath());
             boolean byWinHome = !isBlank(windowsHome) && jHome.equalsIgnoreCase(windowsHome);
             boolean byExe = !activeJava.isEmpty() && normalizePath(j.getJavaExe()).equalsIgnoreCase(activeJava);
-            j.setActiveWindows(byWinHome || byExe);
+            // Prioriza JAVA_HOME do Windows. Só usa o java do PATH como fallback quando
+            // nenhum JAVA_HOME configurado corresponde a uma instalação detectada.
+            j.setActiveWindows(anyWinHomeMatch ? byWinHome : (byWinHome || byExe));
             j.setActiveNoturno(!isBlank(cfg.noturnoJdkPath) && jHome.equalsIgnoreCase(normalizePath(cfg.noturnoJdkPath)));
             j.setActiveProject(!isBlank(projectHome) && jHome.equalsIgnoreCase(normalizePath(projectHome)));
             j.setRecommended(requiredMajor > 0 && j.getMajor() == requiredMajor);

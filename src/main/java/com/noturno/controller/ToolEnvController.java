@@ -52,8 +52,9 @@ public class ToolEnvController {
     @PostMapping("/{tool}/install")
     public Object install(@PathVariable String tool, @RequestBody Map<String, String> body) throws Exception {
         String version = body == null ? null : body.get("version");
+        String targetDir = body == null ? null : body.get("targetDir");
         if (version == null || version.trim().isEmpty()) throw new IllegalArgumentException("version obrigatoria");
-        com.noturno.env.ToolEnvManagerService.InstallJob job = service.startInstall(tool, version.trim());
+        com.noturno.env.ToolEnvManagerService.InstallJob job = service.startInstall(tool, version.trim(), targetDir);
         Map<String, Object> out = new java.util.LinkedHashMap<String, Object>();
         out.put("ok", Boolean.TRUE);
         out.put("jobId", job.id);
