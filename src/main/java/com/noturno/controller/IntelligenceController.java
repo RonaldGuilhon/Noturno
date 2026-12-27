@@ -155,4 +155,27 @@ public class IntelligenceController {
         out.put("message", "Indice nao encontrado. Execute o espelhamento.");
         return ResponseEntity.ok(out);
     }
+
+    @GetMapping("/mirror/files")
+    public ResponseEntity<Map<String, Object>> mirrorFiles() throws Exception {
+        Map<String, Object> out = new HashMap<String, Object>();
+        out.put("files", mirrorService.listMirrorFiles());
+        return ResponseEntity.ok(out);
+    }
+
+    @PostMapping("/mirror/explain")
+    public ResponseEntity<Map<String, Object>> mirrorExplain(@RequestBody Map<String, String> body) throws Exception {
+        String path = body == null ? null : body.get("path");
+        if (path == null || path.trim().isEmpty()) {
+            Map<String, Object> err = new HashMap<String, Object>();
+            err.put("error", "path é obrigatório");
+            return ResponseEntity.badRequest().body(err);
+        }
+        return ResponseEntity.ok(mirrorService.explainFileAsync(path));
+    }
+
+    @GetMapping("/mirror/explain/status")
+    public ResponseEntity<Map<String, Object>> mirrorExplainStatus(@RequestParam("path") String path) {
+        return ResponseEntity.ok(mirrorService.getExplainStatus(path));
+    }
 }

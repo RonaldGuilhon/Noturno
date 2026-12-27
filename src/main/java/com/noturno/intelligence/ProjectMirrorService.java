@@ -1,5 +1,8 @@
 package com.noturno.intelligence;
 
+import com.noturno.model.ChatRequest;
+import com.noturno.model.ChatResponse;
+import com.noturno.service.OllamaService;
 import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Service;
 
@@ -23,6 +26,10 @@ import java.util.*;
 public class ProjectMirrorService {
 
     private final WorkspaceService workspaceService;
+    private final OllamaService ollamaService;
+
+    private final java.util.concurrent.ExecutorService explainExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Map<String, Map<String, Object>> explainJobs = java.util.Collections.synchronizedMap(new LinkedHashMap<String, Map<String, Object>>());
 
     private static final Set<String> DEFAULT_IGNORED_DIRS = new HashSet<String>(Arrays.asList(
             ".git", "target", "build", "dist", "node_modules", ".noturno", ".noturno", ".idea", ".gradle", ".mvn", "bin", "out"
@@ -38,8 +45,9 @@ public class ProjectMirrorService {
     private volatile boolean cancelRequested = false;
     private volatile boolean running = false;
 
-    public ProjectMirrorService(WorkspaceService workspaceService) {
+    public ProjectMirrorService(WorkspaceService workspaceService, OllamaService ollamaService) {
         this.workspaceService = workspaceService;
+        this.ollamaService = ollamaService;
         Map<String, Object> s = new LinkedHashMap<String, Object>();
         s.put("running", Boolean.FALSE);
         s.put("message", "Nenhum espelhamento executado.");
@@ -547,6 +555,143 @@ public class ProjectMirrorService {
         IgnoredRecord(String path, String reason) { this.path = path; this.reason = reason; }
     }
 
+
+    public List<Map<String, Object>> listMirrorFiles() throws Exception {
+        final Path root = workspaceService.getWorkspaceRoot();
+        if (root == null || !Files.isDirectory(root)) throw new IllegalStateException("Nenhum workspace aberto.");
+        final Path filesDir = root.resolve(".noturno").resolve("files");
+        final List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        if (!Files.isDirectory(filesDir)) return out;
+        Files.walkFileTree(filesDir, new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                String name = file.getFileName() == null ? "" : file.getFileName().toString();
+                if (!name.toLowerCase(Locale.ROOT).endsWith(".md")) return FileVisitResult.CONTINUE;
+                String relMd = filesDir.relativize(file).toString().replace('\\', '/');
+                String original = relMd.endsWith(".md") ? relMd.substring(0, relMd.length() - 3) : relMd;
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("path", original);
+                item.put("name", original.contains("/") ? original.substring(original.lastIndexOf('/') + 1) : original);
+                item.put("mdPath", ".noturno/files/" + relMd);
+                item.put("sizeBytes", Long.valueOf(attrs.size()));
+                Map<String, Object> job = explainJobs.get(original);
+                if (job != null) {
+                    item.put("explainStatus", job.get("status"));
+                    item.put("explainMd", job.get("explainMd"));
+                    item.put("explainError", job.get("error"));
+                } else {
+                    Path expl = root.resolve(".noturno").resolve("explanations").resolve(original + ".explicacao.md");
+                    if (Files.exists(expl)) {
+                        item.put("explainStatus", "CONCLUIDO");
+                        item.put("explainMd", ".noturno/explanations/" + original + ".explicacao.md");
+                    } else {
+                        item.put("explainStatus", "PENDENTE");
+                    }
+                }
+                out.add(item);
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        Collections.sort(out, new Comparator<Map<String, Object>>() {
+            public int compare(Map<String, Object> a, Map<String, Object> b) {
+                return String.valueOf(a.get("path")).compareToIgnoreCase(String.valueOf(b.get("path")));
+            }
+        });
+        return out;
+    }
+
+    public Map<String, Object> getExplainStatus(String relativePath) {
+        String rel = relativePath == null ? "" : relativePath.replace('\\', '/');
+        Map<String, Object> job = explainJobs.get(rel);
+        if (job != null) return new LinkedHashMap<String, Object>(job);
+        try {
+            Path root = workspaceService.getWorkspaceRoot();
+            if (root != null) {
+                Path expl = root.resolve(".noturno").resolve("explanations").resolve(rel + ".explicacao.md");
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("path", rel);
+                if (Files.exists(expl)) {
+                    out.put("status", "CONCLUIDO");
+                    out.put("explainMd", ".noturno/explanations/" + rel + ".explicacao.md");
+                } else {
+                    out.put("status", "PENDENTE");
+                }
+                return out;
+            }
+        } catch (Exception ignored) {}
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("path", rel); out.put("status", "PENDENTE"); return out;
+    }
+
+    public Map<String, Object> explainFileAsync(final String relativePath) throws Exception {
+        final Path root = workspaceService.getWorkspaceRoot();
+        if (root == null || !Files.isDirectory(root)) throw new IllegalStateException("Nenhum workspace aberto.");
+        final String rel = relativePath.replace('\\', '/');
+        Map<String, Object> runningJob = explainJobs.get(rel);
+        if (runningJob != null && "EXECUTANDO".equals(String.valueOf(runningJob.get("status")))) {
+            return new LinkedHashMap<String, Object>(runningJob);
+        }
+        final Map<String, Object> job = new LinkedHashMap<String, Object>();
+        job.put("path", rel);
+        job.put("status", "EXECUTANDO");
+        job.put("message", "Gerando explicacao com Ollama...");
+        job.put("error", "");
+        explainJobs.put(rel, job);
+
+        explainExecutor.submit(new Runnable() {
+            public void run() {
+                try {
+                    Path source = root.resolve(rel).normalize();
+                    if (!Files.exists(source) || !Files.isRegularFile(source)) {
+                        throw new IllegalStateException("Arquivo original nao encontrado: " + rel);
+                    }
+                    byte[] bytes = Files.readAllBytes(source);
+                    String content = decodeText(bytes);
+                    if (content.length() > 120000) content = content.substring(0, 120000) + "\n\n/* ... conteudo truncado para explicacao ... */";
+
+                    String system = "Voce e um assistente tecnico. Explique codigo com precisao, em portugues (pt-BR), em Markdown simples. "
+                            + "Nao invente comportamento que nao esteja no codigo. Nao use ferramentas. "
+                            + "Use crases () apenas quando realmente necessario para nomes exatos de classe/metodo/arquivo; evite crases em palavras comuns. "
+                            + "Nao repita o codigo-fonte completo no final; cite apenas trechos curtos quando indispensavel.";
+                    String prompt = "Explique detalhadamente este codigo do projeto.\n"
+                            + "Descreva: finalidade, funcionamento, responsabilidades, principais funcoes/metodos, dependencias e pontos de atencao.\n"
+                            + "Responda de forma clara e objetiva, sem repetir o codigo-fonte completo.\n\n"
+                            + "Arquivo: " + rel + "\n\n"
+                            + "Codigo:\n`\n" + content + "\n`";
+
+                    String answer = ollamaService.chatPlain(system, prompt);
+                    if (answer == null || answer.trim().isEmpty()) answer = "(sem resposta)";
+
+                    StringBuilder md = new StringBuilder();
+                    md.append("# Explicacao: ").append(rel).append("\n\n");
+                    md.append("- Arquivo: `").append(rel).append("`\n");
+                    md.append("- Gerado em: `").append(formatInstant(Instant.now())).append("`\n");
+                    md.append("- Modelo: modo chat (Ollama)\n\n");
+                    md.append("---\n\n");
+                    md.append(answer).append("\n");
+
+                    Path out = root.resolve(".noturno").resolve("explanations").resolve(rel + ".explicacao.md").normalize();
+                    Files.createDirectories(out.getParent());
+                    Files.write(out, md.toString().getBytes(StandardCharsets.UTF_8));
+
+                    job.put("status", "CONCLUIDO");
+                    job.put("message", "Explicacao gerada.");
+                    job.put("explainMd", ".noturno/explanations/" + rel + ".explicacao.md");
+                    job.put("error", "");
+                } catch (Exception e) {
+                    job.put("status", "ERRO");
+                    job.put("message", "Falha ao gerar explicacao.");
+                    job.put("error", safe(e.getMessage()));
+                }
+            }
+        });
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("path", rel);
+        out.put("status", "EXECUTANDO");
+        out.put("message", "Explicacao iniciada em segundo plano.");
+        return out;
+    }
     static class CharsetDecoderSafe {
         String decode(byte[] bytes) {
             // try UTF-8 first; if it fails, fallback to ISO-8859-1

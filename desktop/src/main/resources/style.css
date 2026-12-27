@@ -1303,3 +1303,47 @@
     -fx-border-color: -c-line;
     -fx-border-width: 1;
 }
+
+/* ---- Analisador de Projetos: tabela de arquivos espelhados ---- */
+.mirror-table {
+    -fx-background-color: #0f1115;
+    -fx-background-radius: 10;
+    -fx-border-color: #23262d;
+    -fx-border-radius: 10;
+    -fx-padding: 6 8 8 8;
+}
+.mirror-table-header {
+    -fx-text-fill: #f5c84c;
+    -fx-font-size: 10px;
+    -fx-font-weight: 800;
+    -fx-padding: 8 8 8 8;
+    -fx-background-color: #171a20;
+    -fx-background-radius: 6;
+}
+.mirror-table-cell {
+    -fx-text-fill: #d7dbe3;
+    -fx-font-size: 11px;
+    -fx-padding: 7 8 7 8;
+}
+.mirror-table-path {
+    -fx-text-fill: #9aa3b2;
+    -fx-font-size: 10px;
+    -fx-padding: 7 8 7 8;
+}
+.mirror-table-status {
+    -fx-font-size: 10px;
+    -fx-font-weight: 700;
+    -fx-padding: 5 8 5 8;
+    -fx-background-radius: 999;
+    -fx-border-radius: 999;
+}
+.mirror-status-pendente { -fx-text-fill: #c9ced8; -fx-background-color: #1a1e26; -fx-border-color: #30343d; }
+.mirror-status-exec { -fx-text-fill: #ffd86a; -fx-background-color: rgba(245,200,76,0.10); -fx-border-color: rgba(245,200,76,0.30); }
+.mirror-status-ok { -fx-text-fill: #7ee2a8; -fx-background-color: rgba(126,226,168,0.10); -fx-border-color: rgba(126,226,168,0.28); }
+.mirror-status-erro { -fx-text-fill: #ff9a9a; -fx-background-color: rgba(255,154,154,0.10); -fx-border-color: rgba(255,154,154,0.28); }
+.mirror-table-row {
+    -fx-background-color: #13161c;
+    -fx-background-radius: 8;
+    -fx-border-color: #22262e;
+    -fx-border-radius: 8;
+}

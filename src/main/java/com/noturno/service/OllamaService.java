@@ -158,6 +158,26 @@ public class OllamaService {
         }
     }
 
+    /** Chat nativo simples (sem ferramentas/agente). Usado para explicações automáticas. */
+    public String chatPlain(String systemPrompt, String userPrompt) throws Exception {
+        if (ollamaClient == null) throw new IllegalStateException("Ollama indisponível.");
+        String model = resolveModel(new ChatRequest());
+        List<Map<String, Object>> messages = new ArrayList<Map<String, Object>>();
+        if (systemPrompt != null && !systemPrompt.trim().isEmpty()) {
+            Map<String, Object> sys = new HashMap<String, Object>();
+            sys.put("role", "system");
+            sys.put("content", systemPrompt);
+            messages.add(sys);
+        }
+        Map<String, Object> user = new HashMap<String, Object>();
+        user.put("role", "user");
+        user.put("content", userPrompt == null ? "" : userPrompt);
+        messages.add(user);
+        com.noturno.ai.client.OllamaClient.OllamaReply reply = ollamaClient.chatStream(model, messages, new ArrayList<Map<String, Object>>(), 0.2, null, null);
+        String content = (reply == null) ? "" : reply.content;
+        return content == null ? "" : content.trim();
+    }
+
     /** Chamada nao-stream (usada pelo endpoint /chat e por testes). */
     public ChatResponse chat(ChatRequest request) {
         try {
