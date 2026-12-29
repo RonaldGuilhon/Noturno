@@ -840,7 +840,7 @@ public class NoturnoDesktop extends Application {
         VBox titles = new VBox(2, kicker, title, sub);
 
         // ----- Ações principais -----
-        final Button runBtn = new Button("Inventariar + Espelhar");
+        final Button runBtn = new Button("Inventariar");
         runBtn.getStyleClass().add("primary-cta");
         final Button cancelBtn = new Button("Cancelar");
         cancelBtn.getStyleClass().add("ghost-btn");
@@ -1152,14 +1152,14 @@ public class NoturnoDesktop extends Application {
             statusLbl.setText("Índice .noturno/project-index.md carregado.");
         }, err -> showError("Índice .noturno", err.getMessage())));
 
-        HBox actions = new HBox(8, runBtn, cancelBtn, refreshBtn, openIndexBtn);
+        HBox actions = new HBox(8, cancelBtn, refreshBtn, openIndexBtn);
         actions.setAlignment(Pos.CENTER_LEFT);
 
         // ---- Secao "Tarefas" ----
         final ProgressBar dictProgress = new ProgressBar(0);
         dictProgress.setMaxWidth(Double.MAX_VALUE); dictProgress.getStyleClass().add("jdk-progress");
         final Label dictLbl = new Label("Aguardando"); dictLbl.getStyleClass().add("muted");
-        final Button dictBtn = new Button("Gerar dicionário + overview"); dictBtn.getStyleClass().add("ghost-btn"); dictBtn.setMinWidth(230);
+                final Button dictBtn = new Button("Inventariar + Dicionario/Overview"); dictBtn.getStyleClass().add("primary-cta"); dictBtn.setMinWidth(230);
         final Button dictStop = new Button("Parar"); dictStop.getStyleClass().add("ghost-btn"); dictStop.setDisable(true);
 
         final Timeline[] dictPoll = new Timeline[1];
@@ -1220,13 +1220,63 @@ public class NoturnoDesktop extends Application {
         } };
         dictStop.setOnAction(e -> { dictStop.setDisable(true); doDictCancel.run(); });
 
+        final ProgressIndicator dictSpinner = new ProgressIndicator();
+        dictSpinner.setMaxSize(22,22); dictSpinner.setPrefSize(22,22);
+        dictSpinner.setVisible(false); dictSpinner.setManaged(false);
+        final Task<?>[] dictFlowTask = new Task<?>[1];
+
         dictBtn.setOnAction(e -> {
             dictActive[0] = "dict"; dictBtn.setDisable(true); dictStop.setDisable(false);
-            dictProgress.setProgress(-1); dictLbl.setText("0% - iniciando..."); status("Gerando dicionário e overview..."); startDictPoll.run();
-            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/build", "POST", "{\"explain\":false}", true); } },
-                json -> { stopDictPoll.run(); dictProgress.setProgress(1); dictLbl.setText("100% - " + nz(extractJsonString(json, "message")) + " | simbolos=" + nz(extractJsonString(json, "symbols")) + " | arquivos=" + nz(extractJsonString(json, "files"))); status("Dicionário e overview gerados."); refreshDictProgress.accept(""); loadDictTableRef[0].run(); },
-                err -> { stopDictPoll.run(); dictLbl.setText("Erro: " + err.getMessage()); dictProgress.setProgress(0); showError("Dicionário", err.getMessage()); refreshDictProgress.accept(""); });
+            dictSpinner.setVisible(true); dictSpinner.setManaged(true);
+            dictProgress.setProgress(-1); dictLbl.setText("0% - inventariando/espelhando arquivos (.md fieis)..."); status("Inventariando e espelhando arquivos...");
+            Task<Void> flow = new Task<Void>() {
+                @Override protected Void call() throws Exception {
+                    // 1) inventario + espelho fiel (.md)
+                    httpSend(apiBase() + "/intelligence/mirror/run", "POST", "{}", true);
+                    boolean mirrorDone = false;
+                    for (int i = 0; i < 3600 && !mirrorDone; i++) {
+                        if (isCancelled()) break;
+                        Thread.sleep(1000);
+                        String sj = httpGet(apiBase() + "/intelligence/mirror/status", true);
+                        String running = nz(extractJsonString(sj, "running"));
+                        String proc = nz(extractJsonString(sj, "processed"));
+                        String total = nz(extractJsonString(sj, "totalFiles"));
+                        String phase = nz(extractJsonString(sj, "phase"));
+                        int t = 0; int pDone = 0; try { t=Integer.parseInt(total.isEmpty()?"0":total);} catch(Exception ignored){} try { pDone=Integer.parseInt(proc.isEmpty()?"0":proc);} catch(Exception ignored){}
+                        final int tt=t, pp=pDone; final String ph=phase;
+                        Platform.runLater(() -> {
+                            double prog = tt>0 ? ((double)pp/(double)tt) : -1;
+                            dictProgress.setProgress(prog < 0 ? -1 : prog);
+                            dictLbl.setText((prog>=0?((int)Math.round(prog*100))+"%":"...") + " - espelhando .md ("+pp+"/"+tt+")" + (ph.isEmpty()?"":" ["+ph+"]"));
+                            renderStatus.run(); loadFilesRef[0].run();
+                        });
+                        mirrorDone = !"true".equalsIgnoreCase(running);
+                    }
+                    // 2) dicionario + overview (em cima dos .md espelhados)
+                    Platform.runLater(() -> { dictProgress.setProgress(-1); dictLbl.setText("Espelho concluido. Gerando dicionario + overview..."); status("Gerando dicionario e overview..."); startDictPoll.run(); });
+                    String json = httpSend(apiBase() + "/intelligence/dictionary/build", "POST", "{\"explain\":false}", true);
+                    final String msg = nz(extractJsonString(json, "message"));
+                    final String symbols = nz(extractJsonString(json, "symbols"));
+                    final String files = nz(extractJsonString(json, "files"));
+                    final String scanned = nz(extractJsonString(json, "filesScanned"));
+                    Platform.runLater(() -> { stopDictPoll.run(); dictProgress.setProgress(1); dictLbl.setText("100% - " + msg + " | simbolos=" + symbols + " | arquivos=" + files + " | escaneados=" + scanned); status("Dicionario e overview gerados."); });
+                    return null;
+                }
+            };
+            flow.setOnSucceeded(ev -> { dictSpinner.setVisible(false); dictSpinner.setManaged(false); dictBtn.setDisable(false); dictStop.setDisable(true); dictActive[0]=""; refreshDictProgress.accept(""); if (loadDictTableRef[0]!=null) loadDictTableRef[0].run(); renderStatus.run(); loadFilesRef[0].run(); });
+            flow.setOnFailed(ev -> { dictSpinner.setVisible(false); dictSpinner.setManaged(false); dictBtn.setDisable(false); dictStop.setDisable(true); dictActive[0]=""; stopDictPoll.run(); Throwable ex = flow.getException(); dictProgress.setProgress(0); dictLbl.setText("Erro: " + (ex==null?"falha":ex.getMessage())); showError("Dicionario", ex==null?"Falha":ex.getMessage()); });
+            dictFlowTask[0] = flow;
+            Thread th = new Thread(flow, "mirror+dict-flow"); th.setDaemon(true); th.start();
         });
+        dictStop.setOnAction(e -> {
+            dictStop.setDisable(true);
+            if (dictFlowTask[0] != null) dictFlowTask[0].cancel(true);
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { try { httpSend(apiBase() + "/intelligence/mirror/cancel", "POST", "{}", true); } catch(Exception ignored){} return httpSend(apiBase() + "/intelligence/dictionary/cancel", "POST", "{}", true); } }, rr -> {}, err2 -> {});
+            dictSpinner.setVisible(false); dictSpinner.setManaged(false);
+            dictBtn.setDisable(false);
+            dictLbl.setText(dictLbl.getText() + " (cancelando...)");
+        });
+
         final Button explainAllBtn = new Button("Explicar arquivos");
         explainAllBtn.getStyleClass().add("primary-cta");
         explainAllBtn.setMinWidth(230);
@@ -1407,7 +1457,10 @@ public class NoturnoDesktop extends Application {
         ColumnConstraints tc3 = new ColumnConstraints(); tc3.setMinWidth(260); tc3.setPrefWidth(260);
         ColumnConstraints tc4 = new ColumnConstraints(); tc4.setMinWidth(70); tc4.setPrefWidth(70);
         tasksGrid.getColumnConstraints().addAll(tc0, tc1, tc2, tc3, tc4);
-        tasksGrid.addRow(0, dictBtn, dictScopeDummy, dictProgress, dictLbl, dictStop);
+        HBox dictLblBox = new HBox(8, dictSpinner, dictLbl);
+        dictLblBox.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(dictLbl, Priority.ALWAYS);
+        tasksGrid.addRow(0, dictBtn, dictScopeDummy, dictProgress, dictLblBox, dictStop);
         tasksGrid.addRow(1, explainAllBtn, explainAllScope, explainAllProgress, explainAllLbl, stopExplainAllBtn);
         tasksGrid.addRow(2, dictExplainAllBtn, dictExplainScope, dictBatchProgress, dictBatchLbl, dictExplainStopBtn);
         GridPane.setHgrow(dictProgress, Priority.ALWAYS);
