@@ -150,11 +150,6 @@ public class NoturnoDesktop extends Application {
     private TextArea terminalArea;
     private TextField terminalInput;
     private TextArea outputArea;
-    private TextArea intelligenceOutput;
-    private ListView<String> intelligenceResultsList;
-    private TextField intelligenceSearchField;
-    private Timeline intelligenceSearchDebounce;
-    private int intelligenceSearchSeq = 0;
     private TextField explorerFilterField;
     private String explorerFilter = "";
 
@@ -450,19 +445,25 @@ public class NoturnoDesktop extends Application {
         t.getStyleClass().add("panel-title");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
-        final Button minimize = windowBtn("M5 18h14v2H5z", "Minimizar");
+        Button minimize = windowBtn("M4 10h12v2H4z", "Minimizar");
         minimize.getStyleClass().add("win-min");
         minimize.setOnAction(e -> { if (modal != null) modal.setIconified(true); });
-        final Button maximize = windowBtn("M7 7h10v10H7V7zm-2 12h10v-2H7V9H5v10z", "Maximizar");
+        final Button maximize = windowBtn(ICON_MAXIMIZE, "Maximizar");
         maximize.getStyleClass().add("win-max");
-        maximize.setOnAction(e -> {
-            if (modal == null) return;
-            modal.setMaximized(!modal.isMaximized());
-            maximize.setTooltip(new Tooltip(modal.isMaximized() ? "Restaurar" : "Maximizar"));
-        });
+        maximize.setOnAction(e -> { if (modal != null) modal.setMaximized(!modal.isMaximized()); });
         Button close = windowBtn("M6.4 5L5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z", "Fechar");
         close.getStyleClass().add("win-close");
         close.setOnAction(e -> { if (modal != null) modal.hide(); });
+        if (modal != null) {
+            modal.maximizedProperty().addListener((obs, o, n) -> {
+                boolean max = Boolean.TRUE.equals(n);
+                maximize.setGraphic(svgIconGraphic(max ? ICON_RESTORE : ICON_MAXIMIZE));
+                maximize.setTooltip(new Tooltip(max ? "Restaurar" : "Maximizar"));
+            });
+        }
+        HBox controls = new HBox(4, minimize, maximize, close);
+        controls.setAlignment(Pos.CENTER_RIGHT);
+        controls.getStyleClass().add("win-controls");
         HBox bar = new HBox(10);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("modal-titlebar");
@@ -473,13 +474,12 @@ public class NoturnoDesktop extends Application {
                 if (n != null) bar.getChildren().add(n);
             }
         }
-        bar.getChildren().addAll(minimize, maximize, close);
+        bar.getChildren().add(controls);
         if (modal != null) {
             installModalDragHandlers(modal, bar);
             bar.setOnMouseClicked(e -> {
                 if (e.getClickCount() == 2 && !isWindowDragBlocked(e.getTarget())) {
                     modal.setMaximized(!modal.isMaximized());
-                    maximize.setTooltip(new Tooltip(modal.isMaximized() ? "Restaurar" : "Maximizar"));
                 }
             });
         }
@@ -769,21 +769,37 @@ public class NoturnoDesktop extends Application {
     private void setPanelVisible(VBox panel, boolean v) { panel.setVisible(v); panel.setManaged(v); }
 
     private Stage intelligenceModal;
+    /** Recarrega os dados do Analisador de Projetos quando o modal e reaberto. */
+    private Runnable intelligenceRefresh;
 
     private void showIntelligenceModal() {
         if (intelligenceModal == null) {
             VBox panel = buildIntelligencePanel();
             intelligenceModal = new Stage();
             styleModalStage(intelligenceModal, "Analisador de Projetos");
+            try {
+                Stage owner = primaryStage();
+                if (owner != null) intelligenceModal.initOwner(owner);
+                intelligenceModal.initModality(Modality.NONE);
+            } catch (Exception e) { log("[intel] initOwner/modality: " + e.getMessage()); }
             HBox titleBar = buildModalTitleBar(intelligenceModal, "Analisador de Projetos");
-            VBox root = new VBox(0, titleBar, panel);
-            VBox.setVgrow(panel, Priority.ALWAYS);
-            Scene scene = new Scene(root, 820, 760);
+            ScrollPane scroll = new ScrollPane(panel);
+            scroll.setFitToWidth(true);
+            scroll.setFitToHeight(true);
+            scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+            scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+            scroll.getStyleClass().add("intel-scroll");
+            VBox.setVgrow(scroll, Priority.ALWAYS);
+            VBox root = new VBox(0, titleBar, scroll);
+            Scene scene = new Scene(root, 860, 780);
             try { java.net.URL css = NoturnoDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
             intelligenceModal.setScene(scene);
+            intelligenceModal.setMinWidth(760);
+            intelligenceModal.setMinHeight(560);
         }
         intelligenceModal.show();
         intelligenceModal.toFront();
+        if (intelligenceRefresh != null) intelligenceRefresh.run();
     }
 
 
@@ -802,23 +818,35 @@ public class NoturnoDesktop extends Application {
         lbl.getStyleClass().add(statusClassForMirror(status));
     }
 
+    /** Verifica se um status de espelhamento corresponde ao filtro escolhido (Todos/Pendente/Executando/Concluído/Erro). */
+    private static boolean statusMatchesMirrorFilter(String filter, String status) {
+        if (filter == null || filter.isEmpty() || "Todos".equals(filter)) return true;
+        String cls = statusClassForMirror(status);
+        if ("Pendente".equals(filter)) return "mirror-status-pendente".equals(cls);
+        if ("Executando".equals(filter)) return "mirror-status-exec".equals(cls);
+        if ("Concluído".equals(filter)) return "mirror-status-ok".equals(cls);
+        if ("Erro".equals(filter)) return "mirror-status-erro".equals(cls);
+        return true;
+    }
+
     private VBox buildIntelligencePanel() {
         Label kicker = new Label("ANALISADOR DE PROJETOS");
         kicker.getStyleClass().add("panel-kicker");
-        Label title = new Label("Inventario e espelhamento fiel (.noturno)");
+        Label title = new Label("Inventário e documentação");
         title.getStyleClass().add("panel-title");
-        Label sub = new Label("Etapa 1: identifica todos os arquivos do projeto e gera um Markdown fiel para cada arquivo textual em .noturno/files. Use \"Explicar\" para gerar documentação em .noturno/explanations (modo chat, em segundo plano).");
+        Label sub = new Label("Etapa 1: clique em Inventariar.");
         sub.getStyleClass().add("panel-sub");
         sub.setWrapText(true);
         VBox titles = new VBox(2, kicker, title, sub);
 
+        // ----- Ações principais -----
         final Button runBtn = new Button("Inventariar + Espelhar");
         runBtn.getStyleClass().add("primary-cta");
         final Button cancelBtn = new Button("Cancelar");
         cancelBtn.getStyleClass().add("ghost-btn");
         final Button refreshBtn = new Button("Atualizar");
         refreshBtn.getStyleClass().add("ghost-btn");
-        final Button openIndexBtn = new Button("Abrir indice");
+        final Button openIndexBtn = new Button("Abrir índice");
         openIndexBtn.getStyleClass().add("ghost-btn");
 
         final ProgressBar progress = new ProgressBar(0);
@@ -829,6 +857,7 @@ public class NoturnoDesktop extends Application {
         statusLbl.getStyleClass().add("muted");
         statusLbl.setWrapText(true);
 
+        // ----- Contadores -----
         final Label totalLbl = new Label("0"); final Label dirsLbl = new Label("0");
         final Label processedLbl = new Label("0"); final Label validatedLbl = new Label("0");
         final Label binariesLbl = new Label("0"); final Label pendingLbl = new Label("0");
@@ -838,13 +867,25 @@ public class NoturnoDesktop extends Application {
         grid.setHgap(14); grid.setVgap(6); grid.getStyleClass().add("jdk-summary");
         int r = 0;
         addJdkSummaryRow(grid, r++, "Arquivos inventariados:", totalLbl);
-        addJdkSummaryRow(grid, r++, "Diretorios percorridos:", dirsLbl);
+        addJdkSummaryRow(grid, r++, "Diretórios percorridos:", dirsLbl);
         addJdkSummaryRow(grid, r++, "Processados:", processedLbl);
         addJdkSummaryRow(grid, r++, "Validados (textuais):", validatedLbl);
-        addJdkSummaryRow(grid, r++, "Binarios (nao convertidos):", binariesLbl);
+        addJdkSummaryRow(grid, r++, "Binários (não convertidos):", binariesLbl);
         addJdkSummaryRow(grid, r++, "Pendentes:", pendingLbl);
         addJdkSummaryRow(grid, r++, "Erros:", errorsLbl);
         addJdkSummaryRow(grid, r++, "Ignorados:", ignoredLbl);
+
+        // ----- Filtros da tabela de arquivos espelhados -----
+        final TextField filesFilter = new TextField();
+        filesFilter.setPromptText("Filtrar arquivo/caminho...");
+        final ComboBox<String> filesStatusFilter = new ComboBox<String>();
+        filesStatusFilter.getItems().addAll("Todos", "Pendente", "Executando", "Concluído", "Erro");
+        filesStatusFilter.setValue("Todos");
+        filesStatusFilter.setPrefWidth(150);
+        HBox filesFilterRow = new HBox(8, filesFilter, filesStatusFilter);
+        filesFilterRow.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(filesFilter, Priority.ALWAYS);
+        final java.util.List<String> filesAll = new java.util.ArrayList<String>();
 
         final GridPane filesTable = new GridPane();
         filesTable.setHgap(10);
@@ -857,7 +898,7 @@ public class NoturnoDesktop extends Application {
         filesScroll.setPrefViewportHeight(280);
         filesScroll.getStyleClass().add("env-scroll");
 
-        final Label filesTitle = new Label("Arquivos espelhados (.md)");
+        final Label filesTitle = new Label("Arquivos");
         filesTitle.getStyleClass().add("section-label");
         final Label filesHint = new Label("Clique em \"Explicar\" para gerar um .md em .noturno/explanations (em segundo plano, via Ollama chat nativo).");
         filesHint.getStyleClass().add("muted");
@@ -866,11 +907,143 @@ public class NoturnoDesktop extends Application {
         final TextArea details = new TextArea();
         details.setEditable(false);
         details.setWrapText(false);
-        details.setPrefRowCount(8);
+        details.setPrefRowCount(12);
         details.getStyleClass().add("output-area");
+        final String[] detailsSource = new String[]{""};
 
         final Timeline[] poll = new Timeline[1];
         final Runnable[] loadFilesRef = new Runnable[1];
+
+        // Re-render da tabela de arquivos espelhados respeitando os filtros de texto/status.
+        final Runnable applyFilesFilter = new Runnable() { @Override public void run() {
+            filesTable.getChildren().clear();
+            filesTable.getColumnConstraints().clear();
+            Label h1 = new Label("Arquivo"); h1.getStyleClass().add("mirror-table-header"); h1.setMaxWidth(Double.MAX_VALUE);
+            Label h2 = new Label("Caminho original"); h2.getStyleClass().add("mirror-table-header"); h2.setMaxWidth(Double.MAX_VALUE);
+            Label h3 = new Label("Status"); h3.getStyleClass().add("mirror-table-header"); h3.setMaxWidth(Double.MAX_VALUE);
+            Label h4 = new Label("Ação"); h4.getStyleClass().add("mirror-table-header"); h4.setMaxWidth(Double.MAX_VALUE);
+            filesTable.add(h1, 0, 0); filesTable.add(h2, 1, 0); filesTable.add(h3, 2, 0); filesTable.add(h4, 3, 0);
+            if (filesAll.isEmpty()) {
+                Label empty = new Label("Nenhum arquivo espelhado ainda. Execute o espelhamento.");
+                empty.getStyleClass().add("muted");
+                filesTable.add(empty, 0, 1, 4, 1);
+                return;
+            }
+            String f = filesFilter.getText() == null ? "" : filesFilter.getText().trim().toLowerCase(java.util.Locale.ROOT);
+            final String sf = filesStatusFilter.getValue() == null ? "Todos" : filesStatusFilter.getValue();
+            int row = 1; boolean any = false;
+            for (final String item : filesAll) {
+                final String path = nz(extractJsonString(item, "path"));
+                final String name = nz(extractJsonString(item, "name"));
+                final String st = nz(extractJsonString(item, "explainStatus"));
+                final String explainMd = nz(extractJsonString(item, "explainMd"));
+                if (!f.isEmpty()) {
+                    boolean txt = name.toLowerCase(java.util.Locale.ROOT).contains(f) || path.toLowerCase(java.util.Locale.ROOT).contains(f);
+                    if (!txt) continue;
+                }
+                final String stVal = st.isEmpty() ? "PENDENTE" : st;
+                if (!statusMatchesMirrorFilter(sf, stVal)) continue;
+
+                Label nameLbl = new Label(name.isEmpty() ? path : name);
+                nameLbl.getStyleClass().add("mirror-table-cell");
+                Label pathLbl = new Label(path); pathLbl.getStyleClass().add("mirror-table-path");
+                final Label stLbl = new Label(stVal);
+                stLbl.getStyleClass().addAll("mirror-table-status", statusClassForMirror(stVal));
+
+                final Button explainBtn = new Button("EXECUTANDO".equalsIgnoreCase(st) ? "Gerando..." : "Explicar");
+                explainBtn.getStyleClass().add("ghost-btn");
+                explainBtn.setDisable("EXECUTANDO".equalsIgnoreCase(st));
+                final Button openBtn = new Button("Abrir .md");
+                openBtn.getStyleClass().add("ghost-btn");
+                openBtn.setDisable(explainMd.isEmpty());
+
+                explainBtn.setOnAction(ev -> {
+                    explainBtn.setDisable(true);
+                    explainBtn.setText("Gerando...");
+                    stLbl.setText("EXECUTANDO"); applyMirrorStatusStyle(stLbl, "EXECUTANDO");
+                    runAsync(null, new Task<String>() {
+                        @Override protected String call() throws Exception {
+                            String body = "{\"path\":\"" + path.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+                            return httpSend(apiBase() + "/intelligence/mirror/explain", "POST", body, true);
+                        }
+                    }, resp -> {
+                        status("Explicação iniciada: " + path);
+                        final Timeline[] p2 = new Timeline[1];
+                        final boolean[] p2InFlight = new boolean[]{false};
+                        final int[] p2Cycles = new int[]{0};
+                        p2[0] = new Timeline(new KeyFrame(Duration.millis(1500), ev2 -> {
+                            if (p2Cycles[0]++ >= 60) { if (p2[0] != null) { p2[0].stop(); p2[0] = null; } explainBtn.setDisable(false); explainBtn.setText("Explicar"); return; }
+                            if (p2InFlight[0]) return;
+                            p2InFlight[0] = true;
+                            runAsync(null, new Task<String>() {
+                                @Override protected String call() throws Exception {
+                                    return httpGet(apiBase() + "/intelligence/mirror/explain/status?path=" + java.net.URLEncoder.encode(path, "UTF-8"), true);
+                                }
+                            }, sj -> {
+                                p2InFlight[0] = false;
+                                String sst = nz(extractJsonString(sj, "status"));
+                                String smd = nz(extractJsonString(sj, "explainMd"));
+                                String serr = nz(extractJsonString(sj, "error"));
+                                if (!sst.isEmpty()) { stLbl.setText(sst); applyMirrorStatusStyle(stLbl, sst); }
+                                if ("CONCLUIDO".equalsIgnoreCase(sst)) {
+                                    explainBtn.setDisable(false);
+                                    explainBtn.setText("Explicar");
+                                    openBtn.setDisable(smd.isEmpty());
+                                    status("Explicação gerada: " + path);
+                                    if (p2[0] != null) { p2[0].stop(); p2[0] = null; }
+                                    loadFilesRef[0].run();
+                                } else if ("ERRO".equalsIgnoreCase(sst)) {
+                                    explainBtn.setDisable(false);
+                                    explainBtn.setText("Explicar");
+                                    stLbl.setText("ERRO"); applyMirrorStatusStyle(stLbl, "ERRO");
+                                    showError("Analisador de Projetos", serr.isEmpty() ? "Falha ao gerar explicação." : serr);
+                                    if (p2[0] != null) { p2[0].stop(); p2[0] = null; }
+                                    loadFilesRef[0].run();
+                                }
+                            }, err2 -> { p2InFlight[0] = false; log("[intel] falha ao consultar explicação: " + err2.getMessage()); });
+                        }));
+                        p2[0].setCycleCount(Timeline.INDEFINITE);
+                        p2[0].play();
+                    }, err -> {
+                        explainBtn.setDisable(false);
+                        explainBtn.setText("Explicar");
+                        stLbl.setText("ERRO");
+                        showError("Analisador de Projetos", err.getMessage());
+                    });
+                });
+
+                openBtn.setOnAction(ev -> {
+                    String md = explainMd;
+                    if (md.isEmpty()) {
+                        runAsync(null, new Task<String>() {
+                            @Override protected String call() throws Exception {
+                                return httpGet(apiBase() + "/intelligence/mirror/explain/status?path=" + java.net.URLEncoder.encode(path, "UTF-8"), true);
+                            }
+                        }, sj -> {
+                            String smd = nz(extractJsonString(sj, "explainMd"));
+                            if (!smd.isEmpty()) openFileInEditor(smd);
+                            else showInfo("Explicação ainda não gerada para este arquivo.");
+                        }, err -> showError("Analisador de Projetos", err.getMessage()));
+                        return;
+                    }
+                    openFileInEditor(md);
+                });
+
+                HBox actionsCell = new HBox(6, explainBtn, openBtn);
+                actionsCell.setAlignment(Pos.CENTER_LEFT);
+                filesTable.add(nameLbl, 0, row);
+                filesTable.add(pathLbl, 1, row);
+                filesTable.add(stLbl, 2, row);
+                filesTable.add(actionsCell, 3, row);
+                row++;
+                any = true;
+            }
+            if (!any) {
+                Label empty = new Label("Nenhum arquivo corresponde ao filtro.");
+                empty.getStyleClass().add("muted");
+                filesTable.add(empty, 0, 1, 4, 1);
+            }
+        } };
 
         loadFilesRef[0] = new Runnable() {
             @Override public void run() {
@@ -879,115 +1052,9 @@ public class NoturnoDesktop extends Application {
                         return httpGet(apiBase() + "/intelligence/mirror/files", true);
                     }
                 }, json -> {
-                    filesTable.getChildren().clear();
-                    filesTable.getColumnConstraints().clear();
-                    java.util.List<String> items = extractJsonObjects(json, "files");
-                    // headers
-                    Label h1 = new Label("Arquivo"); h1.getStyleClass().add("mirror-table-header"); h1.setMaxWidth(Double.MAX_VALUE);
-                    Label h2 = new Label("Caminho original"); h2.getStyleClass().add("mirror-table-header"); h2.setMaxWidth(Double.MAX_VALUE);
-                    Label h3 = new Label("Status"); h3.getStyleClass().add("mirror-table-header"); h3.setMaxWidth(Double.MAX_VALUE);
-                    Label h4 = new Label("Ação"); h4.getStyleClass().add("mirror-table-header"); h4.setMaxWidth(Double.MAX_VALUE);
-                    filesTable.add(h1, 0, 0); filesTable.add(h2, 1, 0); filesTable.add(h3, 2, 0); filesTable.add(h4, 3, 0);
-                    if (items.isEmpty()) {
-                        Label empty = new Label("Nenhum arquivo espelhado ainda. Execute o espelhamento.");
-                        empty.getStyleClass().add("muted");
-                        filesTable.add(empty, 0, 1, 4, 1);
-                        return;
-                    }
-                    int row = 1;
-                    for (final String item : items) {
-                        final String path = nz(extractJsonString(item, "path"));
-                        final String name = nz(extractJsonString(item, "name"));
-                        final String st = nz(extractJsonString(item, "explainStatus"));
-                        final String explainMd = nz(extractJsonString(item, "explainMd"));
-
-                        Label nameLbl = new Label(name.isEmpty() ? path : name);
-                        nameLbl.getStyleClass().add("mirror-table-cell");
-                        Label pathLbl = new Label(path); pathLbl.getStyleClass().add("mirror-table-path");
-                        final String stVal = st.isEmpty() ? "PENDENTE" : st;
-                        final Label stLbl = new Label(stVal);
-                        stLbl.getStyleClass().addAll("mirror-table-status", statusClassForMirror(stVal));
-
-                        final Button explainBtn = new Button("EXECUTANDO".equalsIgnoreCase(st) ? "Gerando..." : "Explicar");
-                        explainBtn.getStyleClass().add("ghost-btn");
-                        explainBtn.setDisable("EXECUTANDO".equalsIgnoreCase(st));
-                        final Button openBtn = new Button("Abrir .md");
-                        openBtn.getStyleClass().add("ghost-btn");
-                        openBtn.setDisable(explainMd.isEmpty());
-
-                        explainBtn.setOnAction(ev -> {
-                            explainBtn.setDisable(true);
-                            explainBtn.setText("Gerando...");
-                            stLbl.setText("EXECUTANDO"); applyMirrorStatusStyle(stLbl, "EXECUTANDO");
-                            runAsync(null, new Task<String>() {
-                                @Override protected String call() throws Exception {
-                                    String body = "{\"path\":\"" + path.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
-                                    return httpSend(apiBase() + "/intelligence/mirror/explain", "POST", body, true);
-                                }
-                            }, resp -> {
-                                status("Explicação iniciada: " + path);
-                                final Timeline[] p2 = new Timeline[1];
-                                p2[0] = new Timeline(new KeyFrame(Duration.millis(1500), ev2 -> {
-                                    runAsync(null, new Task<String>() {
-                                        @Override protected String call() throws Exception {
-                                            return httpGet(apiBase() + "/intelligence/mirror/explain/status?path=" + java.net.URLEncoder.encode(path, "UTF-8"), true);
-                                        }
-                                    }, sj -> {
-                                        String sst = nz(extractJsonString(sj, "status"));
-                                        String smd = nz(extractJsonString(sj, "explainMd"));
-                                        String serr = nz(extractJsonString(sj, "error"));
-                                        if (!sst.isEmpty()) { stLbl.setText(sst); applyMirrorStatusStyle(stLbl, sst); }
-                                        if ("CONCLUIDO".equalsIgnoreCase(sst)) {
-                                            explainBtn.setDisable(false);
-                                            explainBtn.setText("Explicar");
-                                            openBtn.setDisable(smd.isEmpty());
-                                            status("Explicação gerada: " + path);
-                                            if (p2[0] != null) { p2[0].stop(); p2[0] = null; }
-                                            loadFilesRef[0].run();
-                                        } else if ("ERRO".equalsIgnoreCase(sst)) {
-                                            explainBtn.setDisable(false);
-                                            explainBtn.setText("Explicar");
-                                            stLbl.setText("ERRO"); applyMirrorStatusStyle(stLbl, "ERRO");
-                                            showError("Analisador de Projetos", serr.isEmpty() ? "Falha ao gerar explicação." : serr);
-                                            if (p2[0] != null) { p2[0].stop(); p2[0] = null; }
-                                        }
-                                    }, err2 -> { });
-                                }));
-                                p2[0].setCycleCount(Timeline.INDEFINITE);
-                                p2[0].play();
-                            }, err -> {
-                                explainBtn.setDisable(false);
-                                explainBtn.setText("Explicar");
-                                stLbl.setText("ERRO");
-                                showError("Analisador de Projetos", err.getMessage());
-                            });
-                        });
-
-                        openBtn.setOnAction(ev -> {
-                            String md = explainMd;
-                            if (md.isEmpty()) {
-                                runAsync(null, new Task<String>() {
-                                    @Override protected String call() throws Exception {
-                                        return httpGet(apiBase() + "/intelligence/mirror/explain/status?path=" + java.net.URLEncoder.encode(path, "UTF-8"), true);
-                                    }
-                                }, sj -> {
-                                    String smd = nz(extractJsonString(sj, "explainMd"));
-                                    if (!smd.isEmpty()) openFileInEditor(smd);
-                                    else showInfo("Explicação ainda não gerada para este arquivo.");
-                                }, err -> showError("Analisador de Projetos", err.getMessage()));
-                                return;
-                            }
-                            openFileInEditor(md);
-                        });
-
-                        HBox actionsCell = new HBox(6, explainBtn, openBtn);
-                        actionsCell.setAlignment(Pos.CENTER_LEFT);
-                        filesTable.add(nameLbl, 0, row);
-                        filesTable.add(pathLbl, 1, row);
-                        filesTable.add(stLbl, 2, row);
-                        filesTable.add(actionsCell, 3, row);
-                        row++;
-                    }
+                    filesAll.clear();
+                    filesAll.addAll(extractJsonObjects(json, "files"));
+                    applyFilesFilter.run();
                 }, err -> {
                     filesTable.getChildren().clear();
                     Label l = new Label("Falha ao carregar arquivos: " + err.getMessage());
@@ -996,14 +1063,21 @@ public class NoturnoDesktop extends Application {
                 });
             }
         };
+        filesFilter.textProperty().addListener((obs, o, n) -> applyFilesFilter.run());
+        filesStatusFilter.valueProperty().addListener((obs, o, n) -> applyFilesFilter.run());
 
+        final boolean[] statusInFlight = new boolean[]{false};
+        final int[] pollCycles = new int[]{0};
         final Runnable renderStatus = new Runnable() {
             @Override public void run() {
+                if (statusInFlight[0]) return;
+                statusInFlight[0] = true;
                 runAsync(null, new Task<String>() {
                     @Override protected String call() throws Exception {
                         return httpGet(apiBase() + "/intelligence/mirror/status", true);
                     }
                 }, json -> {
+                    statusInFlight[0] = false;
                     totalLbl.setText(String.valueOf(extractJsonInt(json, "totalFiles")));
                     dirsLbl.setText(String.valueOf(extractJsonInt(json, "directories")));
                     processedLbl.setText(String.valueOf(extractJsonInt(json, "processed")));
@@ -1021,7 +1095,7 @@ public class NoturnoDesktop extends Application {
                     if (running && total > 0) progress.setProgress((double) proc / (double) total);
                     else if (!running) progress.setProgress(0);
                     if (!running && poll[0] != null) { poll[0].stop(); poll[0] = null; runBtn.setDisable(false); loadFilesRef[0].run(); }
-                }, err -> statusLbl.setText("Falha ao consultar status: " + err.getMessage()));
+                }, err -> { statusInFlight[0] = false; statusLbl.setText("Falha ao consultar status: " + err.getMessage()); });
             }
         };
 
@@ -1045,7 +1119,17 @@ public class NoturnoDesktop extends Application {
                 showError("Analisador de Projetos", err.getMessage());
             });
             if (poll[0] != null) { poll[0].stop(); }
-            poll[0] = new Timeline(new KeyFrame(Duration.millis(1200), ev -> renderStatus.run()));
+            pollCycles[0] = 0;
+            poll[0] = new Timeline(new KeyFrame(Duration.millis(1200), ev -> {
+                if (pollCycles[0]++ >= 60) {
+                    if (poll[0] != null) { poll[0].stop(); poll[0] = null; }
+                    runBtn.setDisable(false);
+                    progress.setVisible(false); progress.setManaged(false);
+                    statusLbl.setText("Acompanhamento encerrado (tempo limite).");
+                    return;
+                }
+                renderStatus.run();
+            }));
             poll[0].setCycleCount(Timeline.INDEFINITE);
             poll[0].play();
         });
@@ -1071,35 +1155,23 @@ public class NoturnoDesktop extends Application {
         HBox actions = new HBox(8, runBtn, cancelBtn, refreshBtn, openIndexBtn);
         actions.setAlignment(Pos.CENTER_LEFT);
 
-        // ---- acoes com barra de progresso individual ----
+        // ---- Secao "Tarefas" ----
         final ProgressBar dictProgress = new ProgressBar(0);
         dictProgress.setMaxWidth(Double.MAX_VALUE); dictProgress.getStyleClass().add("jdk-progress");
         final Label dictLbl = new Label("Aguardando"); dictLbl.getStyleClass().add("muted");
-        final Button dictBtn = new Button("Gerar dicionario"); dictBtn.getStyleClass().add("ghost-btn");
+        final Button dictBtn = new Button("Gerar dicionário + overview"); dictBtn.getStyleClass().add("ghost-btn"); dictBtn.setMinWidth(230);
         final Button dictStop = new Button("Parar"); dictStop.getStyleClass().add("ghost-btn"); dictStop.setDisable(true);
 
-        final ProgressBar dictExpProgress = new ProgressBar(0);
-        dictExpProgress.setMaxWidth(Double.MAX_VALUE); dictExpProgress.getStyleClass().add("jdk-progress");
-        final Label dictExpLbl = new Label("Aguardando"); dictExpLbl.getStyleClass().add("muted");
-        final Button dictExplainBtn = new Button("Dicionario + explicacoes (Ollama)"); dictExplainBtn.getStyleClass().add("ghost-btn");
-        final Button dictExpStop = new Button("Parar"); dictExpStop.getStyleClass().add("ghost-btn"); dictExpStop.setDisable(true);
-
-        final ProgressBar overviewProgress = new ProgressBar(0);
-        overviewProgress.setMaxWidth(Double.MAX_VALUE); overviewProgress.getStyleClass().add("jdk-progress");
-        final Label overviewLbl = new Label("Aguardando"); overviewLbl.getStyleClass().add("muted");
-        final Button overviewBtn = new Button("Gerar overview"); overviewBtn.getStyleClass().add("ghost-btn");
-        final Button overviewStop = new Button("Parar"); overviewStop.getStyleClass().add("ghost-btn"); overviewStop.setDisable(true);
-
-        final Button openSymbolIndexBtn = new Button("Abrir SYMBOL_INDEX"); openSymbolIndexBtn.getStyleClass().add("ghost-btn");
-        final Button openOverviewBtn = new Button("Abrir PROJECT_OVERVIEW"); openOverviewBtn.getStyleClass().add("ghost-btn");
-
         final Timeline[] dictPoll = new Timeline[1];
-        final String[] dictActive = new String[]{""}; // dict | dictExplain | overview
+        final Runnable[] loadDictTableRef = new Runnable[1];
+        final String[] dictActive = new String[]{""}; // dict | dictExplain
+        final boolean[] dictInFlight = new boolean[]{false};
+        final int[] dictPollCycles = new int[]{0};
 
         final Runnable stopDictPoll = new Runnable() { @Override public void run() {
             if (dictPoll[0] != null) { dictPoll[0].stop(); dictPoll[0] = null; }
-            dictBtn.setDisable(false); dictExplainBtn.setDisable(false); overviewBtn.setDisable(false);
-            dictStop.setDisable(true); dictExpStop.setDisable(true); overviewStop.setDisable(true);
+            dictBtn.setDisable(false);
+            dictStop.setDisable(true);
             dictActive[0] = "";
         } };
 
@@ -1108,21 +1180,25 @@ public class NoturnoDesktop extends Application {
                 String root = currentWorkspaceRoot == null ? "" : currentWorkspaceRoot;
                 if (root.isEmpty()) return;
                 java.io.File sym = new java.io.File(root, ".noturno/documentation/dictionary/SYMBOL_INDEX.md");
-                java.io.File ov = new java.io.File(root, ".noturno/documentation/overview/PROJECT_OVERVIEW.md");
-                if (sym.exists()) { dictProgress.setProgress(1); if (!"dict".equals(mode)) dictLbl.setText("100% (ja gerado)"); }
-                if (sym.exists()) { dictExpProgress.setProgress(1); if (!"dictExplain".equals(mode)) dictExpLbl.setText("100% (dicionario ja gerado; explicacoes podem faltar)"); }
-                if (ov.exists()) { overviewProgress.setProgress(1); if (!"overview".equals(mode)) overviewLbl.setText("100% (ja gerado)"); }
+                if (sym.exists()) {
+                    dictProgress.setProgress(1);
+                    dictLbl.setText("100% (ja gerado)");
+                }
             } catch (Exception ignored) {}
         };
         refreshDictProgress.accept("");
 
         final Runnable startDictPoll = new Runnable() { @Override public void run() {
             if (dictPoll[0] != null) { dictPoll[0].stop(); }
+            dictPollCycles[0] = 0;
             dictPoll[0] = new Timeline(new KeyFrame(Duration.millis(1200), evp -> {
+                if (dictPollCycles[0]++ >= 60) { if (dictPoll[0] != null) { dictPoll[0].stop(); dictPoll[0] = null; } return; }
+                if (dictInFlight[0]) return;
+                dictInFlight[0] = true;
                 runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/dictionary/status", true); } },
                     sj -> {
+                        dictInFlight[0] = false;
                         String msg = nz(extractJsonString(sj, "message"));
-                        String running = nz(extractJsonString(sj, "running"));
                         String processed = nz(extractJsonString(sj, "processed"));
                         String total = nz(extractJsonString(sj, "total"));
                         String symbols = nz(extractJsonString(sj, "symbols"));
@@ -1131,92 +1207,42 @@ public class NoturnoDesktop extends Application {
                         String pct = prog >= 0 ? ((int)Math.round(prog*100)) + "% ("+processed+"/"+total+")" : "em andamento";
                         String txt = (msg.isEmpty()?"Executando...":msg) + " | " + pct + (symbols.isEmpty()?"":" | simbolos=" + symbols);
                         if ("dict".equals(dictActive[0])) { dictProgress.setProgress(prog < 0 ? -1 : prog); dictLbl.setText(txt); }
-                        else if ("dictExplain".equals(dictActive[0])) { dictExpProgress.setProgress(prog < 0 ? -1 : prog); dictExpLbl.setText(txt); }
-                        else if ("overview".equals(dictActive[0])) { overviewProgress.setProgress(prog < 0 ? -1 : prog); overviewLbl.setText(txt); }
-                        if ("false".equalsIgnoreCase(running)) { /* fim detectado pelo callback principal */ }
-                    }, err -> {});
+                    }, err -> { dictInFlight[0] = false; log("[intel] falha ao consultar progresso do dicionário: " + err.getMessage()); });
             }));
             dictPoll[0].setCycleCount(Timeline.INDEFINITE);
             dictPoll[0].play();
         } };
 
-        openSymbolIndexBtn.setOnAction(e -> {
-            String pth = currentWorkspaceRoot == null ? ".noturno/documentation/dictionary/SYMBOL_INDEX.md" : new java.io.File(currentWorkspaceRoot, ".noturno/documentation/dictionary/SYMBOL_INDEX.md").getAbsolutePath();
-            final String fp = pth;
-            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(fp)), java.nio.charset.StandardCharsets.UTF_8); } },
-                content -> { details.setText(content); statusLbl.setText("SYMBOL_INDEX.md carregado."); },
-                err -> showError("Dicionario", "Nao foi possivel abrir SYMBOL_INDEX.md: " + err.getMessage()));
-        });
-        openOverviewBtn.setOnAction(e -> {
-            String pth = currentWorkspaceRoot == null ? ".noturno/documentation/overview/PROJECT_OVERVIEW.md" : new java.io.File(currentWorkspaceRoot, ".noturno/documentation/overview/PROJECT_OVERVIEW.md").getAbsolutePath();
-            final String fp = pth;
-            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(fp)), java.nio.charset.StandardCharsets.UTF_8); } },
-                content -> { details.setText(content); statusLbl.setText("PROJECT_OVERVIEW.md carregado."); },
-                err -> showError("Overview", "Nao foi possivel abrir PROJECT_OVERVIEW.md: " + err.getMessage()));
-        });
-
         final Runnable doDictCancel = new Runnable() { @Override public void run() {
             runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/cancel", "POST", "{}", true); } },
-                r -> { if ("dict".equals(dictActive[0])) dictLbl.setText(dictLbl.getText() + " (cancelando...)"); if ("dictExplain".equals(dictActive[0])) dictExpLbl.setText(dictExpLbl.getText() + " (cancelando...)"); if ("overview".equals(dictActive[0])) overviewLbl.setText(overviewLbl.getText() + " (cancelando...)"); },
-                err -> { /* tenta mesmo assim */ });
+                r -> { if ("dict".equals(dictActive[0])) dictLbl.setText(dictLbl.getText() + " (cancelando...)"); },
+                err -> log("[intel] falha ao cancelar geração do dicionário: " + err.getMessage()));
         } };
         dictStop.setOnAction(e -> { dictStop.setDisable(true); doDictCancel.run(); });
-        dictExpStop.setOnAction(e -> { dictExpStop.setDisable(true); doDictCancel.run(); });
-        overviewStop.setOnAction(e -> { overviewStop.setDisable(true); doDictCancel.run(); });
 
         dictBtn.setOnAction(e -> {
-            dictActive[0] = "dict"; dictBtn.setDisable(true); dictExplainBtn.setDisable(true); overviewBtn.setDisable(true); dictStop.setDisable(false);
-            dictProgress.setProgress(-1); dictLbl.setText("0% - iniciando..."); status("Gerando dicionario..."); startDictPoll.run();
+            dictActive[0] = "dict"; dictBtn.setDisable(true); dictStop.setDisable(false);
+            dictProgress.setProgress(-1); dictLbl.setText("0% - iniciando..."); status("Gerando dicionário e overview..."); startDictPoll.run();
             runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/build", "POST", "{\"explain\":false}", true); } },
-                json -> { stopDictPoll.run(); dictProgress.setProgress(1); dictLbl.setText("100% - " + nz(extractJsonString(json, "message")) + " | simbolos=" + nz(extractJsonString(json, "symbols")) + " | arquivos=" + nz(extractJsonString(json, "files"))); status("Dicionario gerado."); refreshDictProgress.accept(""); },
-                err -> { stopDictPoll.run(); dictLbl.setText("Erro: " + err.getMessage()); dictProgress.setProgress(0); showError("Dicionario", err.getMessage()); refreshDictProgress.accept(""); });
+                json -> { stopDictPoll.run(); dictProgress.setProgress(1); dictLbl.setText("100% - " + nz(extractJsonString(json, "message")) + " | simbolos=" + nz(extractJsonString(json, "symbols")) + " | arquivos=" + nz(extractJsonString(json, "files"))); status("Dicionário e overview gerados."); refreshDictProgress.accept(""); loadDictTableRef[0].run(); },
+                err -> { stopDictPoll.run(); dictLbl.setText("Erro: " + err.getMessage()); dictProgress.setProgress(0); showError("Dicionário", err.getMessage()); refreshDictProgress.accept(""); });
         });
-        dictExplainBtn.setOnAction(e -> {
-            dictActive[0] = "dictExplain"; dictBtn.setDisable(true); dictExplainBtn.setDisable(true); overviewBtn.setDisable(true); dictExpStop.setDisable(false);
-            dictExpProgress.setProgress(-1); dictExpLbl.setText("0% - iniciando (com explicacoes Ollama)..."); status("Gerando dicionario com explicacoes..."); startDictPoll.run();
-            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/build", "POST", "{\"explain\":true}", true); } },
-                json -> { stopDictPoll.run(); dictExpProgress.setProgress(1); dictExpLbl.setText("100% - " + nz(extractJsonString(json, "message")) + " | simbolos=" + nz(extractJsonString(json, "symbols")) + " | arquivos=" + nz(extractJsonString(json, "files"))); status("Dicionario com explicacoes gerado."); refreshDictProgress.accept(""); },
-                err -> { stopDictPoll.run(); dictExpLbl.setText("Erro: " + err.getMessage()); dictExpProgress.setProgress(0); showError("Dicionario", err.getMessage()); refreshDictProgress.accept(""); });
-        });
-        overviewBtn.setOnAction(e -> {
-            dictActive[0] = "overview"; dictBtn.setDisable(true); dictExplainBtn.setDisable(true); overviewBtn.setDisable(true); overviewStop.setDisable(false);
-            overviewProgress.setProgress(-1); overviewLbl.setText("0% - iniciando geracao..."); status("Gerando overview..."); startDictPoll.run();
-            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/build", "POST", "{\"explain\":false}", true); } },
-                json -> { stopDictPoll.run(); overviewProgress.setProgress(1); overviewLbl.setText("100% - " + nz(extractJsonString(json, "message")) + " | simbolos=" + nz(extractJsonString(json, "symbols"))); status("Overview gerado."); refreshDictProgress.accept(""); },
-                err -> { stopDictPoll.run(); overviewLbl.setText("Erro: " + err.getMessage()); overviewProgress.setProgress(0); showError("Overview", err.getMessage()); refreshDictProgress.accept(""); });
-        });
-
-        GridPane dictGrid = new GridPane();
-        dictGrid.setHgap(8); dictGrid.setVgap(8); dictGrid.setMaxWidth(Double.MAX_VALUE);
-        ColumnConstraints dc0 = new ColumnConstraints(); dc0.setMinWidth(260); dc0.setPrefWidth(320);
-        ColumnConstraints dc1 = new ColumnConstraints(); dc1.setHgrow(Priority.ALWAYS); dc1.setMinWidth(180);
-        ColumnConstraints dc2 = new ColumnConstraints(); dc2.setMinWidth(260); dc2.setPrefWidth(360);
-        ColumnConstraints dc3 = new ColumnConstraints(); dc3.setMinWidth(70);
-        dictGrid.getColumnConstraints().addAll(dc0, dc1, dc2, dc3);
-        dictProgress.setMaxWidth(Double.MAX_VALUE); dictExpProgress.setMaxWidth(Double.MAX_VALUE); overviewProgress.setMaxWidth(Double.MAX_VALUE);
-        GridPane.setHgrow(dictProgress, Priority.ALWAYS); GridPane.setHgrow(dictExpProgress, Priority.ALWAYS); GridPane.setHgrow(overviewProgress, Priority.ALWAYS);
-        dictLbl.setMaxWidth(Double.MAX_VALUE); dictExpLbl.setMaxWidth(Double.MAX_VALUE); overviewLbl.setMaxWidth(Double.MAX_VALUE);
-        dictGrid.addRow(0, dictBtn, dictProgress, dictLbl, dictStop);
-        dictGrid.addRow(1, dictExplainBtn, dictExpProgress, dictExpLbl, dictExpStop);
-        dictGrid.addRow(2, overviewBtn, overviewProgress, overviewLbl, overviewStop);
-        HBox dictOpenRow = new HBox(8, openSymbolIndexBtn, openOverviewBtn);
-        dictOpenRow.setAlignment(Pos.CENTER_LEFT);
-
-        final Button explainAllBtn = new Button("Analisar tudo");
+        final Button explainAllBtn = new Button("Explicar arquivos");
         explainAllBtn.getStyleClass().add("primary-cta");
+        explainAllBtn.setMinWidth(230);
+        final ComboBox<String> explainAllScope = new ComboBox<String>();
+        explainAllScope.getItems().addAll("Pendentes", "Somente erros", "Todos");
+        explainAllScope.setValue("Pendentes");
+        explainAllScope.setPrefWidth(150);
         final Button stopExplainAllBtn = new Button("Parar");
         stopExplainAllBtn.getStyleClass().add("ghost-btn");
         stopExplainAllBtn.setDisable(true);
         final ProgressBar explainAllProgress = new ProgressBar(0);
         explainAllProgress.setMaxWidth(Double.MAX_VALUE);
         explainAllProgress.getStyleClass().add("jdk-progress");
-        final Label explainAllLbl = new Label("Explicacao em lote: 0% (0/0)");
+        final Label explainAllLbl = new Label("Explicação em lote: 0% (0/0)");
         explainAllLbl.getStyleClass().add("muted");
         explainAllLbl.setWrapText(true);
-        explainAllProgress.setMaxWidth(Double.MAX_VALUE);
-        GridPane.setHgrow(explainAllProgress, Priority.ALWAYS);
-        explainAllLbl.setMaxWidth(Double.MAX_VALUE);
-        dictGrid.addRow(3, explainAllBtn, explainAllProgress, explainAllLbl, stopExplainAllBtn);
         // progresso inicial (considera o que ja foi explicado)
         runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/mirror/files", true); } },
             json -> {
@@ -1224,8 +1250,8 @@ public class NoturnoDesktop extends Application {
                 int total=0, done=0; for (String it: items) { String pth=nz(extractJsonString(it,"path")); if (pth.isEmpty()) continue; total++; if ("CONCLUIDO".equalsIgnoreCase(nz(extractJsonString(it,"explainStatus")))) done++; }
                 final int t=total, d=done; double prog = t<=0?0:((double)d/(double)t);
                 explainAllProgress.setProgress(prog);
-                explainAllLbl.setText("Explicacao em lote: " + (int)Math.round(prog*100) + "% ("+d+"/"+t+")" + (t>0 && d>=t ? " - concluido" : ""));
-            }, err -> {});
+                explainAllLbl.setText("Explicação em lote: " + (int)Math.round(prog*100) + "% ("+d+"/"+t+")" + (t>0 && d>=t ? " - concluído" : ""));
+            }, err -> log("[intel] falha ao carregar progresso do lote: " + err.getMessage()));
         final boolean[] explainAllStop = new boolean[]{false};
         final boolean[] explainAllRunning = new boolean[]{false};
 
@@ -1236,7 +1262,8 @@ public class NoturnoDesktop extends Application {
             explainAllBtn.setDisable(true);
             stopExplainAllBtn.setDisable(false);
             explainAllProgress.setProgress(0);
-            explainAllLbl.setText("Explicacao em lote: preparando...");
+            explainAllLbl.setText("Explicação em lote: preparando...");
+            final String scope = explainAllScope.getValue() == null ? "Pendentes" : explainAllScope.getValue();
             Task<Void> batch = new Task<Void>() {
                 @Override protected Void call() throws Exception {
                     String json = httpGet(apiBase() + "/intelligence/mirror/files", true);
@@ -1249,37 +1276,38 @@ public class NoturnoDesktop extends Application {
                         String st = nz(extractJsonString(item, "explainStatus"));
                         if (p.isEmpty()) continue;
                         totalAll++;
-                        if ("CONCLUIDO".equalsIgnoreCase(st)) alreadyDone++;
-                        else paths.add(p);
+                        boolean concluido = "CONCLUIDO".equalsIgnoreCase(st);
+                        boolean erro = "ERRO".equalsIgnoreCase(st);
+                        if (concluido) alreadyDone++;
+                        if ("Todos".equals(scope)) { if (!concluido) paths.add(p); }
+                        else if ("Somente erros".equals(scope)) { if (erro) paths.add(p); }
+                        else { if (!concluido && !erro) paths.add(p); }
                     }
                     final int totalAllF = totalAll;
                     final int alreadyDoneF = alreadyDone;
                     if (totalAll == 0) {
-                        Platform.runLater(() -> { explainAllProgress.setProgress(1); explainAllLbl.setText("Explicacao em lote: 100% (0/0)"); });
+                        Platform.runLater(() -> { explainAllProgress.setProgress(1); explainAllLbl.setText("Explicação em lote: 100% (0/0)"); });
                     } else {
                         final int pct0 = (int) Math.round((alreadyDoneF * 100.0) / Math.max(1, totalAllF));
                         Platform.runLater(() -> {
                             explainAllProgress.setProgress(totalAllF <= 0 ? 1 : ((double) alreadyDoneF / (double) totalAllF));
-                            explainAllLbl.setText("Explicacao em lote: " + pct0 + "% (" + alreadyDoneF + "/" + totalAllF + ")" + (paths.isEmpty() ? " - tudo ja explicado" : " - iniciando"));
+                            explainAllLbl.setText("Explicação em lote: " + pct0 + "% (" + alreadyDoneF + "/" + totalAllF + ")" + (paths.isEmpty() ? " - nada a fazer" : " - iniciando"));
                         });
                     }
                     int done = 0;
                     for (int i = 0; i < paths.size(); i++) {
                         if (explainAllStop[0]) break;
                         final String path = paths.get(i);
-                        final int idx = i + 1;
-                        final int pendingTotal = paths.size();
                         final int doneBefore = alreadyDoneF + done;
                         Platform.runLater(() -> {
                             int pct = (int) Math.round((doneBefore * 100.0) / Math.max(1, totalAllF));
-                            explainAllLbl.setText("Explicacao em lote: " + pct + "% (" + doneBefore + "/" + totalAllF + ") - analisando " + path);
+                            explainAllLbl.setText("Explicação em lote: " + pct + "% (" + doneBefore + "/" + totalAllF + ") - analisando " + path);
                             explainAllProgress.setProgress(totalAllF <= 0 ? 1 : ((double) doneBefore / (double) totalAllF));
                             loadFilesRef[0].run();
                         });
                         String body = "{\"path\":\"" + path.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
                         httpSend(apiBase() + "/intelligence/mirror/explain", "POST", body, true);
-                        Platform.runLater(() -> loadFilesRef[0].run());
-                        // poll until done/error/stop
+                        // poll ate concluir/erro/parar (sem recarregar a tabela a cada tick)
                         boolean finished = false;
                         String lastStatus = "EXECUTANDO";
                         for (int tries = 0; tries < 600 && !finished && !explainAllStop[0]; tries++) {
@@ -1288,7 +1316,6 @@ public class NoturnoDesktop extends Application {
                             String sst = nz(extractJsonString(sj, "status"));
                             if (sst != null && !sst.isEmpty()) lastStatus = sst;
                             if ("CONCLUIDO".equalsIgnoreCase(sst) || "ERRO".equalsIgnoreCase(sst)) finished = true;
-                            Platform.runLater(() -> loadFilesRef[0].run());
                         }
                         done++;
                         final int doneNow = alreadyDoneF + done;
@@ -1296,7 +1323,7 @@ public class NoturnoDesktop extends Application {
                         Platform.runLater(() -> {
                             double p = totalAllF <= 0 ? 1 : ((double) doneNow / (double) totalAllF);
                             explainAllProgress.setProgress(p);
-                            explainAllLbl.setText("Explicacao em lote: " + (int) Math.round(p * 100) + "% (" + doneNow + "/" + totalAllF + ")" + (explainAllStop[0] ? " (parado)" : "") + " - ultimo: " + finalStatus);
+                            explainAllLbl.setText("Explicação em lote: " + (int) Math.round(p * 100) + "% (" + doneNow + "/" + totalAllF + ")" + (explainAllStop[0] ? " (parado)" : "") + " - último: " + finalStatus);
                             loadFilesRef[0].run();
                         });
                     }
@@ -1308,7 +1335,7 @@ public class NoturnoDesktop extends Application {
                         stopExplainAllBtn.setDisable(true);
                         double p = totalAllF <= 0 ? 1 : ((double) doneFinal / (double) totalAllF);
                         explainAllProgress.setProgress(p);
-                        explainAllLbl.setText("Explicacao em lote: " + (int) Math.round(p * 100) + "% (" + doneFinal + "/" + totalAllF + ")" + (stopped ? " - interrompido" : " - concluido"));
+                        explainAllLbl.setText("Explicação em lote: " + (int) Math.round(p * 100) + "% (" + doneFinal + "/" + totalAllF + ")" + (stopped ? " - interrompido" : " - concluído"));
                         loadFilesRef[0].run();
                     });
                     return null;
@@ -1319,7 +1346,7 @@ public class NoturnoDesktop extends Application {
                 explainAllBtn.setDisable(false);
                 stopExplainAllBtn.setDisable(true);
                 Throwable ex = batch.getException();
-                explainAllLbl.setText("Explicacao em lote: erro - " + (ex == null ? "falha" : ex.getMessage()));
+                explainAllLbl.setText("Explicação em lote: erro - " + (ex == null ? "falha" : ex.getMessage()));
                 showError("Analisador de Projetos", ex == null ? "Falha ao analisar arquivos." : ex.getMessage());
             });
             Thread th = new Thread(batch, "mirror-explain-all");
@@ -1333,20 +1360,354 @@ public class NoturnoDesktop extends Application {
             explainAllLbl.setText(explainAllLbl.getText() + " (parando...)");
         });
 
-        Label detailsTitle = new Label("Indice (visualizacao)");
-        detailsTitle.getStyleClass().add("section-label");
+        // placeholder de escopo para alinhar colunas
+        final ComboBox<String> dictScopeDummy = new ComboBox<String>();
+        dictScopeDummy.getItems().addAll("-");
+        dictScopeDummy.setValue("-");
+        dictScopeDummy.setPrefWidth(150);
+        dictScopeDummy.setMinWidth(150);
+        dictScopeDummy.setMaxWidth(150);
+        dictScopeDummy.setVisible(false); dictScopeDummy.setManaged(true);
 
-        Label acoesTitle = new Label("Acoes");
-        acoesTitle.getStyleClass().add("section-label");
+        dictBtn.setMinWidth(230); dictBtn.setPrefWidth(230);
+        explainAllBtn.setMinWidth(230); explainAllBtn.setPrefWidth(230);
+        explainAllScope.setPrefWidth(150); explainAllScope.setMinWidth(150); explainAllScope.setMaxWidth(150);
+        dictStop.setMinWidth(70); dictStop.setPrefWidth(70);
+        stopExplainAllBtn.setMinWidth(70); stopExplainAllBtn.setPrefWidth(70);
+        dictLbl.setMinWidth(260); dictLbl.setPrefWidth(260);
+        explainAllLbl.setMinWidth(260); explainAllLbl.setPrefWidth(260);
+
+        final Button dictExplainAllBtn = new Button("Explicar dicionario");
+        dictExplainAllBtn.getStyleClass().add("primary-cta");
+        dictExplainAllBtn.setMinWidth(230); dictExplainAllBtn.setPrefWidth(230);
+        final ComboBox<String> dictExplainScope = new ComboBox<String>();
+        dictExplainScope.getItems().addAll("Pendentes", "Somente erros", "Todos");
+        dictExplainScope.setValue("Pendentes");
+        dictExplainScope.setPrefWidth(150); dictExplainScope.setMinWidth(150); dictExplainScope.setMaxWidth(150);
+        final Button dictExplainStopBtn = new Button("Parar");
+        dictExplainStopBtn.getStyleClass().add("ghost-btn"); dictExplainStopBtn.setDisable(true);
+        dictExplainStopBtn.setMinWidth(70); dictExplainStopBtn.setPrefWidth(70);
+        final ProgressBar dictBatchProgress = new ProgressBar(0);
+        dictBatchProgress.setMaxWidth(Double.MAX_VALUE); dictBatchProgress.setPrefWidth(320); dictBatchProgress.getStyleClass().add("jdk-progress");
+        final Label dictBatchLbl = new Label("Dicionario: 0% (0/0)");
+        dictBatchLbl.getStyleClass().add("muted"); dictBatchLbl.setWrapText(true);
+        dictBatchLbl.setMinWidth(260); dictBatchLbl.setPrefWidth(260);
+        final boolean[] dictBatchStop = new boolean[]{false};
+        final boolean[] dictBatchRunning = new boolean[]{false};
+
+        dictProgress.setPrefWidth(320);
+        explainAllProgress.setPrefWidth(320);
+
+        GridPane tasksGrid = new GridPane();
+        tasksGrid.setHgap(8); tasksGrid.setVgap(8);
+        tasksGrid.getStyleClass().add("intel-tasks");
+        ColumnConstraints tc0 = new ColumnConstraints(); tc0.setMinWidth(230); tc0.setPrefWidth(230);
+        ColumnConstraints tc1 = new ColumnConstraints(); tc1.setMinWidth(150); tc1.setPrefWidth(150);
+        ColumnConstraints tc2 = new ColumnConstraints(); tc2.setMinWidth(220); tc2.setPrefWidth(320); tc2.setHgrow(Priority.ALWAYS);
+        ColumnConstraints tc3 = new ColumnConstraints(); tc3.setMinWidth(260); tc3.setPrefWidth(260);
+        ColumnConstraints tc4 = new ColumnConstraints(); tc4.setMinWidth(70); tc4.setPrefWidth(70);
+        tasksGrid.getColumnConstraints().addAll(tc0, tc1, tc2, tc3, tc4);
+        tasksGrid.addRow(0, dictBtn, dictScopeDummy, dictProgress, dictLbl, dictStop);
+        tasksGrid.addRow(1, explainAllBtn, explainAllScope, explainAllProgress, explainAllLbl, stopExplainAllBtn);
+        tasksGrid.addRow(2, dictExplainAllBtn, dictExplainScope, dictBatchProgress, dictBatchLbl, dictExplainStopBtn);
+        GridPane.setHgrow(dictProgress, Priority.ALWAYS);
+        GridPane.setHgrow(explainAllProgress, Priority.ALWAYS);
+        GridPane.setHgrow(dictBatchProgress, Priority.ALWAYS);
+
+        Label tasksTitle = new Label("Tarefas");
+        tasksTitle.getStyleClass().add("section-label");
+        VBox tasksBox = new VBox(8, tasksTitle, tasksGrid);
+        tasksBox.getStyleClass().add("intel-tasks");
+        tasksBox.setMaxWidth(980);
+
+
+        // ---- aba Dicionario (mesmo visual da tabela de arquivos espelhados) ----
+        final GridPane dictTable = new GridPane();
+        dictTable.setHgap(10); dictTable.setVgap(4);
+        dictTable.getStyleClass().add("mirror-table");
+        final VBox dictTableBox = new VBox(6, dictTable);
+        dictTableBox.setFillWidth(true);
+        final ScrollPane dictScroll = new ScrollPane(dictTableBox);
+        dictScroll.setFitToWidth(true);
+        dictScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        dictScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.ALWAYS);
+        dictScroll.setPrefViewportHeight(320);
+        dictScroll.setMinHeight(120);
+        dictScroll.getStyleClass().add("env-scroll");
+
+        final Label dictTableStatus = new Label("Dicionario: 0 itens");
+        dictTableStatus.getStyleClass().add("muted");
+        final Button refreshDictTableBtn = new Button("Atualizar");
+        refreshDictTableBtn.getStyleClass().add("ghost-btn");
+        final TextField dictFilter = new TextField();
+        dictFilter.setPromptText("Filtrar por nome/arquivo...");
+        HBox dictTableTop = new HBox(8, refreshDictTableBtn, dictFilter, dictTableStatus);
+        dictTableTop.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(dictFilter, Priority.ALWAYS);
+
+        final java.util.List<java.util.Map<String,String>> dictAll = new java.util.ArrayList<java.util.Map<String,String>>();
+
+        final Runnable applyDictFilter = new Runnable() { @Override public void run() {
+            String f = dictFilter.getText() == null ? "" : dictFilter.getText().trim().toLowerCase();
+            dictTable.getChildren().clear();
+            dictTable.getColumnConstraints().clear();
+            Label h1 = new Label("Nome"); h1.getStyleClass().add("mirror-table-header"); h1.setMaxWidth(Double.MAX_VALUE);
+            Label h2 = new Label("Caminho original"); h2.getStyleClass().add("mirror-table-header"); h2.setMaxWidth(Double.MAX_VALUE);
+            Label h3 = new Label("Copia fiel"); h3.getStyleClass().add("mirror-table-header"); h3.setMaxWidth(Double.MAX_VALUE);
+            Label h4 = new Label("Explicacao"); h4.getStyleClass().add("mirror-table-header"); h4.setMaxWidth(Double.MAX_VALUE);
+            Label h5 = new Label("Acao"); h5.getStyleClass().add("mirror-table-header"); h5.setMaxWidth(Double.MAX_VALUE);
+            dictTable.add(h1,0,0); dictTable.add(h2,1,0); dictTable.add(h3,2,0); dictTable.add(h4,3,0); dictTable.add(h5,4,0);
+            int done = 0; int total = 0; int row = 1;
+            for (final java.util.Map<String,String> m : dictAll) {
+                total++;
+                if ("CONCLUIDO".equalsIgnoreCase(nz(m.get("explainStatus")))) done++;
+                String hay = (nz(m.get("name"))+" "+nz(m.get("file"))+" "+nz(m.get("signature"))).toLowerCase();
+                if (!f.isEmpty() && !hay.contains(f)) continue;
+                Label nameLbl = new Label(nz(m.get("name"))); nameLbl.getStyleClass().add("mirror-table-cell");
+                Label pathLbl = new Label(nz(m.get("file")) + (nz(m.get("line")).isEmpty() ? "" : ":" + nz(m.get("line")))); pathLbl.getStyleClass().add("mirror-table-path");
+                final String srcSt = nz(m.get("sourceStatus")).isEmpty()?"PENDENTE":nz(m.get("sourceStatus"));
+                final Label srcLbl = new Label(srcSt); srcLbl.getStyleClass().addAll("mirror-table-status", statusClassForMirror(srcSt));
+                final String expSt = nz(m.get("explainStatus")).isEmpty()?"PENDENTE":nz(m.get("explainStatus"));
+                final Label expLbl = new Label(expSt); expLbl.getStyleClass().addAll("mirror-table-status", statusClassForMirror(expSt));
+                final String id = nz(m.get("id"));
+                final Button explainBtn = new Button("EXECUTANDO".equalsIgnoreCase(expSt) ? "Gerando..." : "Explicar");
+                explainBtn.getStyleClass().add("ghost-btn");
+                explainBtn.setDisable("EXECUTANDO".equalsIgnoreCase(expSt));
+                explainBtn.setOnAction(e -> {
+                    if (id.isEmpty()) return;
+                    explainBtn.setDisable(true); explainBtn.setText("Gerando...");
+                    expLbl.setText("EXECUTANDO"); applyMirrorStatusStyle(expLbl, "EXECUTANDO");
+                    runAsync(null, new Task<String>() { @Override protected String call() throws Exception {
+                        String body = "{\"id\":\"" + id.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+                        return httpSend(apiBase() + "/intelligence/dictionary/explain", "POST", body, true);
+                    } }, resp -> {
+                        final Timeline[] p2 = new Timeline[1];
+                        p2[0] = new Timeline(new KeyFrame(Duration.millis(1500), ev2 -> {
+                            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/dictionary/explain/status?id=" + java.net.URLEncoder.encode(id, "UTF-8"), true); } },
+                                sj -> {
+                                    String sst = nz(extractJsonString(sj, "status"));
+                                    if (!sst.isEmpty()) { expLbl.setText(sst); applyMirrorStatusStyle(expLbl, sst); }
+                                    if ("CONCLUIDO".equalsIgnoreCase(sst)) { explainBtn.setDisable(false); explainBtn.setText("Explicar"); if (p2[0]!=null){p2[0].stop();p2[0]=null;} if (loadDictTableRef[0]!=null) loadDictTableRef[0].run(); }
+                                    else if ("ERRO".equalsIgnoreCase(sst)) { explainBtn.setDisable(false); explainBtn.setText("Explicar"); if (p2[0]!=null){p2[0].stop();p2[0]=null;} if (loadDictTableRef[0]!=null) loadDictTableRef[0].run(); }
+                                }, err -> {});
+                        }));
+                        p2[0].setCycleCount(Timeline.INDEFINITE); p2[0].play();
+                    }, err -> { explainBtn.setDisable(false); explainBtn.setText("Explicar"); showError("Dicionario", err.getMessage()); });
+                });
+                HBox act = new HBox(6, explainBtn); act.setAlignment(Pos.CENTER_LEFT);
+                dictTable.add(nameLbl,0,row); dictTable.add(pathLbl,1,row); dictTable.add(srcLbl,2,row); dictTable.add(expLbl,3,row); dictTable.add(act,4,row);
+                row++;
+            }
+            if (row == 1) { Label empty = new Label("Nenhum item no dicionario. Gere o dicionario primeiro."); empty.getStyleClass().add("muted"); dictTable.add(empty,0,1,5,1); }
+            dictTableStatus.setText("Dicionario: " + (row-1) + " itens" + (f.isEmpty() ? "" : " (filtrado)") + " | explicados " + done + "/" + total);
+            double prog = total <= 0 ? 0 : ((double)done/(double)total);
+            if (!dictBatchRunning[0]) { dictBatchProgress.setProgress(prog); dictBatchLbl.setText("Dicionario: " + (int)Math.round(prog*100) + "% ("+done+"/"+total+")"); }
+        } };
+
+        loadDictTableRef[0] = new Runnable() { @Override public void run() {
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/dictionary/entries?limit=0", true); } },
+                json -> {
+                    dictAll.clear();
+                    java.util.List<String> objs = extractJsonObjects("{\"items\":" + (json==null?"[]":json) + "}", "items");
+                    for (String o : objs) {
+                        java.util.Map<String,String> m = new java.util.LinkedHashMap<String,String>();
+                        m.put("id", nz(extractJsonString(o, "id")));
+                        m.put("name", nz(extractJsonString(o, "name")));
+                        m.put("category", nz(extractJsonString(o, "category")));
+                        m.put("kind", nz(extractJsonString(o, "kind")));
+                        m.put("file", nz(extractJsonString(o, "file")));
+                        String s1 = nz(extractJsonString(o, "startLine")); String s2 = nz(extractJsonString(o, "endLine"));
+                        m.put("line", (s1.isEmpty()||"0".equals(s1)) ? "" : (s1 + "-" + (s2.isEmpty()?s1:s2)));
+                        m.put("signature", nz(extractJsonString(o, "signature")));
+                        m.put("sourceStatus", nz(extractJsonString(o, "sourceStatus")));
+                        m.put("explainStatus", nz(extractJsonString(o, "explainStatus")));
+                        dictAll.add(m);
+                    }
+                    applyDictFilter.run();
+                }, err -> dictTableStatus.setText("Erro ao carregar dicionario: " + err.getMessage()));
+        } };
+        refreshDictTableBtn.setOnAction(e -> { if (loadDictTableRef[0]!=null) loadDictTableRef[0].run(); });
+        dictFilter.textProperty().addListener((obs, o, n) -> applyDictFilter.run());
+
+        dictExplainAllBtn.setOnAction(ev -> {
+            if (dictBatchRunning[0]) return;
+            dictBatchStop[0] = false; dictBatchRunning[0] = true;
+            dictExplainAllBtn.setDisable(true); dictExplainStopBtn.setDisable(false);
+            final String scope = dictExplainScope.getValue() == null ? "Pendentes" : dictExplainScope.getValue();
+            Task<Void> batch = new Task<Void>() { @Override protected Void call() throws Exception {
+                String json = httpGet(apiBase() + "/intelligence/dictionary/entries?limit=0", true);
+                java.util.List<String> objs = extractJsonObjects("{\"items\":" + (json==null?"[]":json) + "}", "items");
+                java.util.List<String> ids = new java.util.ArrayList<String>();
+                int alreadyDone = 0; int totalAll = 0;
+                for (String o : objs) {
+                    String id = nz(extractJsonString(o, "id")); String st = nz(extractJsonString(o, "explainStatus")); if (id.isEmpty()) continue; totalAll++;
+                    boolean concluido = "CONCLUIDO".equalsIgnoreCase(st); boolean erro = "ERRO".equalsIgnoreCase(st);
+                    if (concluido) alreadyDone++;
+                    if ("Todos".equals(scope)) { if (!concluido) ids.add(id); }
+                    else if ("Somente erros".equals(scope)) { if (erro) ids.add(id); }
+                    else { if (!concluido && !erro) ids.add(id); }
+                }
+                final int totalAllF = totalAll; final int alreadyDoneF = alreadyDone;
+                int done = 0;
+                for (int i = 0; i < ids.size(); i++) {
+                    if (dictBatchStop[0]) break;
+                    final String id = ids.get(i);
+                    final int doneBefore = alreadyDoneF + done;
+                    Platform.runLater(() -> { double p = totalAllF<=0?1:((double)doneBefore/(double)totalAllF); dictBatchProgress.setProgress(p); dictBatchLbl.setText("Dicionario: " + (int)Math.round(p*100) + "% ("+doneBefore+"/"+totalAllF+") - analisando..."); if (loadDictTableRef[0]!=null) loadDictTableRef[0].run(); });
+                    String body = "{\"id\":\"" + id.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+                    httpSend(apiBase() + "/intelligence/dictionary/explain", "POST", body, true);
+                    boolean finished = false; String last = "EXECUTANDO";
+                    for (int tries=0; tries<600 && !finished && !dictBatchStop[0]; tries++) {
+                        Thread.sleep(1500);
+                        String sj = httpGet(apiBase() + "/intelligence/dictionary/explain/status?id=" + java.net.URLEncoder.encode(id, "UTF-8"), true);
+                        String sst = nz(extractJsonString(sj, "status")); if (!sst.isEmpty()) last = sst;
+                        if ("CONCLUIDO".equalsIgnoreCase(sst) || "ERRO".equalsIgnoreCase(sst)) finished = true;
+                        Platform.runLater(() -> { if (loadDictTableRef[0]!=null) loadDictTableRef[0].run(); });
+                    }
+                    done++;
+                    final int doneNow = alreadyDoneF + done; final String lastF = last;
+                    Platform.runLater(() -> { double p = totalAllF<=0?1:((double)doneNow/(double)totalAllF); dictBatchProgress.setProgress(p); dictBatchLbl.setText("Dicionario: " + (int)Math.round(p*100) + "% ("+doneNow+"/"+totalAllF+") - ultimo: " + lastF); if (loadDictTableRef[0]!=null) loadDictTableRef[0].run(); });
+                }
+                final int doneFinal = alreadyDoneF + done; final boolean stopped = dictBatchStop[0];
+                Platform.runLater(() -> { dictBatchRunning[0]=false; dictExplainAllBtn.setDisable(false); dictExplainStopBtn.setDisable(true); double p = totalAllF<=0?1:((double)doneFinal/(double)totalAllF); dictBatchProgress.setProgress(p); dictBatchLbl.setText("Dicionario: " + (int)Math.round(p*100) + "% ("+doneFinal+"/"+totalAllF+")" + (stopped?" - interrompido":" - concluido")); if (loadDictTableRef[0]!=null) loadDictTableRef[0].run(); });
+                return null;
+            }};
+            batch.setOnFailed(e2 -> { dictBatchRunning[0]=false; dictExplainAllBtn.setDisable(false); dictExplainStopBtn.setDisable(true); dictBatchLbl.setText("Dicionario: erro - " + (batch.getException()==null?"falha":batch.getException().getMessage())); });
+            Thread th = new Thread(batch, "dict-explain-all"); th.setDaemon(true); th.start();
+        });
+        dictExplainStopBtn.setOnAction(ev -> { dictBatchStop[0] = true; dictExplainStopBtn.setDisable(true); dictBatchLbl.setText(dictBatchLbl.getText() + " (parando...)"); });
+        VBox dictTabBox = new VBox(8, dictTableTop, dictScroll);
+        dictTabBox.setPadding(new Insets(0));
+        VBox.setVgrow(dictScroll, Priority.ALWAYS);
+
+        TabPane tablesTabs = new TabPane();
+        Tab tabFiles = new Tab("Arquivos", new VBox(6, filesHint, filesScroll));
+        tabFiles.setClosable(false);
+        ((VBox) tabFiles.getContent()).setPadding(new Insets(8));
+        VBox.setVgrow(filesScroll, Priority.ALWAYS);
+        Tab tabDictItems = new Tab("Dicionário", dictTabBox);
+        tabDictItems.setClosable(false);
+        dictTabBox.setPadding(new Insets(8));
+
+        // ---- aba Simbolos ----
+        final TextField symbolSearch = new TextField();
+        symbolSearch.setPromptText("Buscar símbolo (nome/classe/método)...");
+        final Button symbolSearchBtn = new Button("Buscar"); symbolSearchBtn.getStyleClass().add("ghost-btn");
+        final Button scanBtn = new Button("Escanear projeto"); scanBtn.getStyleClass().add("ghost-btn");
+        final Label symbolStatus = new Label("Digite um termo e clique em Buscar.");
+        symbolStatus.getStyleClass().add("muted"); symbolStatus.setWrapText(true);
+        HBox symbolTop = new HBox(8, symbolSearch, symbolSearchBtn, scanBtn);
+        symbolTop.setAlignment(Pos.CENTER_LEFT);
+        HBox.setHgrow(symbolSearch, Priority.ALWAYS);
+        final ListView<String> symbolResults = new ListView<String>();
+        symbolResults.getStyleClass().add("intel-results");
+        final String[] symbolQuery = new String[]{""};
+        symbolResults.setCellFactory(lv -> new ListCell<String>() {
+            @Override protected void updateItem(String item, boolean empty) {
+                super.updateItem(item, empty);
+                setText(null);
+                setGraphic(empty || item == null ? null : buildIntelligenceResultCell(item, symbolQuery[0]));
+            }
+        });
+        symbolResults.setOnMouseClicked(ev -> {
+            String it = symbolResults.getSelectionModel().getSelectedItem();
+            if (it == null) return;
+            int kStart = it.indexOf(" [");
+            String loc = kStart > 0 ? it.substring(0, kStart) : it;
+            int c = loc.lastIndexOf(':');
+            if (c > 0) {
+                String file = loc.substring(0, c);
+                int ln = 0;
+                try { ln = Integer.parseInt(loc.substring(c + 1).trim()); } catch (Exception ignored) {}
+                if (ln > 0) openFileInEditorAtLine(file, ln); else openFileInEditor(file);
+            } else {
+                openFileInEditor(loc);
+            }
+        });
+        final Runnable runSymbolSearch = new Runnable() { @Override public void run() {
+            final String q = symbolSearch.getText() == null ? "" : symbolSearch.getText().trim();
+            symbolQuery[0] = q;
+            if (q.isEmpty()) { symbolResults.getItems().clear(); symbolStatus.setText("Digite um termo e clique em Buscar."); return; }
+            symbolStatus.setText("Buscando \"" + q + "\"...");
+            runAsync("Buscando símbolos...", new Task<String>() {
+                @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/search?q=" + urlEnc(q) + "&limit=100", true); }
+            }, result -> {
+                java.util.List<String> symbols = extractJsonStringListItems(result == null ? "" : result.trim());
+                symbolResults.getItems().setAll(symbols);
+                symbolStatus.setText(symbols.isEmpty() ? ("Nenhum símbolo encontrado para: " + q) : (symbols.size() + " resultado(s) para \"" + q + "\". Clique para abrir."));
+            }, err -> { symbolStatus.setText("Falha na busca: " + err.getMessage()); log("[intel] falha na busca de símbolos: " + err.getMessage()); });
+        } };
+        symbolSearchBtn.setOnAction(e -> runSymbolSearch.run());
+        symbolSearch.setOnAction(e -> runSymbolSearch.run());
+        final Timeline[] scanPoll = new Timeline[1];
+        final boolean[] scanInFlight = new boolean[]{false};
+        final int[] scanCycles = new int[]{0};
+        scanBtn.setOnAction(e -> {
+            scanBtn.setDisable(true);
+            symbolStatus.setText("Iniciando análise do projeto...");
+            runAsync("Analisando projeto...", new Task<String>() {
+                @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/scan", "POST", "{\"full\":false}", true); }
+            }, scanRes -> {
+                log("[intelligence] " + (scanRes == null ? "ok" : scanRes.trim()));
+                status("Projeto analisado");
+            }, err -> { scanBtn.setDisable(false); symbolStatus.setText("Falha no scan: " + err.getMessage()); log("[intel] falha no scan: " + err.getMessage()); });
+            if (scanPoll[0] != null) { scanPoll[0].stop(); }
+            scanCycles[0] = 0;
+            scanPoll[0] = new Timeline(new KeyFrame(Duration.millis(1200), ev2 -> {
+                if (scanCycles[0]++ >= 60) { if (scanPoll[0] != null) { scanPoll[0].stop(); scanPoll[0] = null; } scanBtn.setDisable(false); return; }
+                if (scanInFlight[0]) return;
+                scanInFlight[0] = true;
+                runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/status", true); } },
+                    json -> {
+                        scanInFlight[0] = false;
+                        String msg = nz(extractJsonString(json, "message"));
+                        String total = nz(extractJsonString(json, "filesTotal"));
+                        String done = nz(extractJsonString(json, "filesProcessed"));
+                        if (!msg.isEmpty()) symbolStatus.setText("Scan: " + msg + " (" + (done.isEmpty()?"?":done) + "/" + (total.isEmpty()?"?":total) + ")");
+                        boolean running = json != null && json.contains("\"running\":true");
+                        if (!running) { if (scanPoll[0] != null) { scanPoll[0].stop(); scanPoll[0] = null; } scanBtn.setDisable(false); if (!msg.isEmpty()) symbolStatus.setText("Scan concluído: " + msg); }
+                    }, err -> { scanInFlight[0] = false; log("[intel] falha ao consultar status do scan: " + err.getMessage()); });
+            }));
+            scanPoll[0].setCycleCount(Timeline.INDEFINITE);
+            scanPoll[0].play();
+        });
+        VBox symbolTabBox = new VBox(8, symbolTop, symbolStatus, symbolResults);
+        symbolTabBox.setPadding(new Insets(8));
+        VBox.setVgrow(symbolResults, Priority.ALWAYS);
+        Tab tabSymbols = new Tab("Símbolos", symbolTabBox);
+        tabSymbols.setClosable(false);
+
+        // ---- aba Dependencias ----
+        final Button loadDepsBtn = new Button("Carregar"); loadDepsBtn.getStyleClass().add("ghost-btn");
+        final TextArea depsArea = new TextArea();
+        depsArea.setEditable(false); depsArea.setWrapText(false);
+        depsArea.getStyleClass().add("output-area");
+        VBox.setVgrow(depsArea, Priority.ALWAYS);
+        loadDepsBtn.setOnAction(e -> runAsync("Carregando dependências...", new Task<String>() {
+            @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/dependencies", true); }
+        }, result -> depsArea.setText(result == null ? "" : result.trim()), err -> { depsArea.setText("Falha ao carregar dependências: " + err.getMessage()); log("[intel] falha ao carregar dependências: " + err.getMessage()); }));
+        VBox depsTabBox = new VBox(8, loadDepsBtn, depsArea);
+        depsTabBox.setPadding(new Insets(8));
+        Tab tabDeps = new Tab("Dependências", depsTabBox);
+        tabDeps.setClosable(false);
+
+        tablesTabs.getTabs().addAll(tabFiles, tabDictItems, tabSymbols, tabDeps);
+        tablesTabs.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> { if (n == tabDictItems && loadDictTableRef[0] != null) loadDictTableRef[0].run(); });
+        tablesTabs.setMinHeight(260);
+        tablesTabs.setMaxHeight(Double.MAX_VALUE);
+        VBox.setVgrow(tablesTabs, Priority.ALWAYS);
 
         VBox panel = new VBox(12, titles, actions,
-                new Separator(), acoesTitle, dictGrid, dictOpenRow,
-                new Separator(), filesTitle, filesHint, filesScroll,
-                new Separator(), detailsTitle, details);
+                new Separator(), tasksBox,
+                new Separator(), filesTitle, tablesTabs);
+        tasksBox.maxWidthProperty().bind(panel.widthProperty().multiply(0.5));
         panel.getStyleClass().add("side-panel");
         panel.setPadding(new Insets(16));
+        intelligenceRefresh = () -> { renderStatus.run(); loadFilesRef[0].run(); applyDictFilter.run(); };
         renderStatus.run();
         loadFilesRef[0].run();
+        refreshDictProgress.accept("");
+        if (loadDictTableRef[0] != null) loadDictTableRef[0].run();
         return panel;
     }
 
@@ -1392,84 +1753,6 @@ public class NoturnoDesktop extends Application {
         return box;
     }
 
-    private void runProjectIntelligenceScan() {
-        final Timeline poll = new Timeline(new KeyFrame(Duration.seconds(1), ev -> pollScanStatus()));
-        poll.setCycleCount(Timeline.INDEFINITE);
-        poll.play();
-        runAsync("Analisando projeto...", new Task<String>() {
-            @Override protected String call() throws Exception {
-                return httpSend(apiBase() + "/intelligence/scan", "POST", "{\"full\":false}", true);
-            }
-        }, result -> {
-            poll.stop();
-            log("[intelligence] " + (result == null ? "ok" : result.trim()));
-            status("Projeto analisado");
-            pollScanStatus();
-            searchProjectSymbols("");
-        }, err -> {
-            poll.stop();
-            log("[intelligence] " + err.getMessage());
-            status("Falha no scan");
-        });
-    }
-
-    private void cancelProjectScan() {
-        runAsync("Cancelando scan...", new Task<String>() {
-            @Override protected String call() throws Exception {
-                return httpSend(apiBase() + "/intelligence/scan/cancel", "POST", "{}", true);
-            }
-        }, result -> status("Cancelamento solicitado"), err -> log("[intelligence cancel] " + err.getMessage()));
-    }
-
-    private void pollScanStatus() {
-        Task<String> t = new Task<String>() {
-            @Override protected String call() throws Exception {
-                return httpGet(apiBase() + "/intelligence/status", true);
-            }
-        };
-        t.setOnSucceeded(e -> {
-            String json = t.getValue();
-            if (json == null) return;
-            String msg = extractJsonString(json, "message");
-            String total = extractJsonString(json, "filesTotal");
-            String done = extractJsonString(json, "filesProcessed");
-            if (msg != null && intelligenceOutput != null) {
-                String cur = intelligenceOutput.getText();
-                if (cur == null || cur.startsWith("Scan") || cur.startsWith("Projeto") || cur.trim().isEmpty()) {
-                    intelligenceOutput.setText("Scan: " + msg + " (" + (done==null?"?":done) + "/" + (total==null?"?":total) + ")");
-                }
-            }
-        });
-        Thread th = new Thread(t, "scan-status-poll");
-        th.setDaemon(true);
-        th.start();
-    }
-
-    private void searchProjectSymbols(String q) {
-        final String query = q == null ? "" : q.trim();
-        if (query.isEmpty()) {
-            if (intelligenceResultsList != null) intelligenceResultsList.getItems().clear();
-            if (intelligenceOutput != null) intelligenceOutput.setText("Digite um termo para buscar s\u00edmbolos.");
-            return;
-        }
-        final int seq = ++intelligenceSearchSeq;
-        runAsync("Buscando s\u00edmbulos...", new Task<String>() {
-            @Override protected String call() throws Exception {
-                return httpGet(apiBase() + "/intelligence/search?q=" + urlEnc(query) + "&limit=100", true);
-            }
-        }, result -> {
-            if (seq != intelligenceSearchSeq) return;
-            String raw = result == null ? "" : result.trim();
-            List<String> symbols = extractJsonStringListItems(raw);
-            if (intelligenceResultsList != null) intelligenceResultsList.getItems().setAll(symbols);
-            if (symbols.isEmpty()) {
-                if (intelligenceOutput != null) intelligenceOutput.setText("Nenhum s\u00edmbolo encontrado para: " + query);
-                return;
-            }
-            if (intelligenceOutput != null) intelligenceOutput.setText(symbols.size() + " resultado(s) para \"" + query + "\". Clique em um item para abrir.");
-        }, err -> log("[intelligence search] " + err.getMessage()));
-    }
-
     /** Monta a célula de resultado no formato "arquivo:linha [kind] nome", destacando o termo buscado. */
     private Node buildIntelligenceResultCell(String item, String query) {
         TextFlow flow = new TextFlow();
@@ -1509,17 +1792,6 @@ public class NoturnoDesktop extends Application {
         Text after = new Text(name.substring(idx + q.length()));
         after.getStyleClass().add("intel-result-name");
         flow.getChildren().addAll(before, hit, after);
-    }
-
-    private void showDependencies() {
-        runAsync("Carregando depend\u00eancias...", new Task<String>() {
-            @Override protected String call() throws Exception {
-                return httpGet(apiBase() + "/intelligence/dependencies", true);
-            }
-        }, result -> {
-            if (intelligenceOutput != null) intelligenceOutput.setText(result == null ? "" : result.trim());
-            if (intelligenceResultsList != null) intelligenceResultsList.getItems().clear();
-        }, err -> log("[intelligence dependencies] " + err.getMessage()));
     }
 
     private String markdownToSimpleHtml(String md, String title) {

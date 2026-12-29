@@ -37,6 +37,8 @@ public class SymbolDictionaryService {
     private volatile Map<String, Object> lastStatus = newStatus("Nenhuma analise de dicionario executada.");
     private volatile boolean running = false;
     private volatile boolean cancelRequested = false;
+    private final java.util.concurrent.ExecutorService explainExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Map<String, Map<String, Object>> explainJobs = java.util.Collections.synchronizedMap(new LinkedHashMap<String, Map<String, Object>>());
 
     public SymbolDictionaryService(WorkspaceService workspaceService,
                                    ProjectScanner scanner,
@@ -67,50 +69,85 @@ public class SymbolDictionaryService {
     private Map<String, Object> doBuild(boolean explainWithOllama) throws Exception {
         Path root = workspaceService.getWorkspaceRoot();
         if (root == null || !Files.isDirectory(root)) throw new IllegalStateException("Nenhum workspace aberto.");
-        List<ScannedFile> scanned = scanner.scan();
+        List<MirrorSource> scanned = scanMirroredSources(root);
+        if (scanned.isEmpty()) {
+            throw new IllegalStateException("Nenhum arquivo espelhado (.md) encontrado em .noturno/files. Gere o espelho primeiro (Analisar tudo / Gerar espelho).");
+        }
         Map<String, SymbolEntry> existing = loadIndexEntries();
         List<SymbolEntry> entries = new ArrayList<SymbolEntry>();
         List<FileAnalysis> analyses = new ArrayList<FileAnalysis>();
         int processed = 0;
-        for (ScannedFile sf : scanned) {
+        for (MirrorSource sf : scanned) {
             if (cancelRequested) break;
-            FileAnalysis fa = analyzeFile(root, sf);
-            analyses.add(fa);
-            for (CodeSymbol s : fa.symbols) {
-                SymbolEntry e = toEntry(fa, s);
-                SymbolEntry prev = existing.get(e.id);
-                if (prev != null && safe(prev.sourceHash).equals(safe(e.sourceHash)) && notBlank(prev.docPath)) {
-                    e.explanation = prev.explanation; e.docPath = prev.docPath; e.explainedAt = prev.explainedAt; e.model = prev.model;
-                }
-                entries.add(e);
-            }
-            if (fa.imports != null) {
-                for (String imp : fa.imports) {
-                    SymbolEntry e = new SymbolEntry();
-                    e.id = stableId(fa.file, "import", imp, imp, 0, imp);
-                    e.kind = "import"; e.name = imp; e.file = fa.file; e.language = fa.language;
-                    e.signature = "import " + imp; e.sourceHash = fa.hash; e.startLine = 0; e.endLine = 0;
+            try {
+                FileAnalysis fa = analyzeMirrorSource(root, sf);
+                analyses.add(fa);
+                for (CodeSymbol s : fa.symbols) {
+                    SymbolEntry e = toEntry(fa, s);
                     SymbolEntry prev = existing.get(e.id);
                     if (prev != null && safe(prev.sourceHash).equals(safe(e.sourceHash))) {
                         e.explanation = prev.explanation; e.docPath = prev.docPath; e.explainedAt = prev.explainedAt; e.model = prev.model;
+                        e.sourceDocPath = prev.sourceDocPath; e.sourceStatus = prev.sourceStatus; e.explainStatus = prev.explainStatus; e.explainError = prev.explainError; e.explainMdPath = prev.explainMdPath;
                     }
                     entries.add(e);
                 }
+                if (fa.imports != null) {
+                    for (String imp : fa.imports) {
+                        SymbolEntry e = new SymbolEntry();
+                        e.id = stableId(fa.file, "import", imp, imp, 0, imp);
+                        e.kind = "import"; e.name = imp; e.file = fa.file; e.language = fa.language;
+                        e.signature = "import " + imp; e.sourceHash = fa.hash; e.startLine = 0; e.endLine = 0;
+                        SymbolEntry prev = existing.get(e.id);
+                        if (prev != null && safe(prev.sourceHash).equals(safe(e.sourceHash))) {
+                            e.explanation = prev.explanation; e.docPath = prev.docPath; e.explainedAt = prev.explainedAt; e.model = prev.model;
+                            e.sourceDocPath = prev.sourceDocPath; e.sourceStatus = prev.sourceStatus; e.explainStatus = prev.explainStatus; e.explainError = prev.explainError; e.explainMdPath = prev.explainMdPath;
+                        }
+                        entries.add(e);
+                    }
+                }
+            } catch (Throwable ignoredFile) {
+                // arquivo problematico nao derruba o build inteiro
             }
             processed++;
-            if (processed % 10 == 0) updateStatus("Analisando estrutura... (" + processed + "/" + scanned.size() + ")", processed, scanned.size(), entries.size());
+            if (processed % 10 == 0) updateStatus("Analisando estrutura (dos .md espelhados)... (" + processed + "/" + scanned.size() + ")", processed, scanned.size(), entries.size());
         }
-        writeRelationships(root, analyses);
-        if (explainWithOllama) explainEntries(root, entries);
-        writeDictionaryDocs(root, entries);
+        // salva indice cedo (mesmo se docs falharem, a tabela lista os itens)
         writeSymbolIndex(root, entries);
-        writeOverview(root, analyses, entries, explainWithOllama);
+        try { writeDictionaryDocs(root, entries); writeSymbolIndex(root, entries); } catch (Exception ex) { /* segue: indice ja salvo */ }
+        try { writeRelationships(root, analyses); } catch (Exception ex) { /* segue */ }
+        if (explainWithOllama) { try { explainEntries(root, entries); writeSymbolIndex(root, entries); } catch (Exception ex) { /* segue */ } }
+        try { writeOverview(root, analyses, entries, explainWithOllama); } catch (Exception ex) { /* segue */ }
         Map<String, Object> st = newStatus(cancelRequested ? "Analise cancelada." : "Dicionario/overview gerados.");
         st.put("running", Boolean.FALSE); st.put("cancelled", Boolean.valueOf(cancelRequested));
+        st.put("filesScanned", Integer.valueOf(scanned.size()));
         st.put("files", Integer.valueOf(analyses.size())); st.put("symbols", Integer.valueOf(entries.size()));
+        st.put("source", ".noturno/files (espelho fiel)");
+        st.put("workspaceRoot", root.toString());
         st.put("indexPath", symbolIndexFile().toString()); st.put("dictionaryDir", dictionaryDir().toString()); st.put("overviewDir", overviewDir().toString());
         lastStatus = st;
         return new LinkedHashMap<String, Object>(st);
+    }
+
+    public List<Map<String, Object>> listEntries(int limit) {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        List<SymbolEntry> entries = loadIndexEntriesList();
+        int max = limit <= 0 ? entries.size() : Math.min(limit, entries.size());
+        for (int i = 0; i < entries.size() && i < max; i++) {
+            SymbolEntry e = entries.get(i);
+            Map<String, Object> m = new LinkedHashMap<String, Object>();
+            m.put("id", e.id);
+            m.put("name", e.name); m.put("kind", e.kind); m.put("typeKind", e.typeKind);
+            m.put("category", categoryFor(e.kind, e.typeKind));
+            m.put("file", e.file); m.put("startLine", Integer.valueOf(e.startLine)); m.put("endLine", Integer.valueOf(e.endLine));
+            m.put("signature", e.signature); m.put("visibility", e.visibility); m.put("parent", e.parent);
+            m.put("docPath", e.docPath); m.put("sourceDocPath", e.sourceDocPath); m.put("explainMdPath", e.explainMdPath);
+            m.put("sourceStatus", e.sourceStatus == null || e.sourceStatus.isEmpty() ? "PENDENTE" : e.sourceStatus);
+            m.put("explainStatus", e.explainStatus == null || e.explainStatus.isEmpty() ? (notBlank(e.explanation)?"CONCLUIDO":"PENDENTE") : e.explainStatus);
+            m.put("sourceHash", e.sourceHash);
+            m.put("hasExplanation", Boolean.valueOf(notBlank(e.explanation)));
+            out.add(m);
+        }
+        return out;
     }
 
     public Map<String, Object> lookup(String file, String name, int line) {
@@ -137,6 +174,116 @@ public class SymbolDictionaryService {
             out.put("explanation", best.explanation); out.put("docPath", best.docPath); out.put("category", categoryFor(best.kind, best.typeKind));
         } catch (Exception e) { out.put("found", Boolean.FALSE); out.put("error", String.valueOf(e.getMessage())); }
         return out;
+    }
+
+    private static class MirrorSource {
+        final String originPath; // caminho original (relativo ao workspace)
+        final String language;
+        final String mirrorMdPath; // relativo ao workspace
+        final String content; // conteudo original extraido do .md fiel
+        final String hash;
+        MirrorSource(String originPath, String language, String mirrorMdPath, String content, String hash) {
+            this.originPath = originPath; this.language = language; this.mirrorMdPath = mirrorMdPath; this.content = content; this.hash = hash;
+        }
+    }
+
+    private List<MirrorSource> scanMirroredSources(Path root) throws Exception {
+        final List<MirrorSource> out = new ArrayList<MirrorSource>();
+        Path filesDir = root.resolve(".noturno").resolve("files");
+        if (!Files.isDirectory(filesDir)) return out;
+        final List<Path> mdFiles = new ArrayList<Path>();
+        Files.walkFileTree(filesDir, new java.nio.file.SimpleFileVisitor<Path>() {
+            @Override public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
+                if (attrs.isRegularFile()) {
+                    String name = file.getFileName() == null ? "" : file.getFileName().toString().toLowerCase();
+                    if (name.endsWith(".md")) mdFiles.add(file);
+                }
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+            @Override public java.nio.file.FileVisitResult visitFileFailed(Path file, java.io.IOException exc) { return java.nio.file.FileVisitResult.CONTINUE; }
+        });
+        java.util.Collections.sort(mdFiles, new java.util.Comparator<Path>() { public int compare(Path a, Path b) { return a.toString().compareToIgnoreCase(b.toString()); } });
+        for (Path md : mdFiles) {
+            try {
+                String mdText = new String(Files.readAllBytes(md), StandardCharsets.UTF_8);
+                String relMd = root.relativize(md).toString().replace('\\', '/');
+                // origem: remove prefixo .noturno/files/ e sufixo .md
+                String origin = relMd;
+                if (origin.startsWith(".noturno/files/")) origin = origin.substring(".noturno/files/".length());
+                if (origin.toLowerCase().endsWith(".md")) origin = origin.substring(0, origin.length() - 3);
+                String originFromMeta = extractMeta(mdText, "Origem:");
+                if (notBlank(originFromMeta)) origin = originFromMeta.trim().replace('\\', '/');
+                String content = extractOriginalFromMirrorMd(mdText);
+                if (content == null) continue; // nao conseguiu extrair fielmente
+                String language = LanguageDetector.detect(origin);
+                // so analisa linguagens suportadas/uteis (igual scanner)
+                if (language == null || "unknown".equals(language)) {
+                    // tenta pela extensao
+                    language = detectLanguageByExtension(origin);
+                }
+                if (language == null || "unknown".equals(language)) continue;
+                String hash = sha256(content.getBytes(StandardCharsets.UTF_8));
+                out.add(new MirrorSource(origin, language, relMd, content, hash));
+            } catch (Throwable ignored) { /* pula arquivo espelho problematico */ }
+        }
+        return out;
+    }
+
+    private static String extractMeta(String md, String key) {
+        if (md == null) return null;
+        String marker = "- " + key;
+        int i = md.indexOf(marker);
+        if (i < 0) return null;
+        int start = i + marker.length();
+        int end = md.indexOf('\n', start);
+        if (end < 0) end = md.length();
+        return md.substring(start, end).trim();
+    }
+
+    private static String extractOriginalFromMirrorMd(String md) {
+        if (md == null) return null;
+        int section = md.indexOf("## Conte");
+        int searchFrom = section >= 0 ? section : 0;
+        int open = md.indexOf("```", searchFrom);
+        if (open < 0) open = md.indexOf("```");
+        if (open < 0) return null;
+        int openLineEnd = md.indexOf('\n', open);
+        if (openLineEnd < 0) return null;
+        int bt = 0; while (open + bt < md.length() && md.charAt(open + bt) == '`') bt++;
+        String fence = md.substring(open, open + bt);
+        String closeMarker = "\n" + fence;
+        int closePos = md.lastIndexOf(closeMarker);
+        if (closePos < 0 || closePos <= openLineEnd) return null;
+        return md.substring(openLineEnd + 1, closePos + 1);
+    }
+
+    private static String detectLanguageByExtension(String path) {
+        String ext = "";
+        int dot = path.lastIndexOf('.');
+        if (dot >= 0) ext = path.substring(dot + 1).toLowerCase();
+        if ("java".equals(ext)) return "java";
+        if ("js".equals(ext) || "jsx".equals(ext)) return "javascript";
+        if ("ts".equals(ext) || "tsx".equals(ext)) return "typescript";
+        if ("py".equals(ext)) return "python";
+        if ("html".equals(ext) || "htm".equals(ext)) return "html";
+        if ("css".equals(ext)) return "css";
+        if ("xml".equals(ext)) return "xml";
+        if ("json".equals(ext)) return "json";
+        if ("yml".equals(ext) || "yaml".equals(ext)) return "yaml";
+        if ("md".equals(ext)) return "markdown";
+        if ("sql".equals(ext)) return "sql";
+        if ("properties".equals(ext)) return "properties";
+        if ("sh".equals(ext) || "bat".equals(ext) || "ps1".equals(ext) || "cmd".equals(ext)) return "shell";
+        if ("txt".equals(ext)) return "text";
+        return "unknown";
+    }
+
+    private FileAnalysis analyzeMirrorSource(Path root, MirrorSource sf) throws Exception {
+        String content = sf.content == null ? "" : sf.content;
+        String hash = sf.hash == null ? sha256(content.getBytes(StandardCharsets.UTF_8)) : sf.hash;
+        FileAnalysis fa = "java".equals(sf.language) ? javaAnalyzer.analyze(sf.originPath, content, hash) : textAnalyzer.analyze(sf.originPath, sf.language, content, hash);
+        fa.sizeBytes = content.getBytes(StandardCharsets.UTF_8).length;
+        return fa;
     }
 
     private FileAnalysis analyzeFile(Path root, ScannedFile sf) throws Exception {
@@ -167,17 +314,97 @@ public class SymbolDictionaryService {
         for (SymbolEntry e : entries) {
             if (cancelRequested) break;
             done++;
-            if (notBlank(e.explanation) && notBlank(e.docPath)) continue;
+            if (notBlank(e.explanation) && "CONCLUIDO".equals(e.explainStatus) && notBlank(e.explainMdPath)) continue;
             updateStatus("Gerando explicacoes (" + done + "/" + total + ")...", done, total, entries.size());
-            try {
-                String answer = ollamaService.chatPlain(
-                        "Voce e um assistente tecnico do Noturno. Explique codigo com precisao em portugues (pt-BR), em Markdown. "
-                        + "Nao invente comportamento. Quando algo nao puder ser confirmado, marque como 'Nao identificado' ou 'Inferencia'. "
-                        + "Nao use agentes nem ferramentas; responda apenas com o texto solicitado.",
-                        buildExplanationPrompt(root, e));
-                if (answer != null && !answer.trim().isEmpty()) { e.explanation = answer.trim(); e.explainedAt = now(); e.model = "ollama"; }
-            } catch (Exception ex) { e.explanation = "(Explicacao automatica indisponivel: " + safe(ex.getMessage()) + ")"; }
+            explainOneEntry(root, e);
         }
+        saveIndexEntries(entries);
+    }
+
+    private void explainOneEntry(Path root, SymbolEntry e) {
+        try {
+            e.explainStatus = "EXECUTANDO"; e.explainError = "";
+            String answer = ollamaService.chatPlain(
+                    "Voce e um assistente tecnico do Noturno. Explique codigo com precisao em portugues (pt-BR), em Markdown. "
+                    + "Nao invente comportamento. Quando algo nao puder ser confirmado, marque como 'Nao identificado' ou 'Inferencia'. "
+                    + "Nao use agentes nem ferramentas; responda apenas com o texto solicitado.",
+                    buildExplanationPrompt(root, e));
+            if (answer == null || answer.trim().isEmpty()) answer = "(sem resposta)";
+            e.explanation = answer.trim(); e.explainedAt = now(); e.model = "ollama";
+            e.explainStatus = "CONCLUIDO";
+            Path dict = dictionaryDir();
+            String cat = categoryFor(e.kind, e.typeKind);
+            Path expDoc = dict.resolve("explanation").resolve(cat).resolve(safeFileName(e.id) + ".explicacao.md");
+            Files.createDirectories(expDoc.getParent());
+            Files.write(expDoc, buildExplanationMarkdown(e).getBytes(StandardCharsets.UTF_8));
+            e.explainMdPath = relPath(root, expDoc);
+            // atualiza doc consolidado
+            Path catDoc = dict.resolve(cat).resolve(safeFileName(e.id) + ".md");
+            Files.createDirectories(catDoc.getParent());
+            Files.write(catDoc, buildSymbolMarkdown(e).getBytes(StandardCharsets.UTF_8));
+            e.docPath = relPath(root, catDoc);
+        } catch (Exception ex) {
+            e.explainStatus = "ERRO";
+            e.explainError = safe(ex.getMessage());
+        }
+    }
+
+    public Map<String, Object> getExplainStatus(String id) {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("id", id);
+        Map<String, Object> job = explainJobs.get(id);
+        if (job != null) return new LinkedHashMap<String, Object>(job);
+        for (SymbolEntry e : loadIndexEntriesList()) {
+            if (id != null && id.equals(e.id)) {
+                out.put("status", e.explainStatus == null || e.explainStatus.isEmpty() ? (notBlank(e.explanation)?"CONCLUIDO":"PENDENTE") : e.explainStatus);
+                out.put("explainMdPath", e.explainMdPath);
+                out.put("error", e.explainError);
+                out.put("name", e.name);
+                return out;
+            }
+        }
+        out.put("status", "PENDENTE");
+        return out;
+    }
+
+    public Map<String, Object> explainSymbolAsync(final String id) throws Exception {
+        final Path root = workspaceService.getWorkspaceRoot();
+        if (root == null || !Files.isDirectory(root)) throw new IllegalStateException("Nenhum workspace aberto.");
+        if (id == null || id.trim().isEmpty()) throw new IllegalArgumentException("id obrigatorio");
+        Map<String, Object> runningJob = explainJobs.get(id);
+        if (runningJob != null && "EXECUTANDO".equals(String.valueOf(runningJob.get("status")))) return new LinkedHashMap<String, Object>(runningJob);
+        final Map<String, Object> job = new LinkedHashMap<String, Object>();
+        job.put("id", id); job.put("status", "EXECUTANDO"); job.put("message", "Gerando explicacao...");
+        explainJobs.put(id, job);
+        explainExecutor.submit(new Runnable() { public void run() {
+            try {
+                List<SymbolEntry> entries = loadIndexEntriesList();
+                SymbolEntry target = null;
+                for (SymbolEntry e : entries) { if (id.equals(e.id)) { target = e; break; } }
+                if (target == null) throw new IllegalStateException("Item nao encontrado: " + id);
+                target.explainStatus = "EXECUTANDO"; target.explainError = "";
+                saveIndexEntries(entries);
+                explainOneEntry(root, target);
+                saveIndexEntries(entries);
+                job.put("status", target.explainStatus);
+                job.put("name", target.name);
+                job.put("explainMdPath", target.explainMdPath);
+                job.put("error", target.explainError);
+                job.put("message", "CONCLUIDO".equals(target.explainStatus) ? "Explicacao gerada." : "Falha ao gerar explicacao.");
+            } catch (Exception e) {
+                job.put("status", "ERRO"); job.put("error", safe(e.getMessage())); job.put("message", "Falha ao gerar explicacao.");
+            }
+        }});
+        Map<String, Object> out = new LinkedHashMap<String, Object>(); out.put("id", id); out.put("status", "EXECUTANDO"); out.put("message", "Explicacao iniciada em segundo plano."); return out;
+    }
+
+    private synchronized void saveIndexEntries(List<SymbolEntry> entries) {
+        try {
+            Path dict = dictionaryDir(); Files.createDirectories(dict);
+            Map<String, Object> payload = new LinkedHashMap<String, Object>();
+            payload.put("generatedAt", now()); payload.put("count", Integer.valueOf(entries.size())); payload.put("entries", entries);
+            Files.write(dict.resolve("symbol-index.json"), mapper.writeValueAsBytes(payload));
+        } catch (Exception ignored) {}
     }
 
     private String buildExplanationPrompt(Path root, SymbolEntry e) {
@@ -219,7 +446,7 @@ public class SymbolDictionaryService {
 
     private void writeDictionaryDocs(Path root, List<SymbolEntry> entries) throws Exception {
         Path dict = dictionaryDir(); Files.createDirectories(dict);
-        for (String cat : Arrays.asList("classes","interfaces","methods","variables","imports","annotations","components","dependencies","files")) Files.createDirectories(dict.resolve(cat));
+        for (String cat : Arrays.asList("classes","interfaces","methods","variables","imports","annotations","components","dependencies","files","source","explanation")) Files.createDirectories(dict.resolve(cat));
         Map<String, List<SymbolEntry>> byFile = new LinkedHashMap<String, List<SymbolEntry>>();
         for (SymbolEntry e : entries) { List<SymbolEntry> list = byFile.get(e.file); if (list == null) { list = new ArrayList<SymbolEntry>(); byFile.put(e.file, list); } list.add(e); }
         for (Map.Entry<String, List<SymbolEntry>> g : byFile.entrySet()) {
@@ -230,18 +457,75 @@ public class SymbolDictionaryService {
             sb.append("# Dicionario: ").append(rel).append("\n\n");
             sb.append("- Arquivo: `").append(rel).append("`\n- Gerado em: `").append(now()).append("`\n- Elementos: ").append(g.getValue().size()).append("\n\n");
             for (SymbolEntry e : g.getValue()) {
-                String cat = categoryFor(e.kind, e.typeKind);
-                Path catDoc = dict.resolve(cat).resolve(safeFileName(e.id) + ".md");
-                Files.createDirectories(catDoc.getParent());
-                Files.write(catDoc, buildSymbolMarkdown(e).getBytes(StandardCharsets.UTF_8));
-                e.docPath = relPath(root, catDoc);
-                sb.append("## ").append(e.name).append("\n\n");
-                sb.append("- Tipo: ").append(cat).append("\n- Assinatura: `").append(safe(e.signature)).append("`\n- Linhas: ").append(e.startLine).append("-").append(e.endLine).append("\n");
-                sb.append("- Documentacao: [").append(cat).append("/").append(safeFileName(e.id)).append(".md](").append("../").append(cat).append("/").append(safeFileName(e.id)).append(".md)\n\n");
-                sb.append(notBlank(e.explanation) ? e.explanation : "_Nao explicado pelo Ollama (execucao estrutural/deterministica)._").append("\n\n---\n\n");
+                try {
+                    String cat = categoryFor(e.kind, e.typeKind);
+                    Path sourceDoc = dict.resolve("source").resolve(cat).resolve(safeFileName(e.id) + ".source.md");
+                    Files.createDirectories(sourceDoc.getParent());
+                    Files.write(sourceDoc, buildSourceMarkdown(root, e).getBytes(StandardCharsets.UTF_8));
+                    e.sourceDocPath = relPath(root, sourceDoc);
+                    e.sourceStatus = "VALIDADO";
+                    Path catDoc = dict.resolve(cat).resolve(safeFileName(e.id) + ".md");
+                    Files.createDirectories(catDoc.getParent());
+                    Files.write(catDoc, buildSymbolMarkdown(e).getBytes(StandardCharsets.UTF_8));
+                    e.docPath = relPath(root, catDoc);
+                    if (notBlank(e.explanation)) {
+                        Path expDoc = dict.resolve("explanation").resolve(cat).resolve(safeFileName(e.id) + ".explicacao.md");
+                        Files.createDirectories(expDoc.getParent());
+                        Files.write(expDoc, buildExplanationMarkdown(e).getBytes(StandardCharsets.UTF_8));
+                        e.explainMdPath = relPath(root, expDoc);
+                        e.explainStatus = "CONCLUIDO";
+                    } else if (e.explainStatus == null || e.explainStatus.isEmpty()) {
+                        e.explainStatus = "PENDENTE";
+                    }
+                    sb.append("## ").append(e.name).append("\n\n");
+                    sb.append("- Tipo: ").append(cat).append("\n- Assinatura: `").append(safe(e.signature)).append("`\n- Linhas: ").append(e.startLine).append("-").append(e.endLine).append("\n");
+                    sb.append("- Copia fiel: [source](").append("../source/").append(cat).append("/").append(safeFileName(e.id)).append(".source.md)\n");
+                    if (notBlank(e.explainMdPath)) sb.append("- Explicacao: [explicacao](").append("../explanation/").append(cat).append("/").append(safeFileName(e.id)).append(".explicacao.md)\n");
+                    sb.append("- Documentacao: [").append(cat).append("/").append(safeFileName(e.id)).append(".md](").append("../").append(cat).append("/").append(safeFileName(e.id)).append(".md)\n");
+                    sb.append("- Status: copia=").append(safe(e.sourceStatus)).append(" | explicacao=").append(safe(e.explainStatus)).append("\n\n");
+                    sb.append(notBlank(e.explanation) ? e.explanation : "_Nao explicado pelo Ollama (pendente)._").append("\n\n---\n\n");
+                } catch (Exception ignoredEntry) {
+                    e.sourceStatus = "ERRO";
+                }
             }
             Files.write(out, sb.toString().getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    private String buildSourceMarkdown(Path root, SymbolEntry e) {
+        String code = extractCode(root, e.file, e.startLine, e.endLine);
+        StringBuilder sb = new StringBuilder();
+        sb.append("# Copia fiel: ").append(e.name).append("\n\n");
+        sb.append("- ID: ").append(safe(e.id)).append("\n");
+        sb.append("- Categoria: ").append(categoryFor(e.kind, e.typeKind)).append("\n");
+        sb.append("- Nome: ").append(safe(e.name)).append("\n");
+        sb.append("- Arquivo origem: `").append(safe(e.file)).append("`\n");
+        sb.append("- Linhas: ").append(e.startLine).append("-").append(e.endLine).append("\n");
+        sb.append("- Assinatura: `").append(safe(e.signature)).append("`\n");
+        sb.append("- Hash do arquivo origem: `").append(safe(e.sourceHash)).append("`\n");
+        sb.append("- Hash do trecho: `").append(shortHash(code)).append("`\n");
+        sb.append("- Gerado em: `").append(now()).append("`\n");
+        sb.append("\n---\n\n## Conteudo original (trecho)\n\n```text\n");
+        sb.append(code == null ? "" : code);
+        if (code != null && !code.endsWith("\n")) sb.append("\n");
+        sb.append("```\n");
+        return sb.toString();
+    }
+
+    private String buildExplanationMarkdown(SymbolEntry e) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("# Explicacao: ").append(e.name).append("\n\n");
+        sb.append("- ID: ").append(safe(e.id)).append("\n");
+        sb.append("- Arquivo: `").append(safe(e.file)).append("`\n");
+        sb.append("- Linhas: ").append(e.startLine).append("-").append(e.endLine).append("\n");
+        sb.append("- Gerado em: `").append(now()).append("`\n");
+        sb.append("- Modelo: Ollama (chatPlain)\n");
+        sb.append("- Hash da origem: `").append(safe(e.sourceHash)).append("`\n");
+        if (notBlank(e.sourceDocPath)) sb.append("- Copia fiel: `").append(safe(e.sourceDocPath)).append("`\n");
+        sb.append("\n---\n\n");
+        sb.append(notBlank(e.explanation) ? e.explanation : "(sem explicacao)");
+        sb.append("\n");
+        return sb.toString();
     }
 
     private String buildSymbolMarkdown(SymbolEntry e) {
@@ -261,12 +545,16 @@ public class SymbolDictionaryService {
         if (e.annotations != null && !e.annotations.isEmpty()) sb.append("- Anotacoes: ").append(join(e.annotations)).append("\n");
         if (e.modifiers != null && !e.modifiers.isEmpty()) sb.append("- Modificadores: ").append(join(e.modifiers)).append("\n");
         sb.append("- Hash da origem: `").append(safe(e.sourceHash)).append("`\n");
+        sb.append("- Status copia fiel: ").append((e.sourceStatus==null||e.sourceStatus.isEmpty()?"PENDENTE":e.sourceStatus)).append("\n");
+        sb.append("- Status explicacao: ").append(safe(e.explainStatus==null||e.explainStatus.isEmpty()?"PENDENTE":e.explainStatus)).append("\n");
         if (notBlank(e.explainedAt)) sb.append("- Explicado em: `").append(e.explainedAt).append("`\n");
-        sb.append("\n## Explicacao\n\n").append(notBlank(e.explanation) ? e.explanation : "_Pendente. Execute a geracao com explicacao via Ollama._").append("\n");
+        sb.append("\n## Explicacao\n\n").append(notBlank(e.explanation) ? e.explanation : "_Pendente. Execute a explicacao (Ollama)._").append("\n");
         sb.append("\n## Rastreabilidade\n\n");
         sb.append("- Codigo original: `").append(safe(e.file)).append("` (linhas ").append(e.startLine).append("-").append(e.endLine).append(")\n");
-        sb.append("- Espelho fiel: `.noturno/files/").append(safe(e.file)).append(".md`\n");
-        sb.append("- Explicacao de arquivo: `.noturno/explanations/").append(safe(e.file)).append(".explicacao.md`\n");
+        if (notBlank(e.sourceDocPath)) sb.append("- Copia fiel (item): `").append(safe(e.sourceDocPath)).append("`\n");
+        if (notBlank(e.explainMdPath)) sb.append("- Explicacao (item): `").append(safe(e.explainMdPath)).append("`\n");
+        sb.append("- Espelho fiel do arquivo: `.noturno/files/").append(safe(e.file)).append(".md`\n");
+        sb.append("- Explicacao do arquivo: `.noturno/explanations/").append(safe(e.file)).append(".explicacao.md`\n");
         return sb.toString();
     }
 
@@ -403,6 +691,8 @@ public class SymbolDictionaryService {
         public String visibility; public boolean isStatic; public boolean isAbstract;
         public int startLine; public int endLine; public String sourceHash;
         public String explanation; public String docPath; public String explainedAt; public String model;
+        public String sourceDocPath; public String sourceStatus; public String sourceHashSlice;
+        public String explainStatus; public String explainError; public String explainMdPath;
         public List<String> references = new ArrayList<String>();
     }
 }

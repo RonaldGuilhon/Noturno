@@ -209,4 +209,26 @@ public class IntelligenceController {
             @RequestParam(value = "line", required = false, defaultValue = "0") int line) {
         return ResponseEntity.ok(dictionaryService.lookup(file, name, line));
     }
+
+    @GetMapping("/dictionary/entries")
+    public ResponseEntity<List<Map<String, Object>>> dictionaryEntries(
+            @RequestParam(value = "limit", required = false, defaultValue = "0") int limit) {
+        return ResponseEntity.ok(dictionaryService.listEntries(limit));
+    }
+
+    @PostMapping("/dictionary/explain")
+    public ResponseEntity<Map<String, Object>> dictionaryExplain(@RequestBody Map<String, String> body) throws Exception {
+        String id = body == null ? null : body.get("id");
+        if (id == null || id.trim().isEmpty()) {
+            Map<String, Object> err = new HashMap<String, Object>();
+            err.put("error", "id e obrigatorio");
+            return ResponseEntity.badRequest().body(err);
+        }
+        return ResponseEntity.ok(dictionaryService.explainSymbolAsync(id));
+    }
+
+    @GetMapping("/dictionary/explain/status")
+    public ResponseEntity<Map<String, Object>> dictionaryExplainStatus(@RequestParam("id") String id) {
+        return ResponseEntity.ok(dictionaryService.getExplainStatus(id));
+    }
 }

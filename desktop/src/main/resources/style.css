@@ -942,6 +942,16 @@
 .scroll-bar .increment-button, .scroll-bar .decrement-button { -fx-padding: 0; -fx-background-color: transparent; }
 .scroll-bar .increment-arrow, .scroll-bar .decrement-arrow { -fx-padding: 0; -fx-shape: ""; }
 
+/* Barra de rolagem visivel nas tabelas do Analisador de Projetos */
+.env-scroll .scroll-bar:vertical { -fx-pref-width: 12; -fx-background-color: transparent; -fx-padding: 2; }
+.env-scroll .scroll-bar:horizontal { -fx-pref-height: 10; -fx-background-color: transparent; }
+.env-scroll .scroll-bar .thumb { -fx-background-color: -c-line-hi; -fx-background-radius: 999; }
+.env-scroll .scroll-bar .thumb:hover { -fx-background-color: #5a6272; }
+.env-scroll .scroll-bar .increment-button,
+.env-scroll .scroll-bar .decrement-button { -fx-padding: 0; -fx-background-color: transparent; }
+.env-scroll .scroll-bar .increment-arrow,
+.env-scroll .scroll-bar .decrement-arrow { -fx-padding: 0; -fx-shape: ""; }
+
 .tooltip {
     -fx-background-color: #232833;
     -fx-text-fill: #f0f2f5;
@@ -995,6 +1005,25 @@
 .intel-result-kind { -fx-fill: -c-accent; -fx-font-size: 10px; -fx-font-weight: 800; }
 .intel-result-name { -fx-fill: #e7e9ee; -fx-font-size: 12px; }
 .intel-result-hit { -fx-fill: -c-accent-hi; -fx-font-size: 12px; -fx-font-weight: 800; }
+
+/* ---- Analisador de Projetos: secao de tarefas e rolagem ---- */
+.intel-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+.intel-scroll .viewport { -fx-background-color: transparent; }
+.intel-scroll > .corner { -fx-background-color: transparent; }
+.intel-tasks {
+    -fx-spacing: 8;
+}
+.intel-task-row {
+    -fx-background-color: -c-surface;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+    -fx-padding: 7 10 7 10;
+}
+.intel-task-row:hover { -fx-border-color: -c-line-hi; }
 
 /* ---- Knowledge Base (NCI) ---- */
 .kb-root { -fx-background-color: -c-bg; }
