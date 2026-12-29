@@ -444,16 +444,25 @@ public class NoturnoDesktop extends Application {
     }
 
     /** Barra de título padrão dos modais (sem barra nativa do Windows). */
+    /** Barra de titulo padrao dos modais (sem barra nativa do Windows). */
     private HBox buildModalTitleBar(final Stage modal, String title, Node... rightNodes) {
         Label t = new Label(title == null ? "" : title);
         t.getStyleClass().add("panel-title");
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
+        final Button minimize = windowBtn("M5 18h14v2H5z", "Minimizar");
+        minimize.getStyleClass().add("win-min");
+        minimize.setOnAction(e -> { if (modal != null) modal.setIconified(true); });
+        final Button maximize = windowBtn("M7 7h10v10H7V7zm-2 12h10v-2H7V9H5v10z", "Maximizar");
+        maximize.getStyleClass().add("win-max");
+        maximize.setOnAction(e -> {
+            if (modal == null) return;
+            modal.setMaximized(!modal.isMaximized());
+            maximize.setTooltip(new Tooltip(modal.isMaximized() ? "Restaurar" : "Maximizar"));
+        });
         Button close = windowBtn("M6.4 5L5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12 19 6.4 17.6 5 12 10.6z", "Fechar");
         close.getStyleClass().add("win-close");
-        close.setOnAction(e -> {
-            if (modal != null) modal.hide();
-        });
+        close.setOnAction(e -> { if (modal != null) modal.hide(); });
         HBox bar = new HBox(10);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("modal-titlebar");
@@ -464,8 +473,16 @@ public class NoturnoDesktop extends Application {
                 if (n != null) bar.getChildren().add(n);
             }
         }
-        bar.getChildren().add(close);
-        if (modal != null) installModalDragHandlers(modal, bar);
+        bar.getChildren().addAll(minimize, maximize, close);
+        if (modal != null) {
+            installModalDragHandlers(modal, bar);
+            bar.setOnMouseClicked(e -> {
+                if (e.getClickCount() == 2 && !isWindowDragBlocked(e.getTarget())) {
+                    modal.setMaximized(!modal.isMaximized());
+                    maximize.setTooltip(new Tooltip(modal.isMaximized() ? "Restaurar" : "Maximizar"));
+                }
+            });
+        }
         return bar;
     }
 
@@ -1054,10 +1071,276 @@ public class NoturnoDesktop extends Application {
         HBox actions = new HBox(8, runBtn, cancelBtn, refreshBtn, openIndexBtn);
         actions.setAlignment(Pos.CENTER_LEFT);
 
-        Label detailsTitle = new Label("Índice (visualização)");
+        // ---- acoes com barra de progresso individual ----
+        final ProgressBar dictProgress = new ProgressBar(0);
+        dictProgress.setMaxWidth(Double.MAX_VALUE); dictProgress.getStyleClass().add("jdk-progress");
+        final Label dictLbl = new Label("Aguardando"); dictLbl.getStyleClass().add("muted");
+        final Button dictBtn = new Button("Gerar dicionario"); dictBtn.getStyleClass().add("ghost-btn");
+        final Button dictStop = new Button("Parar"); dictStop.getStyleClass().add("ghost-btn"); dictStop.setDisable(true);
+
+        final ProgressBar dictExpProgress = new ProgressBar(0);
+        dictExpProgress.setMaxWidth(Double.MAX_VALUE); dictExpProgress.getStyleClass().add("jdk-progress");
+        final Label dictExpLbl = new Label("Aguardando"); dictExpLbl.getStyleClass().add("muted");
+        final Button dictExplainBtn = new Button("Dicionario + explicacoes (Ollama)"); dictExplainBtn.getStyleClass().add("ghost-btn");
+        final Button dictExpStop = new Button("Parar"); dictExpStop.getStyleClass().add("ghost-btn"); dictExpStop.setDisable(true);
+
+        final ProgressBar overviewProgress = new ProgressBar(0);
+        overviewProgress.setMaxWidth(Double.MAX_VALUE); overviewProgress.getStyleClass().add("jdk-progress");
+        final Label overviewLbl = new Label("Aguardando"); overviewLbl.getStyleClass().add("muted");
+        final Button overviewBtn = new Button("Gerar overview"); overviewBtn.getStyleClass().add("ghost-btn");
+        final Button overviewStop = new Button("Parar"); overviewStop.getStyleClass().add("ghost-btn"); overviewStop.setDisable(true);
+
+        final Button openSymbolIndexBtn = new Button("Abrir SYMBOL_INDEX"); openSymbolIndexBtn.getStyleClass().add("ghost-btn");
+        final Button openOverviewBtn = new Button("Abrir PROJECT_OVERVIEW"); openOverviewBtn.getStyleClass().add("ghost-btn");
+
+        final Timeline[] dictPoll = new Timeline[1];
+        final String[] dictActive = new String[]{""}; // dict | dictExplain | overview
+
+        final Runnable stopDictPoll = new Runnable() { @Override public void run() {
+            if (dictPoll[0] != null) { dictPoll[0].stop(); dictPoll[0] = null; }
+            dictBtn.setDisable(false); dictExplainBtn.setDisable(false); overviewBtn.setDisable(false);
+            dictStop.setDisable(true); dictExpStop.setDisable(true); overviewStop.setDisable(true);
+            dictActive[0] = "";
+        } };
+
+        final java.util.function.Consumer<String> refreshDictProgress = (mode) -> {
+            try {
+                String root = currentWorkspaceRoot == null ? "" : currentWorkspaceRoot;
+                if (root.isEmpty()) return;
+                java.io.File sym = new java.io.File(root, ".noturno/documentation/dictionary/SYMBOL_INDEX.md");
+                java.io.File ov = new java.io.File(root, ".noturno/documentation/overview/PROJECT_OVERVIEW.md");
+                if (sym.exists()) { dictProgress.setProgress(1); if (!"dict".equals(mode)) dictLbl.setText("100% (ja gerado)"); }
+                if (sym.exists()) { dictExpProgress.setProgress(1); if (!"dictExplain".equals(mode)) dictExpLbl.setText("100% (dicionario ja gerado; explicacoes podem faltar)"); }
+                if (ov.exists()) { overviewProgress.setProgress(1); if (!"overview".equals(mode)) overviewLbl.setText("100% (ja gerado)"); }
+            } catch (Exception ignored) {}
+        };
+        refreshDictProgress.accept("");
+
+        final Runnable startDictPoll = new Runnable() { @Override public void run() {
+            if (dictPoll[0] != null) { dictPoll[0].stop(); }
+            dictPoll[0] = new Timeline(new KeyFrame(Duration.millis(1200), evp -> {
+                runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/dictionary/status", true); } },
+                    sj -> {
+                        String msg = nz(extractJsonString(sj, "message"));
+                        String running = nz(extractJsonString(sj, "running"));
+                        String processed = nz(extractJsonString(sj, "processed"));
+                        String total = nz(extractJsonString(sj, "total"));
+                        String symbols = nz(extractJsonString(sj, "symbols"));
+                        double prog = -1;
+                        try { int t = Integer.parseInt(total.isEmpty()?"0":total); int pDone = Integer.parseInt(processed.isEmpty()?"0":processed); if (t > 0) prog = ((double)pDone/(double)t); } catch (Exception ignored) {}
+                        String pct = prog >= 0 ? ((int)Math.round(prog*100)) + "% ("+processed+"/"+total+")" : "em andamento";
+                        String txt = (msg.isEmpty()?"Executando...":msg) + " | " + pct + (symbols.isEmpty()?"":" | simbolos=" + symbols);
+                        if ("dict".equals(dictActive[0])) { dictProgress.setProgress(prog < 0 ? -1 : prog); dictLbl.setText(txt); }
+                        else if ("dictExplain".equals(dictActive[0])) { dictExpProgress.setProgress(prog < 0 ? -1 : prog); dictExpLbl.setText(txt); }
+                        else if ("overview".equals(dictActive[0])) { overviewProgress.setProgress(prog < 0 ? -1 : prog); overviewLbl.setText(txt); }
+                        if ("false".equalsIgnoreCase(running)) { /* fim detectado pelo callback principal */ }
+                    }, err -> {});
+            }));
+            dictPoll[0].setCycleCount(Timeline.INDEFINITE);
+            dictPoll[0].play();
+        } };
+
+        openSymbolIndexBtn.setOnAction(e -> {
+            String pth = currentWorkspaceRoot == null ? ".noturno/documentation/dictionary/SYMBOL_INDEX.md" : new java.io.File(currentWorkspaceRoot, ".noturno/documentation/dictionary/SYMBOL_INDEX.md").getAbsolutePath();
+            final String fp = pth;
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(fp)), java.nio.charset.StandardCharsets.UTF_8); } },
+                content -> { details.setText(content); statusLbl.setText("SYMBOL_INDEX.md carregado."); },
+                err -> showError("Dicionario", "Nao foi possivel abrir SYMBOL_INDEX.md: " + err.getMessage()));
+        });
+        openOverviewBtn.setOnAction(e -> {
+            String pth = currentWorkspaceRoot == null ? ".noturno/documentation/overview/PROJECT_OVERVIEW.md" : new java.io.File(currentWorkspaceRoot, ".noturno/documentation/overview/PROJECT_OVERVIEW.md").getAbsolutePath();
+            final String fp = pth;
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(fp)), java.nio.charset.StandardCharsets.UTF_8); } },
+                content -> { details.setText(content); statusLbl.setText("PROJECT_OVERVIEW.md carregado."); },
+                err -> showError("Overview", "Nao foi possivel abrir PROJECT_OVERVIEW.md: " + err.getMessage()));
+        });
+
+        final Runnable doDictCancel = new Runnable() { @Override public void run() {
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/cancel", "POST", "{}", true); } },
+                r -> { if ("dict".equals(dictActive[0])) dictLbl.setText(dictLbl.getText() + " (cancelando...)"); if ("dictExplain".equals(dictActive[0])) dictExpLbl.setText(dictExpLbl.getText() + " (cancelando...)"); if ("overview".equals(dictActive[0])) overviewLbl.setText(overviewLbl.getText() + " (cancelando...)"); },
+                err -> { /* tenta mesmo assim */ });
+        } };
+        dictStop.setOnAction(e -> { dictStop.setDisable(true); doDictCancel.run(); });
+        dictExpStop.setOnAction(e -> { dictExpStop.setDisable(true); doDictCancel.run(); });
+        overviewStop.setOnAction(e -> { overviewStop.setDisable(true); doDictCancel.run(); });
+
+        dictBtn.setOnAction(e -> {
+            dictActive[0] = "dict"; dictBtn.setDisable(true); dictExplainBtn.setDisable(true); overviewBtn.setDisable(true); dictStop.setDisable(false);
+            dictProgress.setProgress(-1); dictLbl.setText("0% - iniciando..."); status("Gerando dicionario..."); startDictPoll.run();
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/build", "POST", "{\"explain\":false}", true); } },
+                json -> { stopDictPoll.run(); dictProgress.setProgress(1); dictLbl.setText("100% - " + nz(extractJsonString(json, "message")) + " | simbolos=" + nz(extractJsonString(json, "symbols")) + " | arquivos=" + nz(extractJsonString(json, "files"))); status("Dicionario gerado."); refreshDictProgress.accept(""); },
+                err -> { stopDictPoll.run(); dictLbl.setText("Erro: " + err.getMessage()); dictProgress.setProgress(0); showError("Dicionario", err.getMessage()); refreshDictProgress.accept(""); });
+        });
+        dictExplainBtn.setOnAction(e -> {
+            dictActive[0] = "dictExplain"; dictBtn.setDisable(true); dictExplainBtn.setDisable(true); overviewBtn.setDisable(true); dictExpStop.setDisable(false);
+            dictExpProgress.setProgress(-1); dictExpLbl.setText("0% - iniciando (com explicacoes Ollama)..."); status("Gerando dicionario com explicacoes..."); startDictPoll.run();
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/build", "POST", "{\"explain\":true}", true); } },
+                json -> { stopDictPoll.run(); dictExpProgress.setProgress(1); dictExpLbl.setText("100% - " + nz(extractJsonString(json, "message")) + " | simbolos=" + nz(extractJsonString(json, "symbols")) + " | arquivos=" + nz(extractJsonString(json, "files"))); status("Dicionario com explicacoes gerado."); refreshDictProgress.accept(""); },
+                err -> { stopDictPoll.run(); dictExpLbl.setText("Erro: " + err.getMessage()); dictExpProgress.setProgress(0); showError("Dicionario", err.getMessage()); refreshDictProgress.accept(""); });
+        });
+        overviewBtn.setOnAction(e -> {
+            dictActive[0] = "overview"; dictBtn.setDisable(true); dictExplainBtn.setDisable(true); overviewBtn.setDisable(true); overviewStop.setDisable(false);
+            overviewProgress.setProgress(-1); overviewLbl.setText("0% - iniciando geracao..."); status("Gerando overview..."); startDictPoll.run();
+            runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpSend(apiBase() + "/intelligence/dictionary/build", "POST", "{\"explain\":false}", true); } },
+                json -> { stopDictPoll.run(); overviewProgress.setProgress(1); overviewLbl.setText("100% - " + nz(extractJsonString(json, "message")) + " | simbolos=" + nz(extractJsonString(json, "symbols"))); status("Overview gerado."); refreshDictProgress.accept(""); },
+                err -> { stopDictPoll.run(); overviewLbl.setText("Erro: " + err.getMessage()); overviewProgress.setProgress(0); showError("Overview", err.getMessage()); refreshDictProgress.accept(""); });
+        });
+
+        GridPane dictGrid = new GridPane();
+        dictGrid.setHgap(8); dictGrid.setVgap(8); dictGrid.setMaxWidth(Double.MAX_VALUE);
+        ColumnConstraints dc0 = new ColumnConstraints(); dc0.setMinWidth(260); dc0.setPrefWidth(320);
+        ColumnConstraints dc1 = new ColumnConstraints(); dc1.setHgrow(Priority.ALWAYS); dc1.setMinWidth(180);
+        ColumnConstraints dc2 = new ColumnConstraints(); dc2.setMinWidth(260); dc2.setPrefWidth(360);
+        ColumnConstraints dc3 = new ColumnConstraints(); dc3.setMinWidth(70);
+        dictGrid.getColumnConstraints().addAll(dc0, dc1, dc2, dc3);
+        dictProgress.setMaxWidth(Double.MAX_VALUE); dictExpProgress.setMaxWidth(Double.MAX_VALUE); overviewProgress.setMaxWidth(Double.MAX_VALUE);
+        GridPane.setHgrow(dictProgress, Priority.ALWAYS); GridPane.setHgrow(dictExpProgress, Priority.ALWAYS); GridPane.setHgrow(overviewProgress, Priority.ALWAYS);
+        dictLbl.setMaxWidth(Double.MAX_VALUE); dictExpLbl.setMaxWidth(Double.MAX_VALUE); overviewLbl.setMaxWidth(Double.MAX_VALUE);
+        dictGrid.addRow(0, dictBtn, dictProgress, dictLbl, dictStop);
+        dictGrid.addRow(1, dictExplainBtn, dictExpProgress, dictExpLbl, dictExpStop);
+        dictGrid.addRow(2, overviewBtn, overviewProgress, overviewLbl, overviewStop);
+        HBox dictOpenRow = new HBox(8, openSymbolIndexBtn, openOverviewBtn);
+        dictOpenRow.setAlignment(Pos.CENTER_LEFT);
+
+        final Button explainAllBtn = new Button("Analisar tudo");
+        explainAllBtn.getStyleClass().add("primary-cta");
+        final Button stopExplainAllBtn = new Button("Parar");
+        stopExplainAllBtn.getStyleClass().add("ghost-btn");
+        stopExplainAllBtn.setDisable(true);
+        final ProgressBar explainAllProgress = new ProgressBar(0);
+        explainAllProgress.setMaxWidth(Double.MAX_VALUE);
+        explainAllProgress.getStyleClass().add("jdk-progress");
+        final Label explainAllLbl = new Label("Explicacao em lote: 0% (0/0)");
+        explainAllLbl.getStyleClass().add("muted");
+        explainAllLbl.setWrapText(true);
+        explainAllProgress.setMaxWidth(Double.MAX_VALUE);
+        GridPane.setHgrow(explainAllProgress, Priority.ALWAYS);
+        explainAllLbl.setMaxWidth(Double.MAX_VALUE);
+        dictGrid.addRow(3, explainAllBtn, explainAllProgress, explainAllLbl, stopExplainAllBtn);
+        // progresso inicial (considera o que ja foi explicado)
+        runAsync(null, new Task<String>() { @Override protected String call() throws Exception { return httpGet(apiBase() + "/intelligence/mirror/files", true); } },
+            json -> {
+                java.util.List<String> items = extractJsonObjects(json, "files");
+                int total=0, done=0; for (String it: items) { String pth=nz(extractJsonString(it,"path")); if (pth.isEmpty()) continue; total++; if ("CONCLUIDO".equalsIgnoreCase(nz(extractJsonString(it,"explainStatus")))) done++; }
+                final int t=total, d=done; double prog = t<=0?0:((double)d/(double)t);
+                explainAllProgress.setProgress(prog);
+                explainAllLbl.setText("Explicacao em lote: " + (int)Math.round(prog*100) + "% ("+d+"/"+t+")" + (t>0 && d>=t ? " - concluido" : ""));
+            }, err -> {});
+        final boolean[] explainAllStop = new boolean[]{false};
+        final boolean[] explainAllRunning = new boolean[]{false};
+
+        explainAllBtn.setOnAction(ev -> {
+            if (explainAllRunning[0]) return;
+            explainAllStop[0] = false;
+            explainAllRunning[0] = true;
+            explainAllBtn.setDisable(true);
+            stopExplainAllBtn.setDisable(false);
+            explainAllProgress.setProgress(0);
+            explainAllLbl.setText("Explicacao em lote: preparando...");
+            Task<Void> batch = new Task<Void>() {
+                @Override protected Void call() throws Exception {
+                    String json = httpGet(apiBase() + "/intelligence/mirror/files", true);
+                    java.util.List<String> items = extractJsonObjects(json, "files");
+                    java.util.List<String> paths = new java.util.ArrayList<String>();
+                    int alreadyDone = 0;
+                    int totalAll = 0;
+                    for (String item : items) {
+                        String p = nz(extractJsonString(item, "path"));
+                        String st = nz(extractJsonString(item, "explainStatus"));
+                        if (p.isEmpty()) continue;
+                        totalAll++;
+                        if ("CONCLUIDO".equalsIgnoreCase(st)) alreadyDone++;
+                        else paths.add(p);
+                    }
+                    final int totalAllF = totalAll;
+                    final int alreadyDoneF = alreadyDone;
+                    if (totalAll == 0) {
+                        Platform.runLater(() -> { explainAllProgress.setProgress(1); explainAllLbl.setText("Explicacao em lote: 100% (0/0)"); });
+                    } else {
+                        final int pct0 = (int) Math.round((alreadyDoneF * 100.0) / Math.max(1, totalAllF));
+                        Platform.runLater(() -> {
+                            explainAllProgress.setProgress(totalAllF <= 0 ? 1 : ((double) alreadyDoneF / (double) totalAllF));
+                            explainAllLbl.setText("Explicacao em lote: " + pct0 + "% (" + alreadyDoneF + "/" + totalAllF + ")" + (paths.isEmpty() ? " - tudo ja explicado" : " - iniciando"));
+                        });
+                    }
+                    int done = 0;
+                    for (int i = 0; i < paths.size(); i++) {
+                        if (explainAllStop[0]) break;
+                        final String path = paths.get(i);
+                        final int idx = i + 1;
+                        final int pendingTotal = paths.size();
+                        final int doneBefore = alreadyDoneF + done;
+                        Platform.runLater(() -> {
+                            int pct = (int) Math.round((doneBefore * 100.0) / Math.max(1, totalAllF));
+                            explainAllLbl.setText("Explicacao em lote: " + pct + "% (" + doneBefore + "/" + totalAllF + ") - analisando " + path);
+                            explainAllProgress.setProgress(totalAllF <= 0 ? 1 : ((double) doneBefore / (double) totalAllF));
+                            loadFilesRef[0].run();
+                        });
+                        String body = "{\"path\":\"" + path.replace("\\", "\\\\").replace("\"", "\\\"") + "\"}";
+                        httpSend(apiBase() + "/intelligence/mirror/explain", "POST", body, true);
+                        Platform.runLater(() -> loadFilesRef[0].run());
+                        // poll until done/error/stop
+                        boolean finished = false;
+                        String lastStatus = "EXECUTANDO";
+                        for (int tries = 0; tries < 600 && !finished && !explainAllStop[0]; tries++) {
+                            Thread.sleep(1500);
+                            String sj = httpGet(apiBase() + "/intelligence/mirror/explain/status?path=" + java.net.URLEncoder.encode(path, "UTF-8"), true);
+                            String sst = nz(extractJsonString(sj, "status"));
+                            if (sst != null && !sst.isEmpty()) lastStatus = sst;
+                            if ("CONCLUIDO".equalsIgnoreCase(sst) || "ERRO".equalsIgnoreCase(sst)) finished = true;
+                            Platform.runLater(() -> loadFilesRef[0].run());
+                        }
+                        done++;
+                        final int doneNow = alreadyDoneF + done;
+                        final String finalStatus = lastStatus;
+                        Platform.runLater(() -> {
+                            double p = totalAllF <= 0 ? 1 : ((double) doneNow / (double) totalAllF);
+                            explainAllProgress.setProgress(p);
+                            explainAllLbl.setText("Explicacao em lote: " + (int) Math.round(p * 100) + "% (" + doneNow + "/" + totalAllF + ")" + (explainAllStop[0] ? " (parado)" : "") + " - ultimo: " + finalStatus);
+                            loadFilesRef[0].run();
+                        });
+                    }
+                    final int doneFinal = alreadyDoneF + done;
+                    final boolean stopped = explainAllStop[0];
+                    Platform.runLater(() -> {
+                        explainAllRunning[0] = false;
+                        explainAllBtn.setDisable(false);
+                        stopExplainAllBtn.setDisable(true);
+                        double p = totalAllF <= 0 ? 1 : ((double) doneFinal / (double) totalAllF);
+                        explainAllProgress.setProgress(p);
+                        explainAllLbl.setText("Explicacao em lote: " + (int) Math.round(p * 100) + "% (" + doneFinal + "/" + totalAllF + ")" + (stopped ? " - interrompido" : " - concluido"));
+                        loadFilesRef[0].run();
+                    });
+                    return null;
+                }
+            };
+            batch.setOnFailed(e2 -> {
+                explainAllRunning[0] = false;
+                explainAllBtn.setDisable(false);
+                stopExplainAllBtn.setDisable(true);
+                Throwable ex = batch.getException();
+                explainAllLbl.setText("Explicacao em lote: erro - " + (ex == null ? "falha" : ex.getMessage()));
+                showError("Analisador de Projetos", ex == null ? "Falha ao analisar arquivos." : ex.getMessage());
+            });
+            Thread th = new Thread(batch, "mirror-explain-all");
+            th.setDaemon(true);
+            th.start();
+        });
+
+        stopExplainAllBtn.setOnAction(ev -> {
+            explainAllStop[0] = true;
+            stopExplainAllBtn.setDisable(true);
+            explainAllLbl.setText(explainAllLbl.getText() + " (parando...)");
+        });
+
+        Label detailsTitle = new Label("Indice (visualizacao)");
         detailsTitle.getStyleClass().add("section-label");
 
-        VBox panel = new VBox(12, titles, actions, progress, statusLbl, grid,
+        Label acoesTitle = new Label("Acoes");
+        acoesTitle.getStyleClass().add("section-label");
+
+        VBox panel = new VBox(12, titles, actions,
+                new Separator(), acoesTitle, dictGrid, dictOpenRow,
                 new Separator(), filesTitle, filesHint, filesScroll,
                 new Separator(), detailsTitle, details);
         panel.getStyleClass().add("side-panel");
@@ -1434,7 +1717,7 @@ public class NoturnoDesktop extends Application {
         final String widgetPath = widget.path;
         final String hoverLang = docLangForPath(widgetPath);
         final String ctx = docProjectContext();
-        final String cacheKey = hoverLang + "|" + ctx + "|" + key;
+        final String cacheKey = hoverLang + "|" + ctx + "|" + key + "|" + String.valueOf(widgetPath).replace('\\','/');
         if (hoverInsightCache.containsKey(cacheKey)) {
             final String cached = hoverInsightCache.get(cacheKey);
             Platform.runLater(() -> {
@@ -1444,10 +1727,9 @@ public class NoturnoDesktop extends Application {
         }
         Task<String> t = new Task<String>() {
             @Override protected String call() throws Exception {
-                // O tooltip é estritamente didático: só documentação da linguagem.
-                // Nada mais de "No projeto", nem consulta ao índice de símbolos.
+                String[] proj = dictionaryHoverSection(key, widgetPath);
                 String[] doc = docHoverSection(key, widgetPath);
-                return buildHoverHtml(key, hoverLang, doc[0], doc[1]);
+                return buildHoverHtml(key, hoverLang, doc[0], doc[1], proj[0], proj[1], proj[2], proj[3]);
             }
         };
         t.setOnSucceeded(e -> {
@@ -1468,27 +1750,41 @@ public class NoturnoDesktop extends Application {
      * documenta\u00e7\u00e3o dispon\u00edvel, renderizada em Markdown (tabelas, exemplos, listas e c\u00f3digo).
      */
     private static String buildHoverHtml(String key, String lang, String termo, String docsHtml) {
+        return buildHoverHtml(key, lang, termo, docsHtml, "", "", "", "");
+    }
+
+    private static String buildHoverHtml(String key, String lang, String termo, String docsHtml,
+                                         String projTitle, String projMeta, String projBody, String projDocPath) {
         boolean hasDocs = docsHtml != null && !docsHtml.isEmpty();
-        // O t\u00edtulo mostra apenas o termo realmente documentado: em super.getEM aparece
-        // "super", nunca o nome qualificado inteiro.
+        boolean hasProj = projBody != null && !projBody.isEmpty();
         String titulo = (termo == null || termo.isEmpty()) ? key : termo;
+        if (!hasDocs && projTitle != null && !projTitle.isEmpty()) titulo = projTitle;
         StringBuilder sb = new StringBuilder();
         sb.append("<div class='hv-top'><span class='hv-symbol'>").append(htmlEscape(titulo)).append("</span>");
         if (hasDocs && lang != null && !lang.isEmpty()) {
-            // Espa\u00e7o real: sem ele o texto copiado sai como "classJAVA".
             sb.append("&nbsp;<span class='hv-pill'>").append(htmlEscape(lang)).append("</span>");
         }
-        sb.append("</div>");
-        if (!hasDocs) {
-            sb.append("<div class='hv-empty'>Sem documenta\u00e7\u00e3o dispon\u00edvel para esta palavra.</div>");
-            return sb.toString();
+        if (hasProj) {
+            sb.append("&nbsp;<span class='hv-pill'>projeto</span>");
         }
-        int chunks = countSubstring(docsHtml, "class='hv-card'");
-        String label = "Documenta\u00e7\u00e3o"
-                + (chunks == 0 ? "" : " \u00b7 " + chunks + (chunks == 1 ? " trecho" : " trechos"));
-        sb.append("<div class='hv-sec'>").append(htmlEscape(label)).append("</div>");
-        sb.append("<div class='hv-docs'>").append(docsHtml).append("</div>");
-        // O hint fica uma \u00fanica vez na barra de a\u00e7\u00f5es (montada no editor.js).
+        sb.append("</div>");
+        if (hasProj) {
+            sb.append("<div class='hv-sec'>Dicionario do projeto</div>");
+            sb.append("<div class='hv-docs'><div class='hv-card'>");
+            if (projMeta != null && !projMeta.isEmpty()) sb.append("<div class='hv-doc-meta'>").append(htmlEscape(projMeta)).append("</div>");
+            sb.append("<div class='hv-doc-body'>").append(projBody).append("</div>");
+            if (projDocPath != null && !projDocPath.isEmpty()) sb.append("<div class='hv-doc-meta'>Doc: ").append(htmlEscape(projDocPath)).append("</div>");
+            sb.append("</div></div>");
+        }
+        if (hasDocs) {
+            int chunks = countSubstring(docsHtml, "class='hv-card'");
+            String label = "Documenta\u00e7\u00e3o" + (chunks == 0 ? "" : " \u00b7 " + chunks + (chunks == 1 ? " trecho" : " trechos"));
+            sb.append("<div class='hv-sec'>").append(htmlEscape(label)).append("</div>");
+            sb.append("<div class='hv-docs'>").append(docsHtml).append("</div>");
+        }
+        if (!hasDocs && !hasProj) {
+            sb.append("<div class='hv-empty'>Sem documenta\u00e7\u00e3o dispon\u00edvel para esta palavra.</div>");
+        }
         return sb.toString();
     }
 
@@ -1506,6 +1802,60 @@ public class NoturnoDesktop extends Application {
      * Se\u00e7\u00e3o HTML com TODA a documenta\u00e7\u00e3o dispon\u00edvel sobre a palavra sob o cursor.
      * O Markdown \u00e9 renderizado de verdade: tabelas, exemplos, listas, c\u00f3digo e cita\u00e7\u00f5es.
      */
+    /**
+     * Consulta o dicionario de simbolos do projeto (.noturno/documentation/dictionary).
+     * Retorna [titulo, meta, bodyHtml, docPath] ou vazios.
+     */
+    private String[] dictionaryHoverSection(final String key, final String path) {
+        try {
+            String file = path == null ? "" : path.replace('\\', '/');
+            String root = currentWorkspaceRoot == null ? "" : currentWorkspaceRoot.replace('\\', '/');
+            if (!root.isEmpty() && file.startsWith(root)) {
+                file = file.substring(root.length());
+                if (file.startsWith("/")) file = file.substring(1);
+            }
+            String url = apiBase() + "/intelligence/dictionary/lookup?name=" + urlEnc(key) + "&file=" + urlEnc(file) + "&line=0";
+            String json = httpGet(url, true);
+            if (json == null || json.trim().isEmpty()) return new String[]{"","","",""};
+            if (!"true".equals(String.valueOf(extractJsonBooleanObj(json, "found")))) return new String[]{"","","",""};
+            String name = extractJsonString(json, "name");
+            String kind = extractJsonString(json, "kind");
+            String typeKind = extractJsonString(json, "typeKind");
+            String sig = extractJsonString(json, "signature");
+            String f = extractJsonString(json, "file");
+            String sLine = extractJsonString(json, "startLine");
+            String eLine = extractJsonString(json, "endLine");
+            String parent = extractJsonString(json, "parent");
+            String vis = extractJsonString(json, "visibility");
+            String ret = extractJsonString(json, "returnType");
+            String explanation = extractJsonString(json, "explanation");
+            String docPath = extractJsonString(json, "docPath");
+            StringBuilder meta = new StringBuilder();
+            if (kind != null && !kind.isEmpty()) meta.append(kind);
+            if (typeKind != null && !typeKind.isEmpty()) meta.append(meta.length()>0?" / ":"").append(typeKind);
+            if (vis != null && !vis.isEmpty()) meta.append(meta.length()>0?" . ":"").append(vis);
+            if (f != null && !f.isEmpty()) meta.append(meta.length()>0?" . ":"").append(f);
+            if (sLine != null && !sLine.isEmpty() && !"0".equals(sLine)) meta.append(":").append(sLine).append("-").append(eLine == null ? sLine : eLine);
+            if (parent != null && !parent.isEmpty()) meta.append(meta.length()>0?" . pai: ":"pai: ").append(parent);
+            if (ret != null && !ret.isEmpty()) meta.append(meta.length()>0?" . retorno: ":"retorno: ").append(ret);
+            StringBuilder body = new StringBuilder();
+            if (sig != null && !sig.isEmpty()) body.append("**Assinatura:** `").append(sig).append("`\n\n");
+            if (explanation != null && !explanation.trim().isEmpty()) body.append(explanation.trim());
+            else body.append("_Elemento identificado no codigo. Explicacao ainda nao gerada pelo Ollama._");
+            return new String[]{name == null ? key : name, meta.toString(), markdownToHtmlFragment(body.toString()), docPath == null ? "" : docPath};
+        } catch (Exception ignored) {
+            return new String[]{"","","",""};
+        }
+    }
+
+    private static Boolean extractJsonBooleanObj(String json, String key) {
+        if (json == null) return Boolean.FALSE;
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile("\"" + java.util.regex.Pattern.quote(key) + "\"\\s*:\\s*(true|false)");
+        java.util.regex.Matcher m = p.matcher(json);
+        if (m.find()) return Boolean.valueOf(m.group(1));
+        return Boolean.FALSE;
+    }
+
     private String[] docHoverSection(final String key, final String path) {
         String lang = docLangForPath(path);
         List<String> fallback = null;

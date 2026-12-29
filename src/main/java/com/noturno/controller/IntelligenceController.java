@@ -5,6 +5,7 @@ import com.noturno.intelligence.InsightService;
 import com.noturno.intelligence.KnowledgeBaseService;
 import com.noturno.intelligence.ProjectIntelligenceService;
 import com.noturno.intelligence.ProjectMirrorService;
+import com.noturno.intelligence.SymbolDictionaryService;
 import com.noturno.intelligence.model.CodeSymbol;
 import com.noturno.intelligence.model.ProjectIndex;
 import org.springframework.http.ResponseEntity;
@@ -28,17 +29,20 @@ public class IntelligenceController {
     private final InsightService insightService;
     private final AskProjectService askProjectService;
     private final ProjectMirrorService mirrorService;
+    private final SymbolDictionaryService dictionaryService;
 
     public IntelligenceController(ProjectIntelligenceService intelligenceService,
                                   KnowledgeBaseService knowledgeBaseService,
                                   InsightService insightService,
                                   AskProjectService askProjectService,
-                                  ProjectMirrorService mirrorService) {
+                                  ProjectMirrorService mirrorService,
+                                  SymbolDictionaryService dictionaryService) {
         this.intelligenceService = intelligenceService;
         this.knowledgeBaseService = knowledgeBaseService;
         this.insightService = insightService;
         this.askProjectService = askProjectService;
         this.mirrorService = mirrorService;
+        this.dictionaryService = dictionaryService;
     }
 
     @PostMapping("/scan")
@@ -177,5 +181,32 @@ public class IntelligenceController {
     @GetMapping("/mirror/explain/status")
     public ResponseEntity<Map<String, Object>> mirrorExplainStatus(@RequestParam("path") String path) {
         return ResponseEntity.ok(mirrorService.getExplainStatus(path));
+    }
+
+    // ---------------------- ETAPAS 3-6: Dicionario / Overview ----------------------
+
+    @PostMapping("/dictionary/build")
+    public ResponseEntity<Map<String, Object>> dictionaryBuild(@RequestBody(required = false) Map<String, Object> body) throws Exception {
+        boolean explain = body != null && Boolean.TRUE.equals(body.get("explain"));
+        return ResponseEntity.ok(dictionaryService.buildDictionary(explain));
+    }
+
+    @GetMapping("/dictionary/status")
+    public ResponseEntity<Map<String, Object>> dictionaryStatus() {
+        return ResponseEntity.ok(dictionaryService.status());
+    }
+
+    @PostMapping("/dictionary/cancel")
+    public ResponseEntity<Map<String, Object>> dictionaryCancel() {
+        dictionaryService.requestCancel();
+        return ResponseEntity.ok(dictionaryService.status());
+    }
+
+    @GetMapping("/dictionary/lookup")
+    public ResponseEntity<Map<String, Object>> dictionaryLookup(
+            @RequestParam(value = "name", required = false, defaultValue = "") String name,
+            @RequestParam(value = "file", required = false, defaultValue = "") String file,
+            @RequestParam(value = "line", required = false, defaultValue = "0") int line) {
+        return ResponseEntity.ok(dictionaryService.lookup(file, name, line));
     }
 }

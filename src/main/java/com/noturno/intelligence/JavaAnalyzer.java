@@ -4,6 +4,8 @@ import com.github.javaparser.Range;
 import com.github.javaparser.StaticJavaParser;
 import com.github.javaparser.ast.CompilationUnit;
 import com.github.javaparser.ast.ImportDeclaration;
+import com.github.javaparser.ast.Modifier;
+import com.github.javaparser.ast.NodeList;
 import com.github.javaparser.ast.body.AnnotationDeclaration;
 import com.github.javaparser.ast.body.BodyDeclaration;
 import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
@@ -14,6 +16,7 @@ import com.github.javaparser.ast.body.MethodDeclaration;
 import com.github.javaparser.ast.body.Parameter;
 import com.github.javaparser.ast.body.TypeDeclaration;
 import com.github.javaparser.ast.body.VariableDeclarator;
+import com.github.javaparser.ast.expr.AnnotationExpr;
 import com.github.javaparser.ast.expr.MethodCallExpr;
 import com.github.javaparser.ast.type.ClassOrInterfaceType;
 import com.noturno.intelligence.model.CodeSymbol;
@@ -23,8 +26,8 @@ import org.springframework.stereotype.Component;
 import java.util.Optional;
 
 /**
- * Análise estática de Java com JavaParser: tipos, métodos, construtores, campos,
- * imports, herança/implementações e chamadas de método com linhas reais.
+ * Analise estatica de Java com JavaParser: tipos, metodos, construtores, campos,
+ * imports, heranca/implementacoes e chamadas de metodo com linhas reais.
  */
 @Component
 public class JavaAnalyzer {
@@ -54,7 +57,7 @@ public class JavaAnalyzer {
                 calls++;
             }
         } catch (Throwable t) {
-            // arquivo inválido ou recurso do parser não suportado: registra e segue
+            // arquivo invalido ou recurso do parser nao suportado: registra e segue
             fa.error = t.getClass().getSimpleName() + ": " + String.valueOf(t.getMessage());
         }
         return fa;
@@ -74,6 +77,8 @@ public class JavaAnalyzer {
         typeSym.typeKind = typeKind;
         typeSym.signature = typeKind + " " + td.getNameAsString();
         applyRange(typeSym, td.getRange());
+        applyModifiers(typeSym, td.getModifiers());
+        applyAnnotations(typeSym, td.getAnnotations());
 
         if (td instanceof ClassOrInterfaceDeclaration) {
             ClassOrInterfaceDeclaration cid = (ClassOrInterfaceDeclaration) td;
@@ -108,6 +113,8 @@ public class JavaAnalyzer {
                 sig.append(")");
                 s.signature = sig.toString();
                 applyRange(s, md.getRange());
+                applyModifiers(s, md.getModifiers());
+                applyAnnotations(s, md.getAnnotations());
                 fa.symbols.add(s);
             } else if (member instanceof ConstructorDeclaration) {
                 ConstructorDeclaration cd = (ConstructorDeclaration) member;
@@ -124,6 +131,8 @@ public class JavaAnalyzer {
                 sig.append(")");
                 s.signature = sig.toString();
                 applyRange(s, cd.getRange());
+                applyModifiers(s, cd.getModifiers());
+                applyAnnotations(s, cd.getAnnotations());
                 fa.symbols.add(s);
             } else if (member instanceof FieldDeclaration) {
                 FieldDeclaration fd = (FieldDeclaration) member;
@@ -133,9 +142,32 @@ public class JavaAnalyzer {
                     s.returnType = v.getTypeAsString();
                     s.signature = v.getTypeAsString() + " " + v.getNameAsString();
                     applyRange(s, v.getRange());
+                    applyModifiers(s, fd.getModifiers());
+                    applyAnnotations(s, fd.getAnnotations());
                     fa.symbols.add(s);
                 }
             }
+        }
+    }
+
+    private static void applyModifiers(CodeSymbol s, NodeList<Modifier> modifiers) {
+        if (modifiers == null) return;
+        for (Modifier m : modifiers) {
+            String kw = m.getKeyword().asString();
+            if (kw == null) continue;
+            s.modifiers.add(kw);
+            if ("public".equals(kw) || "protected".equals(kw) || "private".equals(kw)) s.visibility = kw;
+            if ("static".equals(kw)) s.isStatic = true;
+            if ("abstract".equals(kw)) s.isAbstract = true;
+        }
+        if (s.visibility == null) s.visibility = "package";
+    }
+
+    private static void applyAnnotations(CodeSymbol s, NodeList<AnnotationExpr> annotations) {
+        if (annotations == null) return;
+        for (AnnotationExpr a : annotations) {
+            String n = a.getNameAsString();
+            if (n != null && !n.isEmpty()) s.annotations.add("@" + n);
         }
     }
 
