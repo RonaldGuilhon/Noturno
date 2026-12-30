@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -94,6 +95,16 @@ public class ChangeProposalService {
 
     public List<ChangeProposal> pending() {
         return repository.findByStatusOrderByCreatedAtDesc(PENDING);
+    }
+
+    public List<ChangeProposal> listRecent() {
+        return repository.findTop50ByOrderByCreatedAtDesc();
+    }
+
+    public List<Map<String, Object>> listRecentSummaries() {
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (ChangeProposal p : listRecent()) out.add(summary(p));
+        return out;
     }
 
     public ChangeProposal get(String proposalId) {

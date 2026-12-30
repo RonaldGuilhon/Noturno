@@ -1,5 +1,6 @@
 package com.noturno.controller;
 
+import com.noturno.ai.tools.ToolApprovalService;
 import com.noturno.model.ChangeProposal;
 import com.noturno.service.ChangeProposalService;
 import com.noturno.service.FileDiffService;
@@ -19,9 +20,34 @@ import java.util.Map;
 public class ChangeController {
 
     private final ChangeProposalService service;
+    private final ToolApprovalService approvalService;
 
-    public ChangeController(ChangeProposalService service) {
+    public ChangeController(ChangeProposalService service, ToolApprovalService approvalService) {
         this.service = service;
+        this.approvalService = approvalService;
+    }
+
+    @GetMapping
+    public ResponseEntity<List<Map<String, Object>>> recent() {
+        return ResponseEntity.ok(service.listRecentSummaries());
+    }
+
+    @GetMapping("/config")
+    public ResponseEntity<Map<String, Object>> config() {
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("requireApproval", approvalService.isRequireApproval());
+        return ResponseEntity.ok(out);
+    }
+
+    @PostMapping("/config")
+    public ResponseEntity<Map<String, Object>> updateConfig(@RequestBody Map<String, Object> body) {
+        boolean value = body != null && Boolean.TRUE.equals(body.get("requireApproval"));
+        // allow string "true" too
+        if (body != null && body.get("requireApproval") instanceof String) {
+            value = Boolean.parseBoolean(String.valueOf(body.get("requireApproval")));
+        }
+        approvalService.setRequireApproval(value);
+        return config();
     }
 
     @GetMapping("/pending")

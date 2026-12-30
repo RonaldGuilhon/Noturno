@@ -12,4 +12,6 @@ public interface ChangeProposalRepository extends JpaRepository<ChangeProposal, 
     List<ChangeProposal> findByStatusOrderByCreatedAtDesc(String status);
 
     List<ChangeProposal> findByStatusInOrderByCreatedAtDesc(List<String> statuses);
+
+    List<ChangeProposal> findTop50ByOrderByCreatedAtDesc();
 }

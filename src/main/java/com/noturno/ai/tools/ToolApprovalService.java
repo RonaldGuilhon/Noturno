@@ -25,6 +25,14 @@ public class ToolApprovalService {
         return requireApproval && tool != null && tool.requiresApproval();
     }
 
+    public boolean isRequireApproval() {
+        return requireApproval;
+    }
+
+    public void setRequireApproval(boolean requireApproval) {
+        this.requireApproval = requireApproval;
+    }
+
     /** Cria a proposta e avisa a IDE; o arquivo NAO e alterado neste momento. */
     public String propose(String path, String newContent, String source, ToolContext context) {
         ChangeProposal proposal = proposalService.propose(path, newContent, source);

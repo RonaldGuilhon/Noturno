@@ -9,7 +9,11 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.LocalDateTime;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -106,5 +110,24 @@ class ChangeProposalServiceTest {
         assertEquals(1, service.pending().size());
         assertEquals(2, ((Number) service.summary(p).get("additions")).intValue());
         assertEquals(1, ((Number) service.summary(p).get("deletions")).intValue());
+    }
+
+    @Test
+    void shouldListRecentSummariesOrderedAndLimitedByRepo() {
+        ChangeProposal p = new ChangeProposal();
+        p.setProposalId("p1");
+        p.setPath("src/A.java");
+        p.setOperation("WRITE");
+        p.setOldContent("old");
+        p.setNewContent("new");
+        p.setStatus("PENDING");
+        p.setCreatedAt(LocalDateTime.of(2026, 12, 30, 10, 0));
+        when(repository.findTop50ByOrderByCreatedAtDesc()).thenReturn(Arrays.asList(p));
+
+        List<Map<String, Object>> out = service.listRecentSummaries();
+        assertEquals(1, out.size());
+        assertEquals("p1", out.get(0).get("proposalId"));
+        assertEquals("PENDING", out.get(0).get("status"));
+        assertEquals("WRITE", out.get(0).get("operation"));
     }
 }
