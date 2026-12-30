@@ -94,6 +94,18 @@ class WorkspaceSearchServiceTest {
         assertEquals("inside.txt", String.valueOf(insideHits.get(0).get("path")).replace('\\', '/'));
     }
 
+    @Test
+    void listFilesFiltersByQuery() throws Exception {
+        Files.write(temp.resolve("Main.java"), "x".getBytes(StandardCharsets.UTF_8));
+        Files.write(temp.resolve("Readme.md"), "x".getBytes(StandardCharsets.UTF_8));
+        WorkspaceService ws = mock(WorkspaceService.class);
+        when(ws.getWorkspaceRoot()).thenReturn(temp);
+        WorkspaceSearchService svc = new WorkspaceSearchService(ws);
+        List<Map<String, Object>> files = svc.listFiles("main", 50);
+        assertEquals(1, files.size());
+        assertEquals("Main.java", files.get(0).get("path"));
+    }
+
     private static boolean tryCreateLink(Path link, Path target) {
         // Primeiro tenta junction no Windows (não exige admin).
         try {

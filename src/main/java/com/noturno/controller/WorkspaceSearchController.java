@@ -34,4 +34,14 @@ public class WorkspaceSearchController {
         body.put("truncated", Boolean.valueOf(response.isTruncated()));
         return ResponseEntity.ok(body);
     }
+
+    @GetMapping("/files")
+    public ResponseEntity<Map<String, Object>> files(
+            @RequestParam(value = "q", required = false, defaultValue = "") String query,
+            @RequestParam(value = "max", required = false, defaultValue = "200") int maxResults) {
+
+        Map<String, Object> body = new HashMap<String, Object>();
+        body.put("files", workspaceSearchService.listFiles(query, maxResults));
+        return ResponseEntity.ok(body);
+    }
 }

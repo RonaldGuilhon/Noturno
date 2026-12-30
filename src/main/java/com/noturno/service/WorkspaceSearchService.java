@@ -164,6 +164,88 @@ public class WorkspaceSearchService {
         return new SearchResponse(results, truncated[0]);
     }
 
+    public List<Map<String, Object>> listFiles(String query, int maxResults) {
+        final List<Map<String, Object>> results = new ArrayList<Map<String, Object>>();
+        final int limit = normalizeMaxResults(maxResults);
+        final String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+
+        final Path root = workspaceService.getWorkspaceRoot();
+        if (root == null || !Files.isDirectory(root)) {
+            return results;
+        }
+        final Path normalizedRoot = root.toAbsolutePath().normalize();
+        final Path realRoot = realPathOrNull(normalizedRoot);
+        if (realRoot == null) {
+            return results;
+        }
+
+        try {
+            Files.walkFileTree(normalizedRoot, new SimpleFileVisitor<Path>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (results.size() >= limit) return FileVisitResult.TERMINATE;
+                    if (dir.equals(normalizedRoot)) return FileVisitResult.CONTINUE;
+                    if (Files.isSymbolicLink(dir)) return FileVisitResult.SKIP_SUBTREE;
+                    if (!isUnderRoot(dir, normalizedRoot, realRoot)) return FileVisitResult.SKIP_SUBTREE;
+                    Path relDir;
+                    try {
+                        relDir = normalizedRoot.relativize(dir.toAbsolutePath().normalize());
+                    } catch (Exception e) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    if (relDir.isAbsolute() || relDir.toString().startsWith("..")) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    if (WorkspaceService.isIgnoredRelativePath(relDir)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (results.size() >= limit) return FileVisitResult.TERMINATE;
+                    if (!attrs.isRegularFile()) return FileVisitResult.CONTINUE;
+                    if (Files.isSymbolicLink(file)) return FileVisitResult.CONTINUE;
+                    if (!isUnderRoot(file, normalizedRoot, realRoot)) return FileVisitResult.CONTINUE;
+
+                    Path rel;
+                    try {
+                        rel = normalizedRoot.relativize(file.toAbsolutePath().normalize());
+                    } catch (Exception e) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    if (rel.isAbsolute() || rel.toString().startsWith("..")) return FileVisitResult.CONTINUE;
+                    if (WorkspaceService.isIgnoredRelativePath(rel)) return FileVisitResult.CONTINUE;
+
+                    String relPath = rel.toString().replace('\\', '/');
+                    String name = file.getFileName() == null ? "" : file.getFileName().toString();
+                    String haystack = relPath.toLowerCase(Locale.ROOT);
+                    String nameLower = name.toLowerCase(Locale.ROOT);
+                    if (!needle.isEmpty() && haystack.indexOf(needle) < 0 && nameLower.indexOf(needle) < 0) {
+                        return FileVisitResult.CONTINUE;
+                    }
+
+                    Map<String, Object> item = new LinkedHashMap<String, Object>();
+                    item.put("path", relPath);
+                    item.put("name", name);
+                    results.add(item);
+                    if (results.size() >= limit) return FileVisitResult.TERMINATE;
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            // retorna o que já foi coletado
+        }
+
+        return results;
+    }
+
     private static void scanFile(Path file, String relPath, Pattern pattern, int limit,
                                  List<Map<String, Object>> results, boolean[] truncated) {
         BufferedReader reader = null;

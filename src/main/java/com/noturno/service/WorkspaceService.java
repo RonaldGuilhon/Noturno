@@ -80,17 +80,7 @@ public class WorkspaceService {
         List<WorkspaceItem> items = new ArrayList<>();
         try (Stream<Path> stream = Files.walk(workspaceRoot)) {
             stream.filter(p -> !p.equals(workspaceRoot))
-                  .filter(p -> {
-                      Path rel = workspaceRoot.relativize(p);
-                      for (Path segment : rel) {
-                          String name = segment.toString();
-                          // ignora pastas ocultas e pastas de build/dependencias em qualquer nivel
-                            // ignora pastas ocultas e pastas de build/dependencias em qualquer nivel (exceto .noturno)
-                            if (".noturno".equals(name)) continue;
-                            if (name.startsWith(".") || IGNORED_DIRS.contains(name)) return false;
-                      }
-                      return true;
-                  })
+                  .filter(p -> !isIgnoredRelativePath(workspaceRoot.relativize(p)))
                   .forEach(p -> {
                       String rel = workspaceRoot.relativize(p).toString();
                       items.add(new WorkspaceItem(
@@ -107,6 +97,31 @@ public class WorkspaceService {
             return a.getPath().compareToIgnoreCase(b.getPath());
         });
         return items;
+    }
+
+    /** Lista caminhos relativos de arquivos do workspace (ignora dirs ocultos/build), para quick-open. */
+    public List<String> listFilePaths() {
+        List<String> files = new ArrayList<String>();
+        try (Stream<Path> stream = Files.walk(workspaceRoot)) {
+            stream.filter(p -> !p.equals(workspaceRoot))
+                  .filter(p -> Files.isRegularFile(p))
+                  .filter(p -> !isIgnoredRelativePath(workspaceRoot.relativize(p)))
+                  .forEach(p -> files.add(workspaceRoot.relativize(p).toString().replace("\\", "/")));
+        } catch (IOException e) {
+            throw new RuntimeException("Cannot read workspace", e);
+        }
+        java.util.Collections.sort(files, String.CASE_INSENSITIVE_ORDER);
+        return files;
+    }
+
+    static boolean isIgnoredRelativePath(Path relativePath) {
+        for (Path segment : relativePath) {
+            String name = segment.toString();
+            // ignora pastas ocultas e pastas de build/dependencias em qualquer nivel (exceto .noturno)
+            if (".noturno".equals(name)) continue;
+            if (name.startsWith(".") || IGNORED_DIRS.contains(name)) return true;
+        }
+        return false;
     }
 
     public String readFile(String path) {
