@@ -236,6 +236,8 @@ public class NoturnoDesktop extends Application {
     private Label chatModelLabel;
     private ComboBox<String> modeSelector;
     private Label ctxActiveLabel;
+    private CheckBox requireApprovalToggle;
+    private volatile boolean suppressApprovalToggleEvent = false;
     private VBox recentProjectsBox;
     private VBox recentProjectsBoxHome;
     private String activeNav = "explorer";
@@ -311,6 +313,7 @@ public class NoturnoDesktop extends Application {
         checkStatus();
         loadRecents();
         loadChatHistoryFromBackend();
+        loadChangeApprovalConfig();
         startWorkspaceAutoRefresh();
         startCaretSync();
     }
@@ -5074,7 +5077,20 @@ public class NoturnoDesktop extends Application {
         HBox headerRow = new HBox(6, chatModelLabel, chatHeaderSpacer, historyBtn,
                 changeHistoryBtn, reviewChanges, copyConversation, selectConversation);
         headerRow.setAlignment(Pos.CENTER_LEFT);
-        VBox header = new VBox(0, headerRow);
+
+        requireApprovalToggle = new CheckBox("Exigir aprovação da IA");
+        requireApprovalToggle.getStyleClass().add("muted");
+        requireApprovalToggle.setSelected(false);
+        requireApprovalToggle.setTooltip(new Tooltip("Quando ligada, alterações de arquivos feitas pela IA viram propostas para você aprovar."));
+        requireApprovalToggle.selectedProperty().addListener((obs, wasSelected, selected) -> {
+            if (suppressApprovalToggleEvent) return;
+            updateChangeApprovalConfig(Boolean.TRUE.equals(selected), Boolean.TRUE.equals(wasSelected));
+        });
+        HBox approvalRow = new HBox(requireApprovalToggle);
+        approvalRow.setAlignment(Pos.CENTER_LEFT);
+        approvalRow.setPadding(new Insets(4, 0, 0, 0));
+
+        VBox header = new VBox(2, headerRow, approvalRow);
         header.getStyleClass().add("ai-header");
 
         chatMessages = new VBox(8);
@@ -7802,6 +7818,62 @@ public class NoturnoDesktop extends Application {
         });
     }
 
+    private void loadChangeApprovalConfig() {
+        if (requireApprovalToggle == null) return;
+        runAsync(null, new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/changes/config", true);
+            }
+        }, result -> {
+            Boolean val = extractJsonBooleanObj(result, "requireApproval");
+            boolean enabled = Boolean.TRUE.equals(val);
+            suppressApprovalToggleEvent = true;
+            try {
+                requireApprovalToggle.setSelected(enabled);
+            } finally {
+                suppressApprovalToggleEvent = false;
+            }
+        }, err -> {
+            suppressApprovalToggleEvent = true;
+            try {
+                requireApprovalToggle.setSelected(false);
+            } finally {
+                suppressApprovalToggleEvent = false;
+            }
+        });
+    }
+
+    private void updateChangeApprovalConfig(final boolean enabled, final boolean previousValue) {
+        if (requireApprovalToggle == null) return;
+        requireApprovalToggle.setDisable(true);
+        final String body = "{\"requireApproval\":" + (enabled ? "true" : "false") + "}";
+        runAsync(null, new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpSend(apiBase() + "/changes/config", "POST", body, true);
+            }
+        }, result -> {
+            Boolean val = extractJsonBooleanObj(result, "requireApproval");
+            boolean confirmed = (val == null) ? enabled : Boolean.TRUE.equals(val);
+            suppressApprovalToggleEvent = true;
+            try {
+                requireApprovalToggle.setSelected(confirmed);
+            } finally {
+                suppressApprovalToggleEvent = false;
+            }
+            requireApprovalToggle.setDisable(false);
+            status("Revisão de alterações da IA: " + (confirmed ? "ligada" : "desligada"));
+        }, err -> {
+            suppressApprovalToggleEvent = true;
+            try {
+                requireApprovalToggle.setSelected(previousValue);
+            } finally {
+                suppressApprovalToggleEvent = false;
+            }
+            requireApprovalToggle.setDisable(false);
+            showError("Erro ao alterar configuração", err == null ? "Não foi possível atualizar a configuração." : err.getMessage());
+        });
+    }
+
     private void loadPendingProposals() {
         runAsync("Buscando alteracoes pendentes...", new Task<String>() {
             @Override protected String call() throws Exception {
@@ -8500,6 +8572,7 @@ public class NoturnoDesktop extends Application {
             refreshModels();
             refreshWorkspace();
             refreshWorkspaceRootLabel();
+            loadChangeApprovalConfig();
         });
         t.setOnFailed(e -> {
             Throwable err = t.getException();
