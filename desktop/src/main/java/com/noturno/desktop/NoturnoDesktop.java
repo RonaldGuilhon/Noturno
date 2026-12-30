@@ -7610,7 +7610,10 @@ public class NoturnoDesktop extends Application {
                         }
                     }
                     updateActions.run();
-                }, err -> showError("Erro ao carregar alterações", err == null ? "erro" : err.getMessage()));
+                }, err -> {
+                    updateActions.run();
+                    showError("Erro ao carregar alterações", err == null ? "erro" : err.getMessage());
+                });
             }
         };
 
@@ -7976,9 +7979,10 @@ public class NoturnoDesktop extends Application {
             task.setOnSucceeded(ev -> {
                 status("Alteracao aprovada e aplicada");
                 refreshWorkspace(true);
-                if (path != null && !path.trim().isEmpty()) {
-                    reloadOpenTabsForPaths(java.util.Collections.singletonList(path));
-                }
+                java.util.List<String> affected = new java.util.ArrayList<String>();
+                if (path != null && !path.trim().isEmpty()) affected.add(path);
+                if (newPath != null && !newPath.trim().isEmpty()) affected.add(newPath);
+                if (!affected.isEmpty()) reloadOpenTabsForPaths(affected);
                 finish.run();
             });
             task.setOnFailed(ev -> {
