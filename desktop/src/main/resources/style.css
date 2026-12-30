@@ -1394,3 +1394,96 @@
 .quick-open-name { -fx-text-fill: -c-fg; -fx-font-size: 12px; -fx-font-weight: 700; }
 .quick-open-path { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; }
 .quick-open-list .list-cell { -fx-padding: 6 6 6 6; }
+
+/* Unsaved / dirty editor tab */
+.tab-pane .tab.editor-tab-dirty .tab-label {
+    -fx-text-fill: #f2c94c;
+    -fx-font-style: normal;
+}
+.tab-pane .tab.editor-tab-dirty:selected .tab-label {
+    -fx-text-fill: #ffd966;
+}
+
+/* Diagnostics / Problems panel */
+.diagnostics-panel {
+    -fx-background-color: -c-bg;
+}
+.diag-header {
+    -fx-padding: 8 10 8 10;
+    -fx-background-color: #15171b;
+    -fx-border-color: #24272e;
+    -fx-border-width: 0 0 1 0;
+}
+.diag-title {
+    -fx-text-fill: -c-fg-strong;
+    -fx-font-size: 12px;
+    -fx-font-weight: 700;
+}
+.diag-count {
+    -fx-text-fill: -c-fg-dim;
+    -fx-font-size: 11px;
+}
+.diag-scroll {
+    -fx-background-color: transparent;
+    -fx-background: transparent;
+}
+.diag-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+.diag-list {
+    -fx-padding: 8;
+    -fx-background-color: transparent;
+}
+.diag-empty {
+    -fx-text-fill: -c-fg-dim;
+    -fx-font-size: 12px;
+    -fx-padding: 8 4 8 4;
+}
+.diag-item {
+    -fx-padding: 7 8 7 8;
+    -fx-background-color: #15181d;
+    -fx-background-radius: 6;
+    -fx-border-color: #242830;
+    -fx-border-radius: 6;
+    -fx-alignment: CENTER_LEFT;
+}
+.diag-item:hover {
+    -fx-background-color: #1a1e25;
+}
+.diag-item-error {
+    -fx-border-color: rgba(255,154,154,0.25);
+}
+.diag-item-warning {
+    -fx-border-color: rgba(245,200,76,0.25);
+}
+.diag-badge {
+    -fx-font-size: 9px;
+    -fx-font-weight: 800;
+    -fx-padding: 3 6 3 6;
+    -fx-background-radius: 999;
+    -fx-border-radius: 999;
+}
+.diag-badge-error {
+    -fx-text-fill: #ff9a9a;
+    -fx-background-color: rgba(255,154,154,0.10);
+    -fx-border-color: rgba(255,154,154,0.28);
+}
+.diag-badge-warning {
+    -fx-text-fill: #ffd86a;
+    -fx-background-color: rgba(245,200,76,0.10);
+    -fx-border-color: rgba(245,200,76,0.30);
+}
+.diag-message {
+    -fx-text-fill: #d7dbe3;
+    -fx-font-size: 11px;
+}
+.diag-link {
+    -fx-text-fill: -c-accent;
+    -fx-font-size: 11px;
+    -fx-font-weight: 700;
+    -fx-underline: false;
+}
+.diag-link:hover {
+    -fx-text-fill: #f7d86a;
+    -fx-underline: true;
+}

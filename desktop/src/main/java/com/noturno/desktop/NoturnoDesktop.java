@@ -97,6 +97,20 @@ public class NoturnoDesktop extends Application {
         }
     }
 
+    private static final class DiagnosticItem {
+        final String message;
+        final String filePath;
+        final int line;
+        final String severity; // error | warning | info
+
+        DiagnosticItem(String message, String filePath, int line, String severity) {
+            this.message = message;
+            this.filePath = filePath;
+            this.line = line;
+            this.severity = severity;
+        }
+    }
+
 
     private static final String DEFAULT_API_BASE = "http://localhost:8080/api";
     private static final String DEFAULT_MODEL = "qwen2.5-coder:7b";
@@ -150,6 +164,10 @@ public class NoturnoDesktop extends Application {
     private TextArea terminalArea;
     private TextField terminalInput;
     private TextArea outputArea;
+    private VBox diagnosticsBox;
+    private Label diagnosticsCountLabel;
+    private final java.util.List<DiagnosticItem> diagnostics = new ArrayList<DiagnosticItem>();
+    private final StringBuilder terminalLineBuffer = new StringBuilder();
     private TextField explorerFilterField;
     private String explorerFilter = "";
 
@@ -5197,11 +5215,7 @@ public class NoturnoDesktop extends Application {
         }
         Tab outTab = new Tab("Saída", outputArea);
 
-        TextArea problems = new TextArea("Nenhum problema detectado.\n\nUse o Chat IA para analisar erros e stack traces.");
-        problems.setEditable(false);
-        problems.setWrapText(true);
-        problems.getStyleClass().add("output-area");
-        Tab probTab = new Tab("Problemas", problems);
+        Tab probTab = new Tab("Problemas", buildDiagnosticsPanel());
 
         TextArea debug = new TextArea("Console de debug.\n\nLogs do sistema aparecem na aba Saída.");
         debug.setEditable(false);
@@ -6623,6 +6637,10 @@ public class NoturnoDesktop extends Application {
             if (tab.isSelected()) {
                 updateChatContextChip();
                 EditorWidget selectedWidget = findEditorWidget(tab);
+                if (selectedWidget != null) {
+                    syncEditorDirtyState(selectedWidget);
+                    updateTabDirtyIndicator(selectedWidget);
+                }
                 syncCaretFromEditor(selectedWidget);
                 updateCursorForWidget(selectedWidget);
             }
@@ -6687,10 +6705,24 @@ public class NoturnoDesktop extends Application {
         for (Tab tab : editorTabs.getTabs()) {
             if (widget.path != null && widget.path.equals(tab.getUserData())) {
                 String base = shortName(widget.path);
-                String title = widget.dirty ? "* " + base : base;
+                String title = widget.dirty ? base + " \u25CF" : base;
                 if (!title.equals(tab.getText())) tab.setText(title);
+                tab.getStyleClass().removeAll("editor-tab-dirty");
+                if (widget.dirty && !tab.getStyleClass().contains("editor-tab-dirty")) {
+                    tab.getStyleClass().add("editor-tab-dirty");
+                }
                 return;
             }
+        }
+    }
+
+    private void syncEditorDirtyState(EditorWidget widget) {
+        if (widget == null) return;
+        String current = normalizeNewlines(getEditorText(widget));
+        String original = normalizeNewlines(widget.originalText == null ? "" : widget.originalText);
+        boolean dirty = !current.equals(original);
+        if (dirty != widget.dirty) {
+            widget.dirty = dirty;
         }
     }
 
@@ -10102,9 +10134,359 @@ public class NoturnoDesktop extends Application {
         }
     }
 
+    private VBox buildDiagnosticsPanel() {
+        Label title = new Label("Problemas detectados");
+        title.getStyleClass().add("diag-title");
+        diagnosticsCountLabel = new Label("0 itens");
+        diagnosticsCountLabel.getStyleClass().add("diag-count");
+
+        Button clearBtn = new Button("Limpar");
+        clearBtn.getStyleClass().add("ghost-btn");
+        clearBtn.setOnAction(e -> clearDiagnostics());
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        HBox header = new HBox(10, title, diagnosticsCountLabel, spacer, clearBtn);
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.getStyleClass().add("diag-header");
+
+        diagnosticsBox = new VBox(4);
+        diagnosticsBox.getStyleClass().add("diag-list");
+        if (diagnostics.isEmpty()) {
+            renderDiagnosticsEmpty();
+        } else {
+            renderDiagnosticsList();
+        }
+
+        ScrollPane scroll = new ScrollPane(diagnosticsBox);
+        scroll.setFitToWidth(true);
+        scroll.getStyleClass().add("diag-scroll");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+
+        VBox root = new VBox(0, header, scroll);
+        root.getStyleClass().add("diagnostics-panel");
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        return root;
+    }
+
+    private void renderDiagnosticsEmpty() {
+        if (diagnosticsBox == null) return;
+        diagnosticsBox.getChildren().clear();
+        Label empty = new Label("Nenhum problema detectado.\n\nErros de build/execu\u00e7\u00e3o capturados do terminal aparecer\u00e3o aqui.");
+        empty.getStyleClass().add("diag-empty");
+        empty.setWrapText(true);
+        diagnosticsBox.getChildren().add(empty);
+    }
+
+    private void clearDiagnostics() {
+        diagnostics.clear();
+        synchronized (terminalLineBuffer) {
+            terminalLineBuffer.setLength(0);
+        }
+        updateDiagnosticsCount();
+        renderDiagnosticsEmpty();
+    }
+
+    private void updateDiagnosticsCount() {
+        if (diagnosticsCountLabel != null) {
+            int n = diagnostics.size();
+            diagnosticsCountLabel.setText(n + (n == 1 ? " item" : " itens"));
+        }
+    }
+
+    private void captureTerminalDiagnostics(String clean) {
+        if (clean == null || clean.isEmpty()) return;
+        List<String> lines = new ArrayList<String>();
+        synchronized (terminalLineBuffer) {
+            terminalLineBuffer.append(clean);
+            String buf = terminalLineBuffer.toString();
+            int start = 0;
+            for (int i = 0; i < buf.length(); i++) {
+                char c = buf.charAt(i);
+                if (c == '\n') {
+                    String line = buf.substring(start, i);
+                    if (line.endsWith("\r")) line = line.substring(0, line.length() - 1);
+                    lines.add(line);
+                    start = i + 1;
+                }
+            }
+            terminalLineBuffer.setLength(0);
+            if (start < buf.length()) {
+                terminalLineBuffer.append(buf.substring(start));
+                // Flush long unterminated fragments to avoid missing errors.
+                if (terminalLineBuffer.length() > 512) {
+                    lines.add(terminalLineBuffer.toString());
+                    terminalLineBuffer.setLength(0);
+                }
+            }
+        }
+        for (String line : lines) {
+            maybeAddDiagnosticLine(line);
+        }
+    }
+
+    private void maybeAddDiagnosticLine(String line) {
+        if (line == null) return;
+        String trimmed = line.trim();
+        if (trimmed.isEmpty()) return;
+        if (!looksLikeDiagnosticLine(trimmed)) return;
+
+        DiagnosticItem item = parseDiagnosticLine(trimmed);
+        if (item == null) return;
+        // avoid obvious duplicates in a row
+        int n = diagnostics.size();
+        if (n > 0) {
+            DiagnosticItem last = diagnostics.get(n - 1);
+            if (safeEq(last.message, item.message) && safeEq(last.filePath, item.filePath) && last.line == item.line) {
+                return;
+            }
+        }
+        diagnostics.add(item);
+        if (diagnostics.size() > 200) {
+            diagnostics.remove(0);
+        }
+        renderDiagnosticsList();
+    }
+
+    private boolean looksLikeDiagnosticLine(String line) {
+        String l = line;
+        String lower = line.toLowerCase(Locale.ROOT);
+        if (lower.contains("build failure")) return true;
+        if (lower.contains("compilation failure")) return true;
+        if (lower.contains("fatal error")) return true;
+        if (lower.contains("cannot find symbol")) return true;
+        if (lower.contains("exception in thread")) return true;
+        if (lower.startsWith("caused by:")) return true;
+        if (lower.contains("error:")) return true;
+        if (lower.contains("[error]")) return true;
+        if (lower.contains(" unresolved")) return true;
+        // Maven/javac file error lines
+        if (l.matches(".*\\.(java|kt|groovy|xml|gradle|js|ts|tsx|jsx|py|cs|go|rs|c|cpp|h|hpp):\\d+.*")) return true;
+        if (l.matches(".*\\.(java|kt|groovy|xml|gradle|js|ts|tsx|jsx|py|cs|go|rs|c|cpp|h|hpp):\\[\\d+.*")) return true;
+        if (lower.contains("failed") && (lower.contains("test") || lower.contains("build") || lower.contains("compile") || lower.contains("goal"))) return true;
+        return false;
+    }
+
+    private DiagnosticItem parseDiagnosticLine(String line) {
+        String severity = "error";
+        String lower = line.toLowerCase(Locale.ROOT);
+        if (lower.contains("warning") || lower.contains("[warn]")) severity = "warning";
+
+        // [ERROR] /path/File.java:[12,3] message  (maven)
+        DiagnosticItem maven = parseMavenStyleDiagnostic(line, severity);
+        if (maven != null) return maven;
+
+        // /path/File.java:123: message OR C:\path\File.java:123: message
+        DiagnosticItem generic = parseGenericFileLineDiagnostic(line, severity);
+        if (generic != null) return generic;
+
+        // stack trace: at pkg.Clazz.method(File.java:12)
+        DiagnosticItem stack = parseStackTraceDiagnostic(line, severity);
+        if (stack != null) return stack;
+
+        // no file ref, but still a meaningful diagnostic line
+        String msg = trimDiagnosticMessage(line);
+        if (msg.isEmpty()) return null;
+        return new DiagnosticItem(msg, null, 0, severity);
+    }
+
+    private DiagnosticItem parseMavenStyleDiagnostic(String line, String severity) {
+        // Example: [ERROR] /C:/x/Foo.java:[10,5] cannot find symbol
+        // or      [ERROR] C:\x\Foo.java:[10,5] cannot find symbol
+        Pattern p = Pattern.compile("^(?:\\[(?:ERROR|WARNING|INFO)\\]\\s*)?(.+?\\.\\w+):\\[(\\d+)(?:,\\d+)?\\]\\s*(.*)$");
+        Matcher m = p.matcher(line);
+        if (!m.find()) return null;
+        String path = cleanDiagnosticPath(m.group(1));
+        int ln = parseIntSafe(m.group(2), 0);
+        String msg = trimDiagnosticMessage(m.group(3).isEmpty() ? line : line);
+        return new DiagnosticItem(msg, path, ln, severity);
+    }
+
+    private DiagnosticItem parseGenericFileLineDiagnostic(String line, String severity) {
+        // Matches: C:\foo\Bar.java:12: error: ...  or /foo/Bar.java:12: ...
+        // Also: Foo.java:12: ...
+        Pattern p = Pattern.compile("^(?:\\[(?:ERROR|WARNING|INFO)\\]\\s*)?((?:[A-Za-z]:[\\\\/]|/)?[^\\s:]+?\\.\\w+):(\\d+)(?::\\d+)?(?::\\s*(.*))?$");
+        Matcher m = p.matcher(line);
+        if (!m.find()) return null;
+        String path = cleanDiagnosticPath(m.group(1));
+        int ln = parseIntSafe(m.group(2), 0);
+        String rest = m.group(3) == null ? "" : m.group(3).trim();
+        String msg = trimDiagnosticMessage(rest.isEmpty() ? line : line);
+        // avoid matching random "time:12:" like things
+        if (path == null || path.isEmpty()) return null;
+        if (!looksLikeSourcePath(path)) return null;
+        return new DiagnosticItem(msg, path, ln, severity);
+    }
+
+    private DiagnosticItem parseStackTraceDiagnostic(String line, String severity) {
+        Pattern p = Pattern.compile("\\(([^()]+\\.\\w+):(\\d+)\\)");
+        Matcher m = p.matcher(line);
+        if (!m.find()) return null;
+        // only keep stack frames that look useful as diagnostics entries when the line itself is error-ish
+        String lower = line.toLowerCase(Locale.ROOT);
+        boolean interesting = lower.contains("exception") || lower.contains("error") || lower.contains("caused by") || lower.contains("\tat ") || line.trim().startsWith("at ");
+        if (!interesting) return null;
+        String fileName = m.group(1);
+        int ln = parseIntSafe(m.group(2), 0);
+        String msg = trimDiagnosticMessage(line);
+        return new DiagnosticItem(msg, fileName, ln, severity);
+    }
+
+    private boolean looksLikeSourcePath(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        return lower.endsWith(".java") || lower.endsWith(".kt") || lower.endsWith(".groovy")
+                || lower.endsWith(".xml") || lower.endsWith(".gradle") || lower.endsWith(".properties")
+                || lower.endsWith(".yml") || lower.endsWith(".yaml") || lower.endsWith(".js")
+                || lower.endsWith(".ts") || lower.endsWith(".tsx") || lower.endsWith(".jsx")
+                || lower.endsWith(".py") || lower.endsWith(".cs") || lower.endsWith(".go")
+                || lower.endsWith(".rs") || lower.endsWith(".c") || lower.endsWith(".cpp")
+                || lower.endsWith(".h") || lower.endsWith(".hpp") || lower.endsWith(".md")
+                || lower.endsWith(".sql") || lower.endsWith(".json") || lower.endsWith(".pom")
+                || lower.endsWith(".scala");
+    }
+
+    private String cleanDiagnosticPath(String path) {
+        if (path == null) return null;
+        String p = path.trim();
+        if (p.startsWith("/") && p.length() > 3 && Character.isLetter(p.charAt(1)) && p.charAt(2) == ':') {
+            p = p.substring(1); // /C:/foo -> C:/foo
+        }
+        p = p.replace('\\', '/');
+        while (p.startsWith("./")) p = p.substring(2);
+        return p;
+    }
+
+    private String trimDiagnosticMessage(String line) {
+        if (line == null) return "";
+        String msg = line.trim();
+        msg = msg.replaceAll("\\s+", " ");
+        if (msg.length() > 260) msg = msg.substring(0, 257) + "...";
+        return msg;
+    }
+
+    private boolean safeEq(String a, String b) {
+        if (a == null) return b == null;
+        return a.equals(b);
+    }
+
+    private void renderDiagnosticsList() {
+        if (diagnosticsBox == null) return;
+        diagnosticsBox.getChildren().clear();
+        if (diagnostics.isEmpty()) {
+            renderDiagnosticsEmpty();
+            updateDiagnosticsCount();
+            return;
+        }
+        // show newest first
+        for (int i = diagnostics.size() - 1; i >= 0; i--) {
+            final DiagnosticItem item = diagnostics.get(i);
+            HBox row = new HBox(8);
+            row.getStyleClass().add("diag-item");
+            row.getStyleClass().add("error".equals(item.severity) ? "diag-item-error" : "diag-item-warning");
+
+            Label badge = new Label("error".equals(item.severity) ? "ERRO" : "AVISO");
+            badge.getStyleClass().add("diag-badge");
+            badge.getStyleClass().add("error".equals(item.severity) ? "diag-badge-error" : "diag-badge-warning");
+
+            Label msg = new Label(item.message);
+            msg.getStyleClass().add("diag-message");
+            msg.setWrapText(true);
+            msg.setMaxWidth(Double.MAX_VALUE);
+            HBox.setHgrow(msg, Priority.ALWAYS);
+
+            row.getChildren().addAll(badge, msg);
+
+            if (item.filePath != null && !item.filePath.trim().isEmpty()) {
+                String linkText = shortDiagnosticPath(item.filePath) + (item.line > 0 ? ":" + item.line : "");
+                Hyperlink link = new Hyperlink(linkText);
+                link.getStyleClass().add("diag-link");
+                link.setOnAction(e -> openDiagnosticTarget(item));
+                row.getChildren().add(link);
+            }
+
+            row.setOnMouseClicked(e -> {
+                if (e.getClickCount() == 2) openDiagnosticTarget(item);
+            });
+            diagnosticsBox.getChildren().add(row);
+        }
+        updateDiagnosticsCount();
+    }
+
+    private String shortDiagnosticPath(String path) {
+        if (path == null) return "";
+        String p = path.replace('\\', '/');
+        int idx = p.lastIndexOf('/');
+        if (idx >= 0 && idx < p.length() - 1) return p.substring(idx + 1);
+        return p;
+    }
+
+    private void openDiagnosticTarget(DiagnosticItem item) {
+        if (item == null || item.filePath == null || item.filePath.trim().isEmpty()) return;
+        String path = item.filePath.trim().replace('\\', '/');
+        String resolved = resolveDiagnosticPath(path);
+        if (resolved == null || resolved.trim().isEmpty()) {
+            log("[diagnostico] Nao foi possivel resolver caminho: " + path);
+            return;
+        }
+        if (item.line > 0) {
+            openFileInEditorAtLine(resolved, item.line);
+        } else {
+            openFileInEditor(resolved);
+        }
+    }
+
+    private String resolveDiagnosticPath(String path) {
+        if (path == null) return null;
+        String p = path.trim().replace('\\', '/');
+        if (p.isEmpty()) return null;
+
+        File f = new File(path);
+        if (f.isAbsolute() && f.isFile()) {
+            String root = getCurrentWorkspaceRootCached();
+            if (root != null && !root.trim().isEmpty()) {
+                String rootNorm = new File(root).getAbsolutePath().replace('\\', '/');
+                String absNorm = f.getAbsolutePath().replace('\\', '/');
+                if (absNorm.toLowerCase(Locale.ROOT).startsWith(rootNorm.toLowerCase(Locale.ROOT))) {
+                    String rel = absNorm.substring(rootNorm.length());
+                    if (rel.startsWith("/")) rel = rel.substring(1);
+                    if (!rel.isEmpty()) return rel;
+                }
+            }
+            return f.getAbsolutePath().replace('\\', '/');
+        }
+
+        String root = getCurrentWorkspaceRootCached();
+        if (root != null && !root.trim().isEmpty()) {
+            File candidate = new File(root, p);
+            if (candidate.isFile()) return p;
+        }
+
+        String fileName = shortDiagnosticPath(p);
+        List<WorkspaceItemDto> items = lastWorkspaceItems;
+        if (items != null && fileName != null && !fileName.isEmpty()) {
+            String best = null;
+            for (WorkspaceItemDto it : items) {
+                if (it == null || "directory".equals(it.type)) continue;
+                String ip = it.path;
+                if (ip == null) continue;
+                String norm = ip.replace('\\', '/');
+                if (norm.equalsIgnoreCase(p) || norm.endsWith("/" + p.toLowerCase(Locale.ROOT))) return norm;
+                if (shortDiagnosticPath(norm).equalsIgnoreCase(fileName)) {
+                    if (best == null || norm.length() < best.length()) best = norm;
+                }
+            }
+            if (best != null) return best;
+        }
+
+        if (p.contains("/")) return p;
+        return p;
+    }
+
     private void appendTerminal(String text) {
         if (text == null) return;
-        terminalArea.appendText(stripAnsi(text));
+        String clean = stripAnsi(text);
+        terminalArea.appendText(clean);
+        captureTerminalDiagnostics(clean);
     }
 
     private String filterTerminalBootstrapChunk(String chunk) {
