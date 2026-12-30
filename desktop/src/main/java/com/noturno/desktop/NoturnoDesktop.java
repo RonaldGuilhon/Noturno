@@ -7503,7 +7503,9 @@ public class NoturnoDesktop extends Application {
             String path = extractJsonString(result, "path");
             String operation = extractJsonString(result, "operation");
             String newPath = extractJsonString(result, "newPath");
-            openProposalDialog(proposalId, path, diff, operation, newPath);
+            int additions = extractJsonInt(result, "additions");
+            int deletions = extractJsonInt(result, "deletions");
+            openProposalDialog(proposalId, path, diff, operation, newPath, additions, deletions);
         }, err -> {
             proposalDialogOpen = false;
             showError("Erro ao carregar alteracao", err == null ? "erro" : err.getMessage());
@@ -7527,7 +7529,8 @@ public class NoturnoDesktop extends Application {
     }
 
     private void openProposalDialog(final String proposalId, final String path, final String diff,
-                                    final String operation, final String newPath) {
+                                    final String operation, final String newPath,
+                                    final int additions, final int deletions) {
         final Stage modal = new Stage();
         Stage owner = primaryStage();
         if (owner != null) modal.initOwner(owner);
@@ -7540,10 +7543,33 @@ public class NoturnoDesktop extends Application {
         reject.getStyleClass().add("ghost-btn");
         HBox header = buildModalTitleBar(modal, "Alteracao proposta pela IA", reject, approve);
 
+        final String op = (operation == null || operation.trim().isEmpty()) ? "WRITE" : operation.trim().toUpperCase();
+        final boolean isWrite = "WRITE".equals(op);
+
+        Label opLabel = new Label("Operação: " + op);
+        opLabel.getStyleClass().add("muted");
+        Label pathLabel = new Label("Arquivo: " + (path == null || path.trim().isEmpty() ? "(desconhecido)" : path));
+        pathLabel.getStyleClass().add("muted");
+        pathLabel.setWrapText(true);
+
+        VBox infoBox = new VBox(4, opLabel, pathLabel);
+        if (newPath != null && !newPath.trim().isEmpty()) {
+            Label destLabel = new Label("Destino: " + newPath.trim());
+            destLabel.getStyleClass().add("muted");
+            destLabel.setWrapText(true);
+            infoBox.getChildren().add(destLabel);
+        }
+        if (isWrite) {
+            Label statsLabel = new Label("Alterações: +" + Math.max(0, additions) + " / -" + Math.max(0, deletions));
+            statsLabel.getStyleClass().add("muted");
+            infoBox.getChildren().add(statsLabel);
+        }
+        infoBox.setPadding(new Insets(8, 12, 0, 12));
+
         final String display;
-        if (operation != null && !operation.trim().isEmpty() && !"WRITE".equalsIgnoreCase(operation.trim())) {
+        if (!isWrite) {
             StringBuilder sb = new StringBuilder();
-            sb.append("Operacao proposta: ").append(operation.trim()).append("\n");
+            sb.append("Operacao proposta: ").append(op).append("\n");
             sb.append("Origem: ").append(path == null ? "" : path).append("\n");
             if (newPath != null && !newPath.trim().isEmpty()) {
                 sb.append("Destino: ").append(newPath.trim()).append("\n");
@@ -7551,20 +7577,22 @@ public class NoturnoDesktop extends Application {
             sb.append("\nNada foi gravado ainda: aprove para aplicar ou rejeite.");
             display = sb.toString();
         } else {
-            display = diff == null ? "" : diff;
+            String d = diff == null ? "" : diff;
+            display = d.trim().isEmpty() ? "(sem diferenças)" : d;
         }
 
         TextArea diffArea = new TextArea(display);
         diffArea.setEditable(false);
         diffArea.setWrapText(false);
-        diffArea.getStyleClass().add("chat-transcript");
+        diffArea.getStyleClass().add("proposal-diff");
+        diffArea.setStyle("-fx-font-family: 'Consolas'; -fx-font-size: 12px;");
 
         Label hint = new Label("A IA propoe esta alteracao. Nada foi gravado ainda: aprove para aplicar ou rejeite.");
         hint.getStyleClass().add("muted");
-        hint.setPadding(new Insets(8, 12, 0, 12));
+        hint.setPadding(new Insets(4, 12, 0, 12));
 
         BorderPane root = new BorderPane();
-        root.setTop(new VBox(header, hint));
+        root.setTop(new VBox(header, infoBox, hint));
         root.setCenter(diffArea);
         BorderPane.setMargin(diffArea, new Insets(12));
         root.setStyle("-fx-background-color: #121418;");

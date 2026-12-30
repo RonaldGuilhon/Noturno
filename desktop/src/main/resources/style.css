@@ -530,6 +530,21 @@
 }
 .chat-transcript .content { -fx-background-color: #16181d; -fx-background-radius: 8; }
 
+/* diff de proposta de alteracao da IA */
+.proposal-diff {
+    -fx-background-color: -c-bg-deep;
+    -fx-control-inner-background: -c-bg-deep;
+    -fx-text-fill: #dfe4ec;
+    -fx-font-family: "Consolas", "JetBrains Mono", "Cascadia Mono", monospace;
+    -fx-font-size: 12px;
+    -fx-highlight-fill: rgba(245,200,76,0.30);
+    -fx-highlight-text-fill: #ffffff;
+    -fx-border-color: -c-line;
+    -fx-border-radius: 8;
+    -fx-background-radius: 8;
+}
+.proposal-diff .content { -fx-background-color: -c-bg-deep; -fx-background-radius: 8; }
+
 /* floating "go to bottom" button */
 .scroll-bottom-btn {
     -fx-background-color: -c-surface-hi;
