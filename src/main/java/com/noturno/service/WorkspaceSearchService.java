@@ -199,6 +199,10 @@ public class WorkspaceSearchService {
                     if (WorkspaceService.isIgnoredRelativePath(relDir)) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
+                    String dirName = dir.getFileName() == null ? "" : dir.getFileName().toString();
+                    if (".noturno".equals(dirName)) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
                     return FileVisitResult.CONTINUE;
                 }
 
@@ -219,6 +223,7 @@ public class WorkspaceSearchService {
                     if (WorkspaceService.isIgnoredRelativePath(rel)) return FileVisitResult.CONTINUE;
 
                     String relPath = rel.toString().replace('\\', '/');
+                    if (relPath.startsWith(".noturno/") || ".noturno".equals(relPath)) return FileVisitResult.CONTINUE;
                     String name = file.getFileName() == null ? "" : file.getFileName().toString();
                     String haystack = relPath.toLowerCase(Locale.ROOT);
                     String nameLower = name.toLowerCase(Locale.ROOT);
@@ -240,9 +245,19 @@ public class WorkspaceSearchService {
                 }
             });
         } catch (IOException e) {
-            // retorna o que já foi coletado
+            // retorna o que ja foi coletado
         }
 
+        Collections.sort(results, new java.util.Comparator<Map<String, Object>>() {
+            @Override
+            public int compare(Map<String, Object> a, Map<String, Object> b) {
+                String pa = a == null ? "" : String.valueOf(a.get("path"));
+                String pb = b == null ? "" : String.valueOf(b.get("path"));
+                int c = pa.compareToIgnoreCase(pb);
+                if (c != 0) return c;
+                return pa.compareTo(pb);
+            }
+        });
         return results;
     }
 

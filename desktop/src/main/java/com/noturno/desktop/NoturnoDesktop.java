@@ -3065,6 +3065,7 @@ public class NoturnoDesktop extends Application {
             }
         });
 
+        final int[] searchSeq = new int[]{0};
         Runnable runSearch = () -> {
             final String q = queryField.getText() == null ? "" : queryField.getText().trim();
             final boolean regex = regexToggle.isSelected();
@@ -3073,6 +3074,7 @@ public class NoturnoDesktop extends Application {
                 statusLabel.setText("Digite um termo para buscar.");
                 return;
             }
+            final int mySeq = ++searchSeq[0];
             statusLabel.setText("Buscando...");
             searchBtn.setDisable(true);
             runAsync("Buscando no workspace...", new Task<String>() {
@@ -3082,6 +3084,7 @@ public class NoturnoDesktop extends Application {
                     return httpGet(url, true);
                 }
             }, result -> {
+                if (mySeq != searchSeq[0]) return;
                 searchBtn.setDisable(false);
                 try {
                     List<String> objs = extractJsonObjects(result, "results");
@@ -3109,12 +3112,13 @@ public class NoturnoDesktop extends Application {
                     showError("Busca no projeto", "Nao foi possivel interpretar o resultado: " + ex.getMessage());
                 }
             }, err -> {
+                if (mySeq != searchSeq[0]) return;
                 searchBtn.setDisable(false);
                 resultsList.getItems().clear();
                 String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
                 if (msg.contains("400")) {
-                    statusLabel.setText("Erro na busca: verifique a expressão/regex.");
-                    showError("Busca no projeto", "A busca falhou (expressão inválida ou requisição incorreta).\n\n" + msg);
+                    statusLabel.setText("Erro na busca: verifique a expressao/regex.");
+                    showError("Busca no projeto", "A busca falhou (expressao invalida ou requisicao incorreta).\n\n" + msg);
                 } else {
                     statusLabel.setText("Erro ao buscar no projeto.");
                     showError("Busca no projeto", msg);
@@ -3123,7 +3127,7 @@ public class NoturnoDesktop extends Application {
         };
 
         searchBtn.setOnAction(e -> runSearch.run());
-        queryField.setOnAction(e -> runSearch.run());
+        queryField.setOnAction(e -> { if (!searchBtn.isDisabled()) runSearch.run(); });
 
         resultsList.setOnMouseClicked(e -> {
             SearchResultItem sel = resultsList.getSelectionModel().getSelectedItem();
@@ -6529,6 +6533,18 @@ public class NoturnoDesktop extends Application {
             return;
         }
         final String safePath = resolvedPath;
+        // Se a aba ja esta aberta, nao recarrega do disco (preserva edicoes nao salvas).
+        if (editorTabs != null) {
+            for (Tab tab : editorTabs.getTabs()) {
+                if (safePath.equals(tab.getUserData())) {
+                    editorTabs.getSelectionModel().select(tab);
+                    if (line > 0) goToEditorLine(safePath, line);
+                    status("Aberto: " + safePath + (line > 0 ? " (linha " + line + ")" : ""));
+                    log("[aberto] " + safePath + " (aba existente)");
+                    return;
+                }
+            }
+        }
         final int epoch = workspaceEpoch;
         log("[abrir] " + safePath);
         runAsync("Abrindo " + safePath + "...", new Task<String>() {
@@ -10298,7 +10314,8 @@ public class NoturnoDesktop extends Application {
         if (!m.find()) return null;
         String path = cleanDiagnosticPath(m.group(1));
         int ln = parseIntSafe(m.group(2), 0);
-        String msg = trimDiagnosticMessage(m.group(3).isEmpty() ? line : line);
+        String detail = m.group(3) == null ? "" : m.group(3).trim();
+        String msg = trimDiagnosticMessage(detail.isEmpty() ? line : detail);
         return new DiagnosticItem(msg, path, ln, severity);
     }
 
@@ -10311,7 +10328,7 @@ public class NoturnoDesktop extends Application {
         String path = cleanDiagnosticPath(m.group(1));
         int ln = parseIntSafe(m.group(2), 0);
         String rest = m.group(3) == null ? "" : m.group(3).trim();
-        String msg = trimDiagnosticMessage(rest.isEmpty() ? line : line);
+        String msg = trimDiagnosticMessage(rest.isEmpty() ? line : rest);
         // avoid matching random "time:12:" like things
         if (path == null || path.isEmpty()) return null;
         if (!looksLikeSourcePath(path)) return null;
