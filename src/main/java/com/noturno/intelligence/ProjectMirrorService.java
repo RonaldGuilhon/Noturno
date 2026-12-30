@@ -6,6 +6,8 @@ import com.noturno.service.OllamaService;
 import com.noturno.service.WorkspaceService;
 import org.springframework.stereotype.Service;
 
+import javax.annotation.PreDestroy;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.Charset;
@@ -28,8 +30,16 @@ public class ProjectMirrorService {
     private final WorkspaceService workspaceService;
     private final OllamaService ollamaService;
 
-    private final java.util.concurrent.ExecutorService explainExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
-    private final Map<String, Map<String, Object>> explainJobs = java.util.Collections.synchronizedMap(new LinkedHashMap<String, Map<String, Object>>());
+    private final java.util.concurrent.ExecutorService explainExecutor = new java.util.concurrent.ThreadPoolExecutor(
+            1, 1, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+            new java.util.concurrent.LinkedBlockingQueue<Runnable>(50),
+            new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy());
+    private final Map<String, Map<String, Object>> explainJobs = java.util.Collections.synchronizedMap(new LinkedHashMap<String, Map<String, Object>>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Map<String, Object>> eldest) {
+            return size() > 200;
+        }
+    });
 
     private static final Set<String> DEFAULT_IGNORED_DIRS = new HashSet<String>(Arrays.asList(
             ".git", "target", "build", "dist", "node_modules", ".noturno", ".noturno", ".idea", ".gradle", ".mvn", "bin", "out"
@@ -76,6 +86,11 @@ public class ProjectMirrorService {
     }
 
     public void requestCancel() { cancelRequested = true; }
+
+    @PreDestroy
+    public void shutdown() {
+        explainExecutor.shutdownNow();
+    }
 
     public Map<String, Object> run() throws Exception {
         synchronized (this) {
@@ -601,13 +616,17 @@ public class ProjectMirrorService {
     }
 
     public Map<String, Object> getExplainStatus(String relativePath) {
-        String rel = relativePath == null ? "" : relativePath.replace('\\', '/');
+        String rel = relativePath == null ? "" : relativePath.replace('\\', '/').trim();
         Map<String, Object> job = explainJobs.get(rel);
         if (job != null) return new LinkedHashMap<String, Object>(job);
         try {
             Path root = workspaceService.getWorkspaceRoot();
             if (root != null) {
-                Path expl = root.resolve(".noturno").resolve("explanations").resolve(rel + ".explicacao.md");
+                Path expl = root.resolve(".noturno").resolve("explanations").resolve(rel + ".explicacao.md").normalize();
+                if (!expl.startsWith(root.resolve(".noturno").normalize())) {
+                    Map<String, Object> out = new LinkedHashMap<String, Object>();
+                    out.put("path", rel); out.put("status", "ERRO"); out.put("error", "Caminho invalido"); return out;
+                }
                 Map<String, Object> out = new LinkedHashMap<String, Object>();
                 out.put("path", rel);
                 if (Files.exists(expl)) {
@@ -626,7 +645,12 @@ public class ProjectMirrorService {
     public Map<String, Object> explainFileAsync(final String relativePath) throws Exception {
         final Path root = workspaceService.getWorkspaceRoot();
         if (root == null || !Files.isDirectory(root)) throw new IllegalStateException("Nenhum workspace aberto.");
-        final String rel = relativePath.replace('\\', '/');
+        final String rel = relativePath == null ? "" : relativePath.replace('\\', '/').trim();
+        if (rel.isEmpty()) throw new IllegalArgumentException("path obrigatorio");
+        Path sourceCheck = root.resolve(rel).normalize();
+        if (!sourceCheck.startsWith(root.normalize())) {
+            throw new IllegalArgumentException("Caminho invalido: " + rel);
+        }
         Map<String, Object> runningJob = explainJobs.get(rel);
         if (runningJob != null && "EXECUTANDO".equals(String.valueOf(runningJob.get("status")))) {
             return new LinkedHashMap<String, Object>(runningJob);
@@ -642,6 +666,9 @@ public class ProjectMirrorService {
             public void run() {
                 try {
                     Path source = root.resolve(rel).normalize();
+                    if (!source.startsWith(root.normalize())) {
+                        throw new IllegalStateException("Caminho invalido: " + rel);
+                    }
                     if (!Files.exists(source) || !Files.isRegularFile(source)) {
                         throw new IllegalStateException("Arquivo original nao encontrado: " + rel);
                     }
@@ -671,6 +698,9 @@ public class ProjectMirrorService {
                     md.append(answer).append("\n");
 
                     Path out = root.resolve(".noturno").resolve("explanations").resolve(rel + ".explicacao.md").normalize();
+                    if (!out.startsWith(root.resolve(".noturno").normalize())) {
+                        throw new IllegalStateException("Caminho de saida invalido: " + rel);
+                    }
                     Files.createDirectories(out.getParent());
                     Files.write(out, md.toString().getBytes(StandardCharsets.UTF_8));
 
