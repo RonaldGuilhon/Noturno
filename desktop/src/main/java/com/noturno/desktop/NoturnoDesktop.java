@@ -329,6 +329,8 @@ public class NoturnoDesktop extends Application {
 
         Button homeBtn = iconActionSvg("M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z", "Início", e -> openHomeTab());
 
+        Button quickOpenBtn = iconActionSvg("M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z", "Abrir rápido (Ctrl+P)", e -> showQuickOpen());
+
         modelBox.valueProperty().addListener((obs, o, n) -> {
             if (chatModelLabel != null) chatModelLabel.setText("Modelo: " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
         });
@@ -341,7 +343,7 @@ public class NoturnoDesktop extends Application {
         HBox top = new HBox(8,
                 brand,
                 workspaceLabel,
-                saveBtn, homeBtn,
+                saveBtn, homeBtn, quickOpenBtn,
                 sp,
                 ollamaLabel);
         top.setAlignment(Pos.CENTER_LEFT);
@@ -774,6 +776,203 @@ public class NoturnoDesktop extends Application {
     private Stage intelligenceModal;
     /** Recarrega os dados do Analisador de Projetos quando o modal e reaberto. */
     private Runnable intelligenceRefresh;
+
+    private Stage quickOpenModal;
+    private TextField quickOpenField;
+    private ListView<QuickOpenItem> quickOpenList;
+    private Label quickOpenStatus;
+    private Timeline quickOpenDebounce;
+    private volatile int quickOpenSeq = 0;
+
+    private void showQuickOpen() {
+        if (quickOpenModal == null) {
+            quickOpenField = new TextField();
+            quickOpenField.setPromptText("Buscar arquivo por nome...");
+            quickOpenField.getStyleClass().add("quick-open-input");
+            quickOpenField.setMaxWidth(Double.MAX_VALUE);
+
+            quickOpenStatus = new Label("Digite para filtrar arquivos do workspace.");
+            quickOpenStatus.getStyleClass().add("search-status");
+            quickOpenStatus.setWrapText(true);
+
+            quickOpenList = new ListView<QuickOpenItem>();
+            quickOpenList.getStyleClass().addAll("search-results", "quick-open-list");
+            quickOpenList.setPlaceholder(new Label("Nenhum arquivo encontrado."));
+            VBox.setVgrow(quickOpenList, Priority.ALWAYS);
+            quickOpenList.setCellFactory(lv -> new ListCell<QuickOpenItem>() {
+                @Override
+                protected void updateItem(QuickOpenItem item, boolean empty) {
+                    super.updateItem(item, empty);
+                    if (empty || item == null) {
+                        setText(null);
+                        setGraphic(null);
+                        return;
+                    }
+                    Label name = new Label(item.name);
+                    name.getStyleClass().add("quick-open-name");
+                    name.setMaxWidth(Double.MAX_VALUE);
+                    Label path = new Label(item.path);
+                    path.getStyleClass().add("quick-open-path");
+                    path.setMaxWidth(Double.MAX_VALUE);
+                    path.setWrapText(true);
+                    VBox box = new VBox(2, name, path);
+                    box.getStyleClass().add("search-result-item");
+                    box.maxWidthProperty().bind(quickOpenList.widthProperty().subtract(28));
+                    setGraphic(box);
+                    setText(null);
+                }
+            });
+
+            quickOpenDebounce = new Timeline(new KeyFrame(Duration.millis(250), e -> loadQuickOpenFiles(quickOpenField.getText())));
+            quickOpenDebounce.setCycleCount(1);
+
+            quickOpenField.textProperty().addListener((obs, o, n) -> {
+                if (quickOpenDebounce != null) {
+                    quickOpenDebounce.stop();
+                    quickOpenDebounce.playFromStart();
+                }
+            });
+
+            final Runnable openSelected = new Runnable() {
+                @Override
+                public void run() {
+                    QuickOpenItem sel = quickOpenList.getSelectionModel().getSelectedItem();
+                    if (sel == null || sel.path.trim().isEmpty()) return;
+                    quickOpenModal.hide();
+                    openFileInEditor(sel.path);
+                }
+            };
+
+            quickOpenList.setOnMouseClicked(e -> {
+                if (e.getClickCount() == 1) {
+                    // single click selects; Enter/double-click opens
+                }
+                if (e.getClickCount() >= 2) openSelected.run();
+            });
+            quickOpenList.setOnKeyPressed(e -> {
+                if (e.getCode() == KeyCode.ENTER) {
+                    openSelected.run();
+                    e.consume();
+                } else if (e.getCode() == KeyCode.ESCAPE) {
+                    quickOpenModal.hide();
+                    e.consume();
+                }
+            });
+
+            quickOpenField.setOnKeyPressed(e -> {
+                if (e.getCode() == KeyCode.DOWN) {
+                    if (!quickOpenList.getItems().isEmpty()) {
+                        int idx = quickOpenList.getSelectionModel().getSelectedIndex();
+                        int next = idx < 0 ? 0 : Math.min(idx + 1, quickOpenList.getItems().size() - 1);
+                        quickOpenList.getSelectionModel().select(next);
+                        quickOpenList.scrollTo(next);
+                    }
+                    e.consume();
+                } else if (e.getCode() == KeyCode.UP) {
+                    if (!quickOpenList.getItems().isEmpty()) {
+                        int idx = quickOpenList.getSelectionModel().getSelectedIndex();
+                        int next = idx <= 0 ? 0 : idx - 1;
+                        quickOpenList.getSelectionModel().select(next);
+                        quickOpenList.scrollTo(next);
+                    }
+                    e.consume();
+                } else if (e.getCode() == KeyCode.ENTER) {
+                    openSelected.run();
+                    e.consume();
+                } else if (e.getCode() == KeyCode.ESCAPE) {
+                    quickOpenModal.hide();
+                    e.consume();
+                }
+            });
+
+            Label kicker = new Label("ABRIR RÁPIDO");
+            kicker.getStyleClass().add("panel-kicker");
+            Label title = new Label("Ir para arquivo");
+            title.getStyleClass().add("panel-title");
+            Label sub = new Label("Digite parte do nome para filtrar. Enter abre, Esc fecha.");
+            sub.getStyleClass().add("panel-sub");
+            sub.setWrapText(true);
+
+            VBox content = new VBox(8, kicker, title, sub, quickOpenField, quickOpenStatus, quickOpenList);
+            content.setPadding(new Insets(18));
+            content.getStyleClass().add("quick-open-root");
+
+            quickOpenModal = new Stage();
+            styleModalStage(quickOpenModal, "Abrir rápido");
+            try {
+                Stage owner = primaryStage();
+                if (owner != null) quickOpenModal.initOwner(owner);
+                quickOpenModal.initModality(Modality.NONE);
+            } catch (Exception ignored) {}
+            HBox titleBar = buildModalTitleBar(quickOpenModal, "Abrir rápido");
+            VBox root = new VBox(0, titleBar, content);
+            VBox.setVgrow(content, Priority.ALWAYS);
+            Scene scene = new Scene(root, 720, 520);
+            try { java.net.URL css = NoturnoDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
+            scene.setOnKeyPressed(e -> {
+                if (e.getCode() == KeyCode.ESCAPE) {
+                    quickOpenModal.hide();
+                    e.consume();
+                }
+            });
+            quickOpenModal.setScene(scene);
+            quickOpenModal.setMinWidth(520);
+            quickOpenModal.setMinHeight(360);
+        }
+
+        quickOpenModal.show();
+        quickOpenModal.toFront();
+        if (quickOpenField != null) {
+            quickOpenField.requestFocus();
+            quickOpenField.selectAll();
+        }
+        loadQuickOpenFiles(quickOpenField == null ? "" : quickOpenField.getText());
+    }
+
+    private void loadQuickOpenFiles(String query) {
+        final String q = query == null ? "" : query.trim();
+        final int seq = ++quickOpenSeq;
+        if (quickOpenStatus != null) quickOpenStatus.setText("Carregando arquivos...");
+        runAsync(null, new Task<String>() {
+            @Override
+            protected String call() throws Exception {
+                return httpGet(apiBase() + "/workspace/files?q=" + urlEnc(q) + "&max=200", true);
+            }
+        }, result -> {
+            if (seq != quickOpenSeq) return;
+            try {
+                List<String> objs = extractJsonObjects(result, "files");
+                List<QuickOpenItem> items = new ArrayList<QuickOpenItem>();
+                for (String obj : objs) {
+                    String p = extractJsonString(obj, "path");
+                    String n = extractJsonString(obj, "name");
+                    if (p == null || p.trim().isEmpty()) continue;
+                    items.add(new QuickOpenItem(p, n));
+                }
+                if (quickOpenList != null) {
+                    quickOpenList.getItems().setAll(items);
+                    if (!items.isEmpty()) quickOpenList.getSelectionModel().select(0);
+                }
+                if (quickOpenStatus != null) {
+                    if (items.isEmpty()) {
+                        quickOpenStatus.setText(q.isEmpty() ? "Nenhum arquivo no workspace." : "Nenhum arquivo encontrado para \"" + q + "\".");
+                    } else {
+                        quickOpenStatus.setText(items.size() + " arquivo(s)" + (items.size() >= 200 ? " (limitado a 200)" : "") + ".");
+                    }
+                }
+            } catch (Exception ex) {
+                if (quickOpenList != null) quickOpenList.getItems().clear();
+                if (quickOpenStatus != null) quickOpenStatus.setText("Erro ao carregar arquivos.");
+            }
+        }, err -> {
+            if (seq != quickOpenSeq) return;
+            if (quickOpenList != null) quickOpenList.getItems().clear();
+            if (quickOpenStatus != null) {
+                String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
+                quickOpenStatus.setText("Erro ao carregar arquivos: " + msg);
+            }
+        });
+    }
 
     private void showIntelligenceModal() {
         if (intelligenceModal == null) {
@@ -2776,6 +2975,22 @@ public class NoturnoDesktop extends Application {
             this.line = line;
             this.column = column;
             this.preview = preview == null ? "" : preview;
+        }
+    }
+
+    private static final class QuickOpenItem {
+        final String path;
+        final String name;
+
+        QuickOpenItem(String path, String name) {
+            this.path = path == null ? "" : path;
+            String n = name == null ? "" : name.trim();
+            if (n.isEmpty()) {
+                String p = this.path.replace('\\', '/');
+                int slash = p.lastIndexOf('/');
+                n = slash >= 0 ? p.substring(slash + 1) : p;
+            }
+            this.name = n;
         }
     }
 
@@ -10022,6 +10237,7 @@ public class NoturnoDesktop extends Application {
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.CONTROL_DOWN), this::createNewFile);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.W, KeyCombination.CONTROL_DOWN), this::closeCurrentTab);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.O, KeyCombination.CONTROL_DOWN, KeyCombination.SHIFT_DOWN), this::openFolderPicker);
+        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.P, KeyCombination.CONTROL_DOWN), this::showQuickOpen);
     }
 
     private void copyToClipboard(String text) {

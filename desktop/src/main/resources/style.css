@@ -1387,3 +1387,10 @@
 .search-result-loc { -fx-text-fill: -c-accent; -fx-font-size: 11px; -fx-font-weight: 700; }
 .search-result-preview { -fx-text-fill: -c-fg-dim; -fx-font-size: 11px; }
 .search-result-item { -fx-padding: 2 0 2 0; }
+
+/* Quick open (Ctrl+P) */
+.quick-open-root { -fx-background-color: -c-surface; }
+.quick-open-input { -fx-font-size: 13px; }
+.quick-open-name { -fx-text-fill: -c-fg; -fx-font-size: 12px; -fx-font-weight: 700; }
+.quick-open-path { -fx-text-fill: -c-fg-dim; -fx-font-size: 10px; }
+.quick-open-list .list-cell { -fx-padding: 6 6 6 6; }
