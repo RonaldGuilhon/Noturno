@@ -1897,15 +1897,10 @@ public class NoturnoDesktop extends Application {
             if (trimmed.startsWith("- ID:") || trimmed.startsWith("- Hash") || trimmed.startsWith("- Gerado em:") || trimmed.startsWith("- Copia fiel:") || trimmed.startsWith("- Explicacao (item):") || trimmed.startsWith("- Arquivo origem:") || trimmed.startsWith("- Linhas:")) continue;
             // normaliza bullets
             if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) trimmed = "- " + trimmed.substring(2).trim();
-            // remove backticks excessivos e marcadores soltos de codigo inline pesado
-            String cleaned = trimmed.replace("`", "");
-            cleaned = cleaned.replace("**", "");
-            cleaned = cleaned.replace("__", "");
-            out.append(cleaned).append("\n");
+            out.append(trimmed).append("\n");
             if (out.length() > maxChars) break;
         }
         String r = out.toString().trim();
-        r = r.replace("```", "");
         r = r.replaceAll("\n{3,}", "\n\n");
         if (r.length() > maxChars) r = r.substring(0, maxChars).trim() + "...";
         return r;
@@ -2074,6 +2069,10 @@ public class NoturnoDesktop extends Application {
         for (int i = 0; i < codeSpans.size(); i++) {
             t = t.replace("@@CODE" + i + "@@", "<code>" + escapeHtml(codeSpans.get(i)) + "</code>");
         }
+        // remove marcadores markdown que sobraram (evita vazamento no tooltip)
+        t = t.replace("`", "");
+        t = t.replace("**", "");
+        t = t.replace("__", "");
         return t;
     }
 
