@@ -791,10 +791,10 @@ public class NoturnoDesktop extends Application {
             scroll.getStyleClass().add("intel-scroll");
             VBox.setVgrow(scroll, Priority.ALWAYS);
             VBox root = new VBox(0, titleBar, scroll);
-            Scene scene = new Scene(root, 860, 780);
+            Scene scene = new Scene(root, 1345, 780);
             try { java.net.URL css = NoturnoDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
             intelligenceModal.setScene(scene);
-            intelligenceModal.setMinWidth(760);
+            intelligenceModal.setMinWidth(1190);
             intelligenceModal.setMinHeight(560);
         }
         intelligenceModal.show();
@@ -1865,6 +1865,53 @@ public class NoturnoDesktop extends Application {
     }
 
     /** Converte Markdown em fragmento HTML: usado no preview e no tooltip didático. */
+    /** Compacta markdown para tooltip: remove ruido (headers/fences longos) e limita tamanho. */
+    private static String compactTooltipMarkdown(String md, int maxChars) {
+        if (md == null) return "";
+        String t = md.replace("\r\n", "\n").replace("\r", "\n").trim();
+        if (t.isEmpty()) return "";
+        StringBuilder out = new StringBuilder();
+        String[] lines = t.split("\n");
+        boolean inCode = false;
+        int codeLines = 0;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String trimmed = line.trim();
+            if (trimmed.startsWith("```")) {
+                if (!inCode) { inCode = true; codeLines = 0; out.append("\n"); continue; }
+                else { inCode = false; out.append("\n"); continue; }
+            }
+            if (inCode) {
+                if (codeLines++ < 6) { out.append(trimmed).append("\n"); }
+                continue;
+            }
+            if (trimmed.isEmpty()) { if (out.length() > 0 && out.charAt(out.length()-1) != '\n') out.append("\n"); continue; }
+            if (trimmed.startsWith("#")) {
+                String h = trimmed.replaceFirst("^#{1,6}\\s*", "").trim();
+                if (h.isEmpty()) continue;
+                String hl = h.toLowerCase();
+                if (hl.equals("explicacao") || hl.equals("explicação") || hl.equals("resumo") || hl.equals("detalhes")) continue;
+                out.append("**").append(h).append(":** ");
+                continue;
+            }
+            if (trimmed.startsWith("- ID:") || trimmed.startsWith("- Hash") || trimmed.startsWith("- Gerado em:") || trimmed.startsWith("- Copia fiel:") || trimmed.startsWith("- Explicacao (item):") || trimmed.startsWith("- Arquivo origem:") || trimmed.startsWith("- Linhas:")) continue;
+            // normaliza bullets
+            if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) trimmed = "- " + trimmed.substring(2).trim();
+            // remove backticks excessivos e marcadores soltos de codigo inline pesado
+            String cleaned = trimmed.replace("`", "");
+            cleaned = cleaned.replace("**", "");
+            cleaned = cleaned.replace("__", "");
+            out.append(cleaned).append("\n");
+            if (out.length() > maxChars) break;
+        }
+        String r = out.toString().trim();
+        r = r.replace("```", "");
+        r = r.replaceAll("\n{3,}", "\n\n");
+        if (r.length() > maxChars) r = r.substring(0, maxChars).trim() + "...";
+        return r;
+    }
+
+    /** Converte Markdown em fragmento HTML: usado no preview e no tooltip didático. */
     private String markdownToHtmlFragment(String md) {
         if (md == null) md = "";
         StringBuilder body = new StringBuilder();
@@ -2165,8 +2212,8 @@ public class NoturnoDesktop extends Application {
             if (ret != null && !ret.isEmpty()) meta.append(meta.length()>0?" . retorno: ":"retorno: ").append(ret);
             StringBuilder body = new StringBuilder();
             if (sig != null && !sig.isEmpty()) body.append("**Assinatura:** `").append(sig).append("`\n\n");
-            if (explanation != null && !explanation.trim().isEmpty()) body.append(explanation.trim());
-            else body.append("_Elemento identificado no codigo. Explicacao ainda nao gerada pelo Ollama._");
+            if (explanation != null && !explanation.trim().isEmpty()) body.append(compactTooltipMarkdown(explanation, 900));
+            else body.append("_Elemento identificado no codigo. Explicacao ainda nao gerada._");
             return new String[]{name == null ? key : name, meta.toString(), markdownToHtmlFragment(body.toString()), docPath == null ? "" : docPath};
         } catch (Exception ignored) {
             return new String[]{"","","",""};
@@ -2360,6 +2407,7 @@ public class NoturnoDesktop extends Application {
             if (!seen.add(head + "\u0000" + rawText)) continue;
             String text = stripDuplicateHeading(rawText, heading);
             if (text.trim().isEmpty()) continue;
+            text = compactTooltipMarkdown(text, 1200);
             String body = markdownToHtmlFragment(text);
             if (body.trim().isEmpty()) continue;
             boolean continuation = head.equals(lastHead);

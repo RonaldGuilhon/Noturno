@@ -325,7 +325,8 @@ public class SymbolDictionaryService {
         try {
             e.explainStatus = "EXECUTANDO"; e.explainError = "";
             String answer = ollamaService.chatPlain(
-                    "Voce e um assistente tecnico do Noturno. Explique codigo com precisao em portugues (pt-BR), em Markdown. "
+                    "Voce e um assistente tecnico do Noturno. Explique codigo com precisao em portugues (pt-BR), em Markdown simples. "
+                    + "Seja objetivo e curto. Use bullets curtos; evite cercas de codigo longas, tabelas grandes e repeticao. "
                     + "Nao invente comportamento. Quando algo nao puder ser confirmado, marque como 'Nao identificado' ou 'Inferencia'. "
                     + "Nao use agentes nem ferramentas; responda apenas com o texto solicitado.",
                     buildExplanationPrompt(root, e));
