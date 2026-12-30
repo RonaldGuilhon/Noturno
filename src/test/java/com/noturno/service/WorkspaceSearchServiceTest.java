@@ -10,12 +10,16 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.*;
 
 class WorkspaceSearchServiceTest {
 
     @TempDir
     Path temp;
+
+    @TempDir
+    Path outside;
 
     @Test
     void searchFindsLineAndRespectsLimit() throws Exception {
@@ -67,17 +71,48 @@ class WorkspaceSearchServiceTest {
 
     @Test
     void doesNotReturnPathsOutsideWorkspace() throws Exception {
-        // A normal in-workspace file should be found; service must never escape root.
-        Path inside = temp.resolve("inside.txt");
-        Files.write(inside, "findme".getBytes(StandardCharsets.UTF_8));
+        // Controle positivo: arquivo dentro do workspace é encontrado.
+        Files.write(temp.resolve("inside.txt"), "findme-inside".getBytes(StandardCharsets.UTF_8));
+
+        // Arquivo fora do workspace com token único.
+        Files.write(outside.resolve("secret.txt"), "findme-outside".getBytes(StandardCharsets.UTF_8));
+
+        // Tenta criar um escape dentro do workspace apontando para fora (junction/symlink).
+        Path leakLink = temp.resolve("leak");
+        boolean linkCreated = tryCreateLink(leakLink, outside);
+        assumeTrue(linkCreated, "Não foi possível criar junction/symlink no ambiente; teste de escape fora do workspace não aplicável");
+
         WorkspaceService ws = mock(WorkspaceService.class);
         when(ws.getWorkspaceRoot()).thenReturn(temp);
         WorkspaceSearchService svc = new WorkspaceSearchService(ws);
-        List<Map<String, Object>> r = svc.search("findme", false, null, 10);
-        assertEquals(1, r.size());
-        String path = String.valueOf(r.get(0).get("path"));
-        assertFalse(path.contains(".."));
-        assertEquals("inside.txt", path.replace('\\', '/'));
+
+        List<Map<String, Object>> outsideHits = svc.search("findme-outside", false, null, 20);
+        assertTrue(outsideHits.isEmpty(), "não deve retornar match de arquivo fora do workspace via escape: " + outsideHits);
+
+        List<Map<String, Object>> insideHits = svc.search("findme-inside", false, null, 20);
+        assertEquals(1, insideHits.size());
+        assertEquals("inside.txt", String.valueOf(insideHits.get(0).get("path")).replace('\\', '/'));
+    }
+
+    private static boolean tryCreateLink(Path link, Path target) {
+        // Primeiro tenta junction no Windows (não exige admin).
+        try {
+            Process p = new ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString())
+                    .redirectErrorStream(true)
+                    .start();
+            int code = p.waitFor();
+            if (code == 0 && Files.exists(link)) {
+                return true;
+            }
+        } catch (Exception ignored) {
+            // tenta symlink abaixo
+        }
+        try {
+            Files.createSymbolicLink(link, target);
+            return Files.exists(link);
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 }
 
