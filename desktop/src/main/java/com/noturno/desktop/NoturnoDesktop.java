@@ -615,6 +615,7 @@ public class NoturnoDesktop extends Application {
         rail.setAlignment(Pos.TOP_CENTER);
 
         Button navExplorer = railBtn(railIcon("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"), "Explorador");
+        Button navSearch = railBtn(railIcon("M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"), "Busca");
         Button navGit = railBtn(railIcon("M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4zm-4 0H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3z"), "Git");
         Button navProj = railBtn(railIcon("M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"), "Projetos");
         Button navTerm = railBtn(railIcon("M7 6L5.6 7.4L9.2 11L5.6 14.6L7 16L12 11ZM13 15h7v2h-7z"), "Terminal");
@@ -624,6 +625,7 @@ public class NoturnoDesktop extends Application {
         Button navSettings = railBtn(railIcon("M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"), "Configura\u00e7\u00f5es");
 
         navExplorer.setOnAction(e -> toggleSidePanel("explorer"));
+        navSearch.setOnAction(e -> toggleSidePanel("search"));
         navGit.setOnAction(e -> toggleSidePanel("git"));
         navProj.setOnAction(e -> toggleSidePanel("projects"));
         navTerm.setOnAction(e -> showBottomDock());
@@ -631,25 +633,26 @@ public class NoturnoDesktop extends Application {
         navActivity.setOnAction(e -> toggleSidePanel("activity"));
         navSettings.setOnAction(e -> toggleSidePanel("settings"));
 
-        rail.getChildren().addAll(navExplorer, navGit, navProj, navTerm, navIntel, navActivity, grow, navSettings);
+        rail.getChildren().addAll(navExplorer, navSearch, navGit, navProj, navTerm, navIntel, navActivity, grow, navSettings);
         // store refs by userData
         navExplorer.setUserData("explorer");
+        navSearch.setUserData("search");
         navGit.setUserData("git");
         navProj.setUserData("projects");
         navActivity.setUserData("activity");
         navSettings.setUserData("settings");
-        railButtons = new Button[]{navExplorer, navGit, navProj, navActivity, navSettings};
+        railButtons = new Button[]{navExplorer, navSearch, navGit, navProj, navActivity, navSettings};
         rail.setUserData(railButtons);
 
         explorerPanel = buildExplorerPanel();
-        searchPanel = buildPlaceholderPanel("BUSCA", "Busca no projeto", "A busca global no workspace ser\u00e1 conectada aqui. Use o Explorador e o Terminal (grep) enquanto isso.", "Abrir terminal", () -> { showBottomDock(); terminalInput.requestFocus(); });
+        searchPanel = buildSearchPanel();
         gitPanel = buildPlaceholderPanel("GIT", "Controle de vers\u00e3o", "Integra\u00e7\u00e3o Git visual planejada. Use o terminal integrado para comandos git no projeto aberto.", "Focar terminal", () -> { showBottomDock(); terminalInput.setText("git status"); terminalInput.requestFocus(); });
         extensionsPanel = buildPlaceholderPanel("EXTENS\u00d5ES", "Extens\u00f5es", "Gerenciador de extens\u00f5es planejado. A arquitetura atual foca no n\u00facleo IDE + Ollama local.", null, null);
         projectsPanel = buildProjectsPanel();
         settingsPanel = buildSettingsPanel();
         activityPanel = buildActivityPanel();
 
-        // Pain\u00e9is removidos da rail (Busca/Extens\u00f5es/IA) n\u00e3o aparecem no menu lateral.
+        // Pain\u00e9is removidos da rail (Extens\u00f5es/IA) n\u00e3o aparecem no menu lateral.
         sidePanelStack = new StackPane(explorerPanel, searchPanel, gitPanel, extensionsPanel, projectsPanel, settingsPanel, activityPanel);
         searchPanel.setVisible(false); searchPanel.setManaged(false);
         gitPanel.setVisible(false); gitPanel.setManaged(false);
@@ -2760,6 +2763,156 @@ public class NoturnoDesktop extends Application {
         b.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         b.setFocusTraversable(false);
         return b;
+    }
+
+    private static final class SearchResultItem {
+        final String path;
+        final int line;
+        final int column;
+        final String preview;
+
+        SearchResultItem(String path, int line, int column, String preview) {
+            this.path = path == null ? "" : path;
+            this.line = line;
+            this.column = column;
+            this.preview = preview == null ? "" : preview;
+        }
+    }
+
+    private VBox buildSearchPanel() {
+        Label kicker = new Label("BUSCA");
+        kicker.getStyleClass().add("panel-kicker");
+        Label title = new Label("Busca no projeto");
+        title.getStyleClass().add("panel-title");
+        Label sub = new Label("Pesquise texto no workspace. Clique em um resultado para abrir no editor.");
+        sub.getStyleClass().add("panel-sub");
+        sub.setWrapText(true);
+
+        TextField queryField = new TextField();
+        queryField.setPromptText("Buscar no projeto...");
+        queryField.setMaxWidth(Double.MAX_VALUE);
+
+        CheckBox regexToggle = new CheckBox("Regex");
+        regexToggle.getStyleClass().add("search-regex-toggle");
+        Button searchBtn = new Button("Buscar");
+        searchBtn.getStyleClass().add("primary-cta");
+        HBox options = new HBox(10, regexToggle, searchBtn);
+        options.setAlignment(Pos.CENTER_LEFT);
+
+        Label statusLabel = new Label("Digite um termo e clique em Buscar.");
+        statusLabel.getStyleClass().add("search-status");
+        statusLabel.setWrapText(true);
+
+        ListView<SearchResultItem> resultsList = new ListView<SearchResultItem>();
+        resultsList.getStyleClass().add("search-results");
+        resultsList.setPlaceholder(new Label("Nenhum resultado."));
+        VBox.setVgrow(resultsList, Priority.ALWAYS);
+        resultsList.setCellFactory(lv -> new ListCell<SearchResultItem>() {
+            @Override
+            protected void updateItem(SearchResultItem item, boolean empty) {
+                super.updateItem(item, empty);
+                if (empty || item == null) {
+                    setText(null);
+                    setGraphic(null);
+                    return;
+                }
+                Label loc = new Label(item.path + ":" + item.line);
+                loc.getStyleClass().add("search-result-loc");
+                loc.setWrapText(true);
+                loc.setMaxWidth(Double.MAX_VALUE);
+                Label prev = new Label(item.preview);
+                prev.getStyleClass().add("search-result-preview");
+                prev.setWrapText(true);
+                prev.setMaxWidth(Double.MAX_VALUE);
+                VBox box = new VBox(2, loc, prev);
+                box.getStyleClass().add("search-result-item");
+                box.maxWidthProperty().bind(resultsList.widthProperty().subtract(28));
+                setGraphic(box);
+                setText(null);
+            }
+        });
+
+        Runnable runSearch = () -> {
+            final String q = queryField.getText() == null ? "" : queryField.getText().trim();
+            final boolean regex = regexToggle.isSelected();
+            if (q.isEmpty()) {
+                resultsList.getItems().clear();
+                statusLabel.setText("Digite um termo para buscar.");
+                return;
+            }
+            statusLabel.setText("Buscando...");
+            searchBtn.setDisable(true);
+            runAsync("Buscando no workspace...", new Task<String>() {
+                @Override
+                protected String call() throws Exception {
+                    String url = apiBase() + "/workspace/search?q=" + urlEnc(q) + "&regex=" + regex + "&max=200";
+                    return httpGet(url, true);
+                }
+            }, result -> {
+                searchBtn.setDisable(false);
+                try {
+                    List<String> objs = extractJsonObjects(result, "results");
+                    List<SearchResultItem> items = new ArrayList<SearchResultItem>();
+                    for (String obj : objs) {
+                        String p = extractJsonString(obj, "path");
+                        int ln = extractJsonInt(obj, "line");
+                        int col = extractJsonInt(obj, "column");
+                        String prev = extractJsonString(obj, "preview");
+                        if (p == null) p = "";
+                        items.add(new SearchResultItem(p, ln > 0 ? ln : 1, col > 0 ? col : 1, prev == null ? "" : prev));
+                    }
+                    resultsList.getItems().setAll(items);
+                    Boolean truncated = extractJsonBooleanObj(result, "truncated");
+                    if (items.isEmpty()) {
+                        statusLabel.setText("Sem resultados.");
+                    } else {
+                        String msg = items.size() + " resultado(s).";
+                        if (Boolean.TRUE.equals(truncated)) msg += " Resultado limitado (mostrando os primeiros).";
+                        statusLabel.setText(msg);
+                    }
+                } catch (Exception ex) {
+                    resultsList.getItems().clear();
+                    statusLabel.setText("Erro ao ler resultados da busca.");
+                    showError("Busca no projeto", "Nao foi possivel interpretar o resultado: " + ex.getMessage());
+                }
+            }, err -> {
+                searchBtn.setDisable(false);
+                resultsList.getItems().clear();
+                String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
+                if (msg.contains("400")) {
+                    statusLabel.setText("Erro na busca: verifique a expressão/regex.");
+                    showError("Busca no projeto", "A busca falhou (expressão inválida ou requisição incorreta).\n\n" + msg);
+                } else {
+                    statusLabel.setText("Erro ao buscar no projeto.");
+                    showError("Busca no projeto", msg);
+                }
+            });
+        };
+
+        searchBtn.setOnAction(e -> runSearch.run());
+        queryField.setOnAction(e -> runSearch.run());
+
+        resultsList.setOnMouseClicked(e -> {
+            SearchResultItem sel = resultsList.getSelectionModel().getSelectedItem();
+            if (sel == null || sel.path.trim().isEmpty()) return;
+            openFileAtLine(sel.path, sel.line);
+        });
+        resultsList.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.ENTER) {
+                SearchResultItem sel = resultsList.getSelectionModel().getSelectedItem();
+                if (sel != null && !sel.path.trim().isEmpty()) openFileAtLine(sel.path, sel.line);
+            }
+        });
+
+        VBox content = new VBox(8, kicker, title, sub, queryField, options, statusLabel, resultsList);
+        content.setPadding(new Insets(18));
+        VBox.setVgrow(resultsList, Priority.ALWAYS);
+        VBox box = new VBox(content);
+        VBox.setVgrow(content, Priority.ALWAYS);
+        box.getStyleClass().add("side-panel");
+        box.setPrefWidth(320);
+        box.setMinWidth(260);
+        return box;
     }
 
     private VBox buildPlaceholderPanel(String kickerText, String titleText, String body, String actionText, Runnable action) {
@@ -6093,6 +6246,11 @@ public class NoturnoDesktop extends Application {
 
     private void openFileInEditor(final String path) {
         openFileInEditorAtLine(path, 0);
+    }
+
+    /** Abre um arquivo no editor e posiciona o cursor na linha informada (1-based). */
+    private void openFileAtLine(final String path, final int line) {
+        openFileInEditorAtLine(path, line);
     }
 
     /**

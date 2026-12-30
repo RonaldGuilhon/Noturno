@@ -1376,3 +1376,14 @@
     -fx-border-color: #22262e;
     -fx-border-radius: 8;
 }
+
+/* Search panel */
+.search-regex-toggle { -fx-text-fill: -c-fg-dim; -fx-font-size: 11px; }
+.search-status { -fx-text-fill: -c-fg-dim; -fx-font-size: 11px; }
+.search-results { -fx-background-color: transparent; -fx-background-insets: 0; -fx-padding: 0; }
+.search-results .list-cell { -fx-background-color: transparent; -fx-padding: 6 4 6 4; }
+.search-results .list-cell:filled:hover { -fx-background-color: -c-surface; }
+.search-results .list-cell:filled:selected { -fx-background-color: #232833; }
+.search-result-loc { -fx-text-fill: -c-accent; -fx-font-size: 11px; -fx-font-weight: 700; }
+.search-result-preview { -fx-text-fill: -c-fg-dim; -fx-font-size: 11px; }
+.search-result-item { -fx-padding: 2 0 2 0; }
