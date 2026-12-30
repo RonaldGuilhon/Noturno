@@ -5067,8 +5067,12 @@ public class NoturnoDesktop extends Application {
                 "M13 3a9 9 0 0 0-9 9H1l3.9 3.9L9 12H6a7 7 0 1 1 7 7c-1.9 0-3.6-.8-4.9-2l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2V8h-1.5z",
                 "Historico de conversas",
                 e -> openHistoryModal());
+        Button changeHistoryBtn = chatActionIcon(
+                "M3 5h18v2H3V5zm0 6h18v2H3v-2zm0 6h12v2H3v-2zm15 0 4 4-4 4v-3h-4v-2h4v-3z",
+                "Histórico de alterações da IA",
+                e -> openChangeHistoryModal());
         HBox headerRow = new HBox(6, chatModelLabel, chatHeaderSpacer, historyBtn,
-                reviewChanges, copyConversation, selectConversation);
+                changeHistoryBtn, reviewChanges, copyConversation, selectConversation);
         headerRow.setAlignment(Pos.CENTER_LEFT);
         VBox header = new VBox(0, headerRow);
         header.getStyleClass().add("ai-header");
@@ -7482,6 +7486,291 @@ public class NoturnoDesktop extends Application {
     }
 
     // --------------------- Revisao de alteracoes propostas pela IA ---------------------
+
+    private static final class ChangeProposalItem {
+        final String proposalId;
+        final String status;
+        final String operation;
+        final String path;
+        final String newPath;
+        final String createdAt;
+        final int additions;
+        final int deletions;
+
+        ChangeProposalItem(String proposalId, String status, String operation, String path,
+                           String newPath, String createdAt, int additions, int deletions) {
+            this.proposalId = proposalId;
+            this.status = status;
+            this.operation = operation;
+            this.path = path;
+            this.newPath = newPath;
+            this.createdAt = createdAt;
+            this.additions = additions;
+            this.deletions = deletions;
+        }
+
+        boolean canRollback() {
+            if (!"APPLIED".equalsIgnoreCase(nz(status))) return false;
+            String op = nz(operation).toUpperCase(Locale.ROOT);
+            return "WRITE".equals(op) || "RENAME".equals(op) || "MKDIR".equals(op);
+        }
+
+        boolean canReject() {
+            String st = nz(status).toUpperCase(Locale.ROOT);
+            return "PENDING".equals(st) || "FAILED".equals(st);
+        }
+
+        @Override public String toString() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("[").append(nz(status)).append("] ");
+            sb.append(nz(operation)).append(" ");
+            sb.append(nz(path));
+            if (newPath != null && !newPath.trim().isEmpty()) sb.append(" -> ").append(newPath.trim());
+            if (createdAt != null && !createdAt.trim().isEmpty()) sb.append("  ·  ").append(createdAt.trim());
+            if ("WRITE".equalsIgnoreCase(nz(operation))) {
+                sb.append("  (+").append(Math.max(0, additions)).append("/-").append(Math.max(0, deletions)).append(")");
+            }
+            return sb.toString();
+        }
+    }
+
+    private void openChangeHistoryModal() {
+        final Stage modal = new Stage();
+        Stage owner = primaryStage();
+        if (owner != null) modal.initOwner(owner);
+        modal.initModality(Modality.NONE);
+        styleModalStage(modal, "Alterações da IA");
+
+        HBox header = buildModalTitleBar(modal, "Alterações da IA");
+
+        final ListView<ChangeProposalItem> list = new ListView<ChangeProposalItem>();
+        list.setPlaceholder(new Label("Nenhuma alteração encontrada."));
+        VBox.setVgrow(list, Priority.ALWAYS);
+
+        Button refresh = new Button("Atualizar");
+        refresh.getStyleClass().add("ghost-btn");
+        Button viewDiff = new Button("Ver diff");
+        viewDiff.getStyleClass().add("ghost-btn");
+        Button rollback = new Button("Reverter");
+        rollback.getStyleClass().add("ghost-btn");
+        Button reject = new Button("Rejeitar");
+        reject.getStyleClass().add("ghost-btn");
+        Button close = new Button("Fechar");
+        close.getStyleClass().add("ghost-btn");
+        close.setOnAction(e -> modal.close());
+
+        HBox actions = new HBox(8, refresh, viewDiff, rollback, reject, close);
+        actions.setPadding(new Insets(10, 14, 12, 14));
+
+        final Runnable updateActions = new Runnable() {
+            @Override public void run() {
+                ChangeProposalItem sel = list.getSelectionModel().getSelectedItem();
+                boolean has = sel != null;
+                viewDiff.setDisable(!has);
+                rollback.setDisable(!has || !sel.canRollback());
+                reject.setDisable(!has || !sel.canReject());
+            }
+        };
+        list.getSelectionModel().selectedItemProperty().addListener((obs, o, n) -> updateActions.run());
+        updateActions.run();
+
+        final Runnable load = new Runnable() {
+            @Override public void run() {
+                runAsync("Carregando alterações da IA...", new Task<String>() {
+                    @Override protected String call() throws Exception {
+                        return httpGet(apiBase() + "/changes", true);
+                    }
+                }, result -> {
+                    String selectedId = null;
+                    ChangeProposalItem prev = list.getSelectionModel().getSelectedItem();
+                    if (prev != null) selectedId = prev.proposalId;
+                    list.getItems().setAll(parseChangeProposalItems(result));
+                    if (selectedId != null) {
+                        for (ChangeProposalItem it : list.getItems()) {
+                            if (selectedId.equals(it.proposalId)) {
+                                list.getSelectionModel().select(it);
+                                break;
+                            }
+                        }
+                    }
+                    updateActions.run();
+                }, err -> showError("Erro ao carregar alterações", err == null ? "erro" : err.getMessage()));
+            }
+        };
+
+        refresh.setOnAction(e -> load.run());
+
+        viewDiff.setOnAction(e -> {
+            final ChangeProposalItem sel = list.getSelectionModel().getSelectedItem();
+            if (sel == null || sel.proposalId == null) return;
+            showProposalDiffReadOnly(sel.proposalId);
+        });
+
+        rollback.setOnAction(e -> {
+            final ChangeProposalItem sel = list.getSelectionModel().getSelectedItem();
+            if (sel == null || sel.proposalId == null || !sel.canRollback()) return;
+            rollback.setDisable(true);
+            runAsync("Revertendo alteração...", new Task<String>() {
+                @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/changes/" + urlEnc(sel.proposalId) + "/rollback", "POST", "{}", true);
+                }
+            }, result -> {
+                status("Alteração revertida");
+                refreshWorkspace(true);
+                java.util.List<String> affected = new java.util.ArrayList<String>();
+                if (sel.path != null && !sel.path.trim().isEmpty()) affected.add(sel.path);
+                if (sel.newPath != null && !sel.newPath.trim().isEmpty()) affected.add(sel.newPath);
+                if (!affected.isEmpty()) reloadOpenTabsForPaths(affected);
+                load.run();
+            }, err -> {
+                updateActions.run();
+                showError("Erro ao reverter", err == null ? "erro" : err.getMessage());
+            });
+        });
+
+        reject.setOnAction(e -> {
+            final ChangeProposalItem sel = list.getSelectionModel().getSelectedItem();
+            if (sel == null || sel.proposalId == null || !sel.canReject()) return;
+            reject.setDisable(true);
+            runAsync("Rejeitando alteração...", new Task<String>() {
+                @Override protected String call() throws Exception {
+                    return httpSend(apiBase() + "/changes/" + urlEnc(sel.proposalId) + "/reject", "POST", "{}", true);
+                }
+            }, result -> {
+                status("Alteração rejeitada");
+                load.run();
+            }, err -> {
+                updateActions.run();
+                showError("Erro ao rejeitar", err == null ? "erro" : err.getMessage());
+            });
+        });
+
+        VBox root = new VBox(header, list, actions);
+        root.setStyle("-fx-background-color: #121418;");
+        VBox.setVgrow(list, Priority.ALWAYS);
+        VBox.setMargin(list, new Insets(12, 12, 0, 12));
+
+        Scene scene = new Scene(root, 980, 640);
+        scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+        scene.setOnKeyPressed(ev -> { if (ev.getCode() == KeyCode.ESCAPE) modal.close(); });
+        modal.setScene(scene);
+        modal.show();
+        load.run();
+    }
+
+    private void showProposalDiffReadOnly(final String proposalId) {
+        if (proposalId == null || proposalId.trim().isEmpty()) return;
+        runAsync("Carregando diff...", new Task<String>() {
+            @Override protected String call() throws Exception {
+                return httpGet(apiBase() + "/changes/" + urlEnc(proposalId) + "/diff", true);
+            }
+        }, result -> {
+            String diff = extractJsonString(result, "diff");
+            String path = extractJsonString(result, "path");
+            String operation = extractJsonString(result, "operation");
+            String newPath = extractJsonString(result, "newPath");
+            String status = extractJsonString(result, "status");
+            int additions = extractJsonInt(result, "additions");
+            int deletions = extractJsonInt(result, "deletions");
+            openDiffViewerModal(proposalId, path, diff, operation, newPath, status, additions, deletions);
+        }, err -> showError("Erro ao carregar diff", err == null ? "erro" : err.getMessage()));
+    }
+
+    private void openDiffViewerModal(String proposalId, String path, String diff, String operation,
+                                     String newPath, String status, int additions, int deletions) {
+        final Stage modal = new Stage();
+        Stage owner = primaryStage();
+        if (owner != null) modal.initOwner(owner);
+        modal.initModality(Modality.NONE);
+        String title = "Diff da alteração" + (path == null || path.trim().isEmpty() ? "" : " - " + path);
+        styleModalStage(modal, title);
+
+        Button close = new Button("Fechar");
+        close.getStyleClass().add("ghost-btn");
+        close.setOnAction(e -> modal.close());
+        HBox header = buildModalTitleBar(modal, "Diff da alteração", close);
+
+        final String op = (operation == null || operation.trim().isEmpty()) ? "WRITE" : operation.trim().toUpperCase(Locale.ROOT);
+        final boolean isWrite = "WRITE".equals(op);
+
+        Label opLabel = new Label("Operação: " + op + (status == null || status.trim().isEmpty() ? "" : "   |   Status: " + status.trim()));
+        opLabel.getStyleClass().add("muted");
+        Label pathLabel = new Label("Arquivo: " + (path == null || path.trim().isEmpty() ? "(desconhecido)" : path));
+        pathLabel.getStyleClass().add("muted");
+        pathLabel.setWrapText(true);
+
+        VBox infoBox = new VBox(4, opLabel, pathLabel);
+        if (newPath != null && !newPath.trim().isEmpty()) {
+            Label destLabel = new Label("Destino: " + newPath.trim());
+            destLabel.getStyleClass().add("muted");
+            destLabel.setWrapText(true);
+            infoBox.getChildren().add(destLabel);
+        }
+        if (isWrite) {
+            Label statsLabel = new Label("Alterações: +" + Math.max(0, additions) + " / -" + Math.max(0, deletions));
+            statsLabel.getStyleClass().add("muted");
+            infoBox.getChildren().add(statsLabel);
+        }
+        if (proposalId != null && !proposalId.trim().isEmpty()) {
+            Label idLabel = new Label("Proposta: " + proposalId.trim());
+            idLabel.getStyleClass().add("muted");
+            infoBox.getChildren().add(idLabel);
+        }
+        infoBox.setPadding(new Insets(8, 12, 0, 12));
+
+        final String display;
+        if (!isWrite) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Operação proposta: ").append(op).append("\n");
+            sb.append("Origem: ").append(path == null ? "" : path).append("\n");
+            if (newPath != null && !newPath.trim().isEmpty()) {
+                sb.append("Destino: ").append(newPath.trim()).append("\n");
+            }
+            sb.append("\n(Vista somente leitura)");
+            display = sb.toString();
+        } else {
+            String d = diff == null ? "" : diff;
+            display = d.trim().isEmpty() ? "(sem diferenças)" : d;
+        }
+
+        TextArea diffArea = new TextArea(display);
+        diffArea.setEditable(false);
+        diffArea.setWrapText(false);
+        diffArea.getStyleClass().add("proposal-diff");
+        diffArea.setStyle("-fx-font-family: 'Consolas'; -fx-font-size: 12px;");
+
+        BorderPane root = new BorderPane();
+        root.setTop(new VBox(header, infoBox));
+        root.setCenter(diffArea);
+        BorderPane.setMargin(diffArea, new Insets(12));
+        root.setStyle("-fx-background-color: #121418;");
+
+        Scene scene = new Scene(root, 980, 700);
+        scene.getStylesheets().add(getClass().getResource("/style.css").toExternalForm());
+        scene.setOnKeyPressed(ev -> { if (ev.getCode() == KeyCode.ESCAPE) modal.close(); });
+        modal.setScene(scene);
+        modal.show();
+    }
+
+    private List<ChangeProposalItem> parseChangeProposalItems(String json) {
+        List<ChangeProposalItem> out = new ArrayList<ChangeProposalItem>();
+        if (json == null) return out;
+        Matcher obj = Pattern.compile("\\{[^{}]*\\}").matcher(json);
+        while (obj.find()) {
+            String o = obj.group();
+            String id = extractJsonString(o, "proposalId");
+            if (id == null || id.trim().isEmpty()) continue;
+            String status = extractJsonString(o, "status");
+            String operation = extractJsonString(o, "operation");
+            String path = extractJsonString(o, "path");
+            String newPath = extractJsonString(o, "newPath");
+            String createdAt = extractJsonString(o, "createdAt");
+            int additions = extractJsonInt(o, "additions");
+            int deletions = extractJsonInt(o, "deletions");
+            out.add(new ChangeProposalItem(id, status, operation, path, newPath, createdAt, additions, deletions));
+        }
+        return out;
+    }
 
     private void showProposalReview(final String proposalId) {
         if (proposalId == null || proposalId.trim().isEmpty()) return;
