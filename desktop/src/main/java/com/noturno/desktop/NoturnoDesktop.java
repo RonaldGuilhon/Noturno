@@ -216,7 +216,6 @@ public class NoturnoDesktop extends Application {
     private double lastChatDividerPos = 0.66;
     private Button[] railButtons;
     private VBox explorerPanel;
-    private VBox searchPanel;
     private VBox gitPanel;
     private VBox extensionsPanel;
     private VBox projectsPanel;
@@ -350,7 +349,7 @@ public class NoturnoDesktop extends Application {
 
         Button homeBtn = iconActionSvg("M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z", "Início", e -> openHomeTab());
 
-        Button quickOpenBtn = iconActionSvg("M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z", "Abrir rápido (Ctrl+P)", e -> showQuickOpen());
+        Button quickOpenBtn = iconActionSvg("M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z", "Buscar / Ir para arquivo (Ctrl+P)", e -> showQuickOpen("files"));
 
         modelBox.valueProperty().addListener((obs, o, n) -> {
             if (chatModelLabel != null) chatModelLabel.setText("Modelo: " + (n == null || n.trim().isEmpty() ? DEFAULT_MODEL : n.trim()));
@@ -638,7 +637,6 @@ public class NoturnoDesktop extends Application {
         rail.setAlignment(Pos.TOP_CENTER);
 
         Button navExplorer = railBtn(railIcon("M10 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2h-8l-2-2z"), "Explorador");
-        Button navSearch = railBtn(railIcon("M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"), "Busca");
         Button navGit = railBtn(railIcon("M14 4l2.29 2.29-2.88 2.88 1.42 1.42 2.88-2.88L20 10V4zm-4 0H4v6l2.29-2.29 4.71 4.7V20h2v-8.41l-5.29-5.3z"), "Git");
         Button navProj = railBtn(railIcon("M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z"), "Projetos");
         Button navTerm = railBtn(railIcon("M7 6L5.6 7.4L9.2 11L5.6 14.6L7 16L12 11ZM13 15h7v2h-7z"), "Terminal");
@@ -648,7 +646,6 @@ public class NoturnoDesktop extends Application {
         Button navSettings = railBtn(railIcon("M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58c.18-.14.23-.41.12-.61l-1.92-3.32c-.12-.22-.37-.29-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54c-.04-.24-.24-.41-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58c-.18.14-.23.41-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"), "Configura\u00e7\u00f5es");
 
         navExplorer.setOnAction(e -> toggleSidePanel("explorer"));
-        navSearch.setOnAction(e -> toggleSidePanel("search"));
         navGit.setOnAction(e -> toggleSidePanel("git"));
         navProj.setOnAction(e -> toggleSidePanel("projects"));
         navTerm.setOnAction(e -> showBottomDock());
@@ -656,19 +653,17 @@ public class NoturnoDesktop extends Application {
         navActivity.setOnAction(e -> toggleSidePanel("activity"));
         navSettings.setOnAction(e -> toggleSidePanel("settings"));
 
-        rail.getChildren().addAll(navExplorer, navSearch, navGit, navProj, navTerm, navIntel, navActivity, grow, navSettings);
+        rail.getChildren().addAll(navExplorer, navGit, navProj, navTerm, navIntel, navActivity, grow, navSettings);
         // store refs by userData
         navExplorer.setUserData("explorer");
-        navSearch.setUserData("search");
         navGit.setUserData("git");
         navProj.setUserData("projects");
         navActivity.setUserData("activity");
         navSettings.setUserData("settings");
-        railButtons = new Button[]{navExplorer, navSearch, navGit, navProj, navActivity, navSettings};
+        railButtons = new Button[]{navExplorer, navGit, navProj, navActivity, navSettings};
         rail.setUserData(railButtons);
 
         explorerPanel = buildExplorerPanel();
-        searchPanel = buildSearchPanel();
         gitPanel = buildPlaceholderPanel("GIT", "Controle de vers\u00e3o", "Integra\u00e7\u00e3o Git visual planejada. Use o terminal integrado para comandos git no projeto aberto.", "Focar terminal", () -> { showBottomDock(); terminalInput.setText("git status"); terminalInput.requestFocus(); });
         extensionsPanel = buildPlaceholderPanel("EXTENS\u00d5ES", "Extens\u00f5es", "Gerenciador de extens\u00f5es planejado. A arquitetura atual foca no n\u00facleo IDE + Ollama local.", null, null);
         projectsPanel = buildProjectsPanel();
@@ -676,8 +671,7 @@ public class NoturnoDesktop extends Application {
         activityPanel = buildActivityPanel();
 
         // Pain\u00e9is removidos da rail (Extens\u00f5es/IA) n\u00e3o aparecem no menu lateral.
-        sidePanelStack = new StackPane(explorerPanel, searchPanel, gitPanel, extensionsPanel, projectsPanel, settingsPanel, activityPanel);
-        searchPanel.setVisible(false); searchPanel.setManaged(false);
+        sidePanelStack = new StackPane(explorerPanel, gitPanel, extensionsPanel, projectsPanel, settingsPanel, activityPanel);
         gitPanel.setVisible(false); gitPanel.setManaged(false);
         extensionsPanel.setVisible(false); extensionsPanel.setManaged(false);
         projectsPanel.setVisible(false); projectsPanel.setManaged(false);
@@ -727,7 +721,6 @@ public class NoturnoDesktop extends Application {
         activeNav = name;
         setSidePanelVisible(true);
         setPanelVisible(explorerPanel, "explorer".equals(name));
-        setPanelVisible(searchPanel, "search".equals(name));
         setPanelVisible(gitPanel, "git".equals(name));
         setPanelVisible(extensionsPanel, "extensions".equals(name));
         setPanelVisible(projectsPanel, "projects".equals(name));
@@ -800,12 +793,22 @@ public class NoturnoDesktop extends Application {
 
     private Stage quickOpenModal;
     private TextField quickOpenField;
-    private ListView<QuickOpenItem> quickOpenList;
+    private ListView<Object> quickOpenList;
     private Label quickOpenStatus;
     private Timeline quickOpenDebounce;
     private volatile int quickOpenSeq = 0;
+    private String quickOpenMode = "files"; // files | text
+    private CheckBox quickOpenRegex;
+    private ToggleButton quickOpenModeFilesBtn;
+    private ToggleButton quickOpenModeTextBtn;
+    private Label quickOpenTitle;
+    private Label quickOpenSub;
 
     private void showQuickOpen() {
+        showQuickOpen("files");
+    }
+
+    private void showQuickOpen(final String mode) {
         if (quickOpenModal == null) {
             quickOpenField = new TextField();
             quickOpenField.setPromptText("Buscar arquivo por nome...");
@@ -816,35 +819,56 @@ public class NoturnoDesktop extends Application {
             quickOpenStatus.getStyleClass().add("search-status");
             quickOpenStatus.setWrapText(true);
 
-            quickOpenList = new ListView<QuickOpenItem>();
+            quickOpenList = new ListView<Object>();
             quickOpenList.getStyleClass().addAll("search-results", "quick-open-list");
-            quickOpenList.setPlaceholder(new Label("Nenhum arquivo encontrado."));
+            quickOpenList.setPlaceholder(new Label("Nenhum resultado."));
             VBox.setVgrow(quickOpenList, Priority.ALWAYS);
-            quickOpenList.setCellFactory(lv -> new ListCell<QuickOpenItem>() {
+            quickOpenList.setCellFactory(lv -> new ListCell<Object>() {
                 @Override
-                protected void updateItem(QuickOpenItem item, boolean empty) {
+                protected void updateItem(Object item, boolean empty) {
                     super.updateItem(item, empty);
                     if (empty || item == null) {
                         setText(null);
                         setGraphic(null);
                         return;
                     }
-                    Label name = new Label(item.name);
-                    name.getStyleClass().add("quick-open-name");
-                    name.setMaxWidth(Double.MAX_VALUE);
-                    Label path = new Label(item.path);
-                    path.getStyleClass().add("quick-open-path");
-                    path.setMaxWidth(Double.MAX_VALUE);
-                    path.setWrapText(true);
-                    VBox box = new VBox(2, name, path);
-                    box.getStyleClass().add("search-result-item");
-                    box.maxWidthProperty().bind(quickOpenList.widthProperty().subtract(28));
-                    setGraphic(box);
-                    setText(null);
+                    if (item instanceof SearchResultItem) {
+                        SearchResultItem s = (SearchResultItem) item;
+                        Label loc = new Label(s.path + ":" + s.line);
+                        loc.getStyleClass().add("search-result-loc");
+                        loc.setWrapText(true);
+                        loc.setMaxWidth(Double.MAX_VALUE);
+                        Label prev = new Label(s.preview);
+                        prev.getStyleClass().add("search-result-preview");
+                        prev.setWrapText(true);
+                        prev.setMaxWidth(Double.MAX_VALUE);
+                        VBox box = new VBox(2, loc, prev);
+                        box.getStyleClass().add("search-result-item");
+                        box.maxWidthProperty().bind(quickOpenList.widthProperty().subtract(28));
+                        setGraphic(box);
+                        setText(null);
+                    } else if (item instanceof QuickOpenItem) {
+                        QuickOpenItem f = (QuickOpenItem) item;
+                        Label name = new Label(f.name);
+                        name.getStyleClass().add("quick-open-name");
+                        name.setMaxWidth(Double.MAX_VALUE);
+                        Label path = new Label(f.path);
+                        path.getStyleClass().add("quick-open-path");
+                        path.setMaxWidth(Double.MAX_VALUE);
+                        path.setWrapText(true);
+                        VBox box = new VBox(2, name, path);
+                        box.getStyleClass().add("search-result-item");
+                        box.maxWidthProperty().bind(quickOpenList.widthProperty().subtract(28));
+                        setGraphic(box);
+                        setText(null);
+                    } else {
+                        setGraphic(null);
+                        setText(String.valueOf(item));
+                    }
                 }
             });
 
-            quickOpenDebounce = new Timeline(new KeyFrame(Duration.millis(250), e -> loadQuickOpenFiles(quickOpenField.getText())));
+            quickOpenDebounce = new Timeline(new KeyFrame(Duration.millis(250), e -> triggerQuickOpenSearch()));
             quickOpenDebounce.setCycleCount(1);
 
             quickOpenField.textProperty().addListener((obs, o, n) -> {
@@ -854,20 +878,32 @@ public class NoturnoDesktop extends Application {
                 }
             });
 
+            quickOpenRegex = new CheckBox("Regex");
+            quickOpenRegex.getStyleClass().add("search-regex-toggle");
+            quickOpenRegex.setVisible(false);
+            quickOpenRegex.setManaged(false);
+            quickOpenRegex.selectedProperty().addListener((obs, o, n) -> triggerQuickOpenSearch());
+
             final Runnable openSelected = new Runnable() {
                 @Override
                 public void run() {
-                    QuickOpenItem sel = quickOpenList.getSelectionModel().getSelectedItem();
-                    if (sel == null || sel.path.trim().isEmpty()) return;
-                    quickOpenModal.hide();
-                    openFileInEditor(sel.path);
+                    Object sel = quickOpenList.getSelectionModel().getSelectedItem();
+                    if (sel == null) return;
+                    if (sel instanceof SearchResultItem) {
+                        SearchResultItem s = (SearchResultItem) sel;
+                        if (s.path == null || s.path.trim().isEmpty()) return;
+                        quickOpenModal.hide();
+                        openFileAtLine(s.path, s.line);
+                    } else if (sel instanceof QuickOpenItem) {
+                        QuickOpenItem f = (QuickOpenItem) sel;
+                        if (f.path == null || f.path.trim().isEmpty()) return;
+                        quickOpenModal.hide();
+                        openFileInEditor(f.path);
+                    }
                 }
             };
 
             quickOpenList.setOnMouseClicked(e -> {
-                if (e.getClickCount() == 1) {
-                    // single click selects; Enter/double-click opens
-                }
                 if (e.getClickCount() >= 2) openSelected.run();
             });
             quickOpenList.setOnKeyPressed(e -> {
@@ -898,56 +934,102 @@ public class NoturnoDesktop extends Application {
                     }
                     e.consume();
                 } else if (e.getCode() == KeyCode.ENTER) {
-                    openSelected.run();
-                    e.consume();
+                    // em modo texto, Enter no campo dispara busca; se ja houver selecao e lista focavel, abre
+                    if ("text".equals(quickOpenMode)) {
+                        Object sel = quickOpenList.getSelectionModel().getSelectedItem();
+                        if (sel instanceof SearchResultItem) { openSelected.run(); e.consume(); return; }
+                        triggerQuickOpenSearchNow();
+                        e.consume();
+                    } else {
+                        openSelected.run();
+                        e.consume();
+                    }
                 } else if (e.getCode() == KeyCode.ESCAPE) {
                     quickOpenModal.hide();
                     e.consume();
                 }
             });
 
-            Label kicker = new Label("ABRIR RÁPIDO");
-            kicker.getStyleClass().add("panel-kicker");
-            Label title = new Label("Ir para arquivo");
-            title.getStyleClass().add("panel-title");
-            Label sub = new Label("Digite parte do nome para filtrar. Enter abre, Esc fecha.");
-            sub.getStyleClass().add("panel-sub");
-            sub.setWrapText(true);
+            quickOpenModeFilesBtn = new ToggleButton("Arquivos");
+            quickOpenModeTextBtn = new ToggleButton("Texto");
+            quickOpenModeFilesBtn.getStyleClass().addAll("ghost-btn");
+            quickOpenModeTextBtn.getStyleClass().addAll("ghost-btn");
+            quickOpenModeFilesBtn.setOnAction(e -> setQuickOpenMode("files"));
+            quickOpenModeTextBtn.setOnAction(e -> setQuickOpenMode("text"));
 
-            VBox content = new VBox(8, kicker, title, sub, quickOpenField, quickOpenStatus, quickOpenList);
+            HBox modeRow = new HBox(8, quickOpenModeFilesBtn, quickOpenModeTextBtn, quickOpenRegex);
+            modeRow.setAlignment(Pos.CENTER_LEFT);
+
+            Label kicker = new Label("BUSCAR");
+            kicker.getStyleClass().add("panel-kicker");
+            quickOpenTitle = new Label("Ir para arquivo");
+            quickOpenTitle.getStyleClass().add("panel-title");
+            quickOpenSub = new Label("Digite parte do nome para filtrar. Enter abre, Esc fecha.");
+            quickOpenSub.getStyleClass().add("panel-sub");
+            quickOpenSub.setWrapText(true);
+
+            VBox content = new VBox(8, kicker, quickOpenTitle, quickOpenSub, modeRow, quickOpenField, quickOpenStatus, quickOpenList);
             content.setPadding(new Insets(18));
             content.getStyleClass().add("quick-open-root");
 
+            BorderPane root = new BorderPane(content);
             quickOpenModal = new Stage();
-            styleModalStage(quickOpenModal, "Abrir rápido");
+            styleModalStage(quickOpenModal, "Buscar");
             try {
                 Stage owner = primaryStage();
                 if (owner != null) quickOpenModal.initOwner(owner);
                 quickOpenModal.initModality(Modality.NONE);
-            } catch (Exception ignored) {}
-            HBox titleBar = buildModalTitleBar(quickOpenModal, "Abrir rápido");
-            VBox root = new VBox(0, titleBar, content);
-            VBox.setVgrow(content, Priority.ALWAYS);
-            Scene scene = new Scene(root, 720, 520);
+            } catch (Exception e) { log("[quick-open] initOwner/modality: " + e.getMessage()); }
+            HBox titleBar = buildModalTitleBar(quickOpenModal, "Buscar");
+            VBox shell = new VBox(0, titleBar, root);
+            VBox.setVgrow(root, Priority.ALWAYS);
+            Scene scene = new Scene(shell, 860, 620);
             try { java.net.URL css = NoturnoDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
-            scene.setOnKeyPressed(e -> {
-                if (e.getCode() == KeyCode.ESCAPE) {
-                    quickOpenModal.hide();
-                    e.consume();
-                }
-            });
             quickOpenModal.setScene(scene);
-            quickOpenModal.setMinWidth(520);
-            quickOpenModal.setMinHeight(360);
+            quickOpenModal.setMinWidth(680);
+            quickOpenModal.setMinHeight(420);
         }
 
+        setQuickOpenMode(mode == null ? "files" : mode);
         quickOpenModal.show();
         quickOpenModal.toFront();
         if (quickOpenField != null) {
             quickOpenField.requestFocus();
             quickOpenField.selectAll();
         }
-        loadQuickOpenFiles(quickOpenField == null ? "" : quickOpenField.getText());
+        triggerQuickOpenSearchNow();
+    }
+
+    private void setQuickOpenMode(String mode) {
+        quickOpenMode = "text".equals(mode) ? "text" : "files";
+        boolean text = "text".equals(quickOpenMode);
+        if (quickOpenModeFilesBtn != null) quickOpenModeFilesBtn.setSelected(!text);
+        if (quickOpenModeTextBtn != null) quickOpenModeTextBtn.setSelected(text);
+        if (quickOpenRegex != null) { quickOpenRegex.setVisible(text); quickOpenRegex.setManaged(text); }
+        if (quickOpenTitle != null) quickOpenTitle.setText(text ? "Buscar texto no projeto" : "Ir para arquivo");
+        if (quickOpenSub != null) quickOpenSub.setText(text
+                ? "Digite o texto para buscar no workspace. Enter busca/abre resultado, Esc fecha."
+                : "Digite parte do nome para filtrar. Enter abre, Esc fecha.");
+        if (quickOpenField != null) quickOpenField.setPromptText(text ? "Buscar texto no projeto..." : "Buscar arquivo por nome...");
+        if (quickOpenStatus != null) quickOpenStatus.setText(text ? "Digite um termo para buscar." : "Digite para filtrar arquivos do workspace.");
+        if (quickOpenList != null) quickOpenList.getItems().clear();
+    }
+
+    private void triggerQuickOpenSearch() {
+        if ("text".equals(quickOpenMode)) {
+            // modo texto: debounce menor já aplicado; busca ao digitar também funciona
+            triggerQuickOpenSearchNow();
+        } else {
+            loadQuickOpenFiles(quickOpenField == null ? "" : quickOpenField.getText());
+        }
+    }
+
+    private void triggerQuickOpenSearchNow() {
+        if ("text".equals(quickOpenMode)) {
+            loadQuickOpenText(quickOpenField == null ? "" : quickOpenField.getText(), quickOpenRegex != null && quickOpenRegex.isSelected());
+        } else {
+            loadQuickOpenFiles(quickOpenField == null ? "" : quickOpenField.getText());
+        }
     }
 
     private void loadQuickOpenFiles(String query) {
@@ -961,9 +1043,10 @@ public class NoturnoDesktop extends Application {
             }
         }, result -> {
             if (seq != quickOpenSeq) return;
+            if (!"files".equals(quickOpenMode)) return;
             try {
                 List<String> objs = extractJsonObjects(result, "files");
-                List<QuickOpenItem> items = new ArrayList<QuickOpenItem>();
+                List<Object> items = new ArrayList<Object>();
                 for (String obj : objs) {
                     String p = extractJsonString(obj, "path");
                     String n = extractJsonString(obj, "name");
@@ -987,10 +1070,76 @@ public class NoturnoDesktop extends Application {
             }
         }, err -> {
             if (seq != quickOpenSeq) return;
+            if (!"files".equals(quickOpenMode)) return;
             if (quickOpenList != null) quickOpenList.getItems().clear();
             if (quickOpenStatus != null) {
                 String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
                 quickOpenStatus.setText("Erro ao carregar arquivos: " + msg);
+            }
+        });
+    }
+
+    private void loadQuickOpenText(String query, boolean regex) {
+        final String q = query == null ? "" : query.trim();
+        final int seq = ++quickOpenSeq;
+        if (q.isEmpty()) {
+            if (quickOpenList != null) quickOpenList.getItems().clear();
+            if (quickOpenStatus != null) quickOpenStatus.setText("Digite um termo para buscar.");
+            return;
+        }
+        if (quickOpenStatus != null) quickOpenStatus.setText("Buscando...");
+        runAsync("Buscando no workspace...", new Task<String>() {
+            @Override
+            protected String call() throws Exception {
+                String url = apiBase() + "/workspace/search?q=" + urlEnc(q) + "&regex=" + regex + "&max=200";
+                return httpGet(url, true);
+            }
+        }, result -> {
+            if (seq != quickOpenSeq) return;
+            if (!"text".equals(quickOpenMode)) return;
+            try {
+                List<String> objs = extractJsonObjects(result, "results");
+                List<Object> items = new ArrayList<Object>();
+                for (String obj : objs) {
+                    String p = extractJsonString(obj, "path");
+                    int ln = extractJsonInt(obj, "line");
+                    int col = extractJsonInt(obj, "column");
+                    String prev = extractJsonString(obj, "preview");
+                    if (p == null) p = "";
+                    items.add(new SearchResultItem(p, ln > 0 ? ln : 1, col > 0 ? col : 1, prev == null ? "" : prev));
+                }
+                if (quickOpenList != null) {
+                    quickOpenList.getItems().setAll(items);
+                    if (!items.isEmpty()) quickOpenList.getSelectionModel().select(0);
+                }
+                Boolean truncated = extractJsonBooleanObj(result, "truncated");
+                if (quickOpenStatus != null) {
+                    if (items.isEmpty()) {
+                        quickOpenStatus.setText("Sem resultados.");
+                    } else {
+                        String msg = items.size() + " resultado(s).";
+                        if (Boolean.TRUE.equals(truncated)) msg += " Resultado limitado (mostrando os primeiros).";
+                        quickOpenStatus.setText(msg);
+                    }
+                }
+            } catch (Exception ex) {
+                if (quickOpenList != null) quickOpenList.getItems().clear();
+                if (quickOpenStatus != null) quickOpenStatus.setText("Erro ao ler resultados da busca.");
+                showError("Busca no projeto", "Nao foi possivel interpretar o resultado: " + ex.getMessage());
+            }
+        }, err -> {
+            if (seq != quickOpenSeq) return;
+            if (!"text".equals(quickOpenMode)) return;
+            if (quickOpenList != null) quickOpenList.getItems().clear();
+            String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
+            if (quickOpenStatus != null) {
+                if (msg.contains("400")) {
+                    quickOpenStatus.setText("Erro na busca: verifique a expressao/regex.");
+                    showError("Busca no projeto", "A busca falhou (expressao invalida ou requisicao incorreta).\n\n" + msg);
+                } else {
+                    quickOpenStatus.setText("Erro ao buscar no projeto.");
+                    showError("Busca no projeto", msg);
+                }
             }
         });
     }
@@ -3013,146 +3162,6 @@ public class NoturnoDesktop extends Application {
             }
             this.name = n;
         }
-    }
-
-    private VBox buildSearchPanel() {
-        Label kicker = new Label("BUSCA");
-        kicker.getStyleClass().add("panel-kicker");
-        Label title = new Label("Busca no projeto");
-        title.getStyleClass().add("panel-title");
-        Label sub = new Label("Pesquise texto no workspace. Clique em um resultado para abrir no editor.");
-        sub.getStyleClass().add("panel-sub");
-        sub.setWrapText(true);
-
-        TextField queryField = new TextField();
-        queryField.setPromptText("Buscar no projeto...");
-        queryField.setMaxWidth(Double.MAX_VALUE);
-
-        CheckBox regexToggle = new CheckBox("Regex");
-        regexToggle.getStyleClass().add("search-regex-toggle");
-        Button searchBtn = new Button("Buscar");
-        searchBtn.getStyleClass().add("primary-cta");
-        HBox options = new HBox(10, regexToggle, searchBtn);
-        options.setAlignment(Pos.CENTER_LEFT);
-
-        Label statusLabel = new Label("Digite um termo e clique em Buscar.");
-        statusLabel.getStyleClass().add("search-status");
-        statusLabel.setWrapText(true);
-
-        ListView<SearchResultItem> resultsList = new ListView<SearchResultItem>();
-        resultsList.getStyleClass().add("search-results");
-        resultsList.setPlaceholder(new Label("Nenhum resultado."));
-        VBox.setVgrow(resultsList, Priority.ALWAYS);
-        resultsList.setCellFactory(lv -> new ListCell<SearchResultItem>() {
-            @Override
-            protected void updateItem(SearchResultItem item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setText(null);
-                    setGraphic(null);
-                    return;
-                }
-                Label loc = new Label(item.path + ":" + item.line);
-                loc.getStyleClass().add("search-result-loc");
-                loc.setWrapText(true);
-                loc.setMaxWidth(Double.MAX_VALUE);
-                Label prev = new Label(item.preview);
-                prev.getStyleClass().add("search-result-preview");
-                prev.setWrapText(true);
-                prev.setMaxWidth(Double.MAX_VALUE);
-                VBox box = new VBox(2, loc, prev);
-                box.getStyleClass().add("search-result-item");
-                box.maxWidthProperty().bind(resultsList.widthProperty().subtract(28));
-                setGraphic(box);
-                setText(null);
-            }
-        });
-
-        final int[] searchSeq = new int[]{0};
-        Runnable runSearch = () -> {
-            final String q = queryField.getText() == null ? "" : queryField.getText().trim();
-            final boolean regex = regexToggle.isSelected();
-            if (q.isEmpty()) {
-                resultsList.getItems().clear();
-                statusLabel.setText("Digite um termo para buscar.");
-                return;
-            }
-            final int mySeq = ++searchSeq[0];
-            statusLabel.setText("Buscando...");
-            searchBtn.setDisable(true);
-            runAsync("Buscando no workspace...", new Task<String>() {
-                @Override
-                protected String call() throws Exception {
-                    String url = apiBase() + "/workspace/search?q=" + urlEnc(q) + "&regex=" + regex + "&max=200";
-                    return httpGet(url, true);
-                }
-            }, result -> {
-                if (mySeq != searchSeq[0]) return;
-                searchBtn.setDisable(false);
-                try {
-                    List<String> objs = extractJsonObjects(result, "results");
-                    List<SearchResultItem> items = new ArrayList<SearchResultItem>();
-                    for (String obj : objs) {
-                        String p = extractJsonString(obj, "path");
-                        int ln = extractJsonInt(obj, "line");
-                        int col = extractJsonInt(obj, "column");
-                        String prev = extractJsonString(obj, "preview");
-                        if (p == null) p = "";
-                        items.add(new SearchResultItem(p, ln > 0 ? ln : 1, col > 0 ? col : 1, prev == null ? "" : prev));
-                    }
-                    resultsList.getItems().setAll(items);
-                    Boolean truncated = extractJsonBooleanObj(result, "truncated");
-                    if (items.isEmpty()) {
-                        statusLabel.setText("Sem resultados.");
-                    } else {
-                        String msg = items.size() + " resultado(s).";
-                        if (Boolean.TRUE.equals(truncated)) msg += " Resultado limitado (mostrando os primeiros).";
-                        statusLabel.setText(msg);
-                    }
-                } catch (Exception ex) {
-                    resultsList.getItems().clear();
-                    statusLabel.setText("Erro ao ler resultados da busca.");
-                    showError("Busca no projeto", "Nao foi possivel interpretar o resultado: " + ex.getMessage());
-                }
-            }, err -> {
-                if (mySeq != searchSeq[0]) return;
-                searchBtn.setDisable(false);
-                resultsList.getItems().clear();
-                String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
-                if (msg.contains("400")) {
-                    statusLabel.setText("Erro na busca: verifique a expressao/regex.");
-                    showError("Busca no projeto", "A busca falhou (expressao invalida ou requisicao incorreta).\n\n" + msg);
-                } else {
-                    statusLabel.setText("Erro ao buscar no projeto.");
-                    showError("Busca no projeto", msg);
-                }
-            });
-        };
-
-        searchBtn.setOnAction(e -> runSearch.run());
-        queryField.setOnAction(e -> { if (!searchBtn.isDisabled()) runSearch.run(); });
-
-        resultsList.setOnMouseClicked(e -> {
-            SearchResultItem sel = resultsList.getSelectionModel().getSelectedItem();
-            if (sel == null || sel.path.trim().isEmpty()) return;
-            openFileAtLine(sel.path, sel.line);
-        });
-        resultsList.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.ENTER) {
-                SearchResultItem sel = resultsList.getSelectionModel().getSelectedItem();
-                if (sel != null && !sel.path.trim().isEmpty()) openFileAtLine(sel.path, sel.line);
-            }
-        });
-
-        VBox content = new VBox(8, kicker, title, sub, queryField, options, statusLabel, resultsList);
-        content.setPadding(new Insets(18));
-        VBox.setVgrow(resultsList, Priority.ALWAYS);
-        VBox box = new VBox(content);
-        VBox.setVgrow(content, Priority.ALWAYS);
-        box.getStyleClass().add("side-panel");
-        box.setPrefWidth(320);
-        box.setMinWidth(260);
-        return box;
     }
 
     private VBox buildPlaceholderPanel(String kickerText, String titleText, String body, String actionText, Runnable action) {
@@ -11030,7 +11039,8 @@ public class NoturnoDesktop extends Application {
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.N, KeyCombination.CONTROL_DOWN), this::createNewFile);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.W, KeyCombination.CONTROL_DOWN), this::closeCurrentTab);
         scene.getAccelerators().put(new KeyCodeCombination(KeyCode.O, KeyCombination.CONTROL_DOWN, KeyCombination.SHIFT_DOWN), this::openFolderPicker);
-        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.P, KeyCombination.CONTROL_DOWN), this::showQuickOpen);
+        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.P, KeyCombination.CONTROL_DOWN), () -> showQuickOpen("files"));
+        scene.getAccelerators().put(new KeyCodeCombination(KeyCode.F, KeyCombination.CONTROL_DOWN, KeyCombination.SHIFT_DOWN), () -> showQuickOpen("text"));
     }
 
     private void copyToClipboard(String text) {
