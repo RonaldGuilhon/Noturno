@@ -273,6 +273,11 @@ public class NoturnoDesktop extends Application {
     private ScrollPane termChatScroll;
     private TextArea termChatInput;
     private final java.util.List<String[]> termChatHistory = new ArrayList<String[]>();
+    // Contexto do projeto para terminal/IA
+    private ComboBox<String> terminalQuickCombo;
+    private Label terminalContextLabel;
+    private Label terminalDocsLabel;
+    private com.noturno.util.TerminalProjectContext terminalProjectContext;
 
     private static final String RECENTS_FILE = System.getProperty("user.home") + File.separator + ".noturno_recents.txt";
 
@@ -657,6 +662,7 @@ public class NoturnoDesktop extends Application {
         }
         terminalModal.show();
         terminalModal.toFront();
+        refreshTerminalProjectContext();
         if (terminalInput != null) terminalInput.requestFocus();
     }
 
@@ -5304,7 +5310,10 @@ public class NoturnoDesktop extends Application {
         Label aiSub = new Label("Pergunte, gere comandos ou pe\u00e7a para explicar erros. Usa o contexto do terminal.");
         aiSub.getStyleClass().add("panel-sub");
         aiSub.setWrapText(true);
-        VBox aiTitleBox = new VBox(2, aiKicker, aiTitle, aiSub);
+        terminalDocsLabel = new Label("Contexto: detectando... \u00b7 Docs Noturno: consultadas na pergunta");
+        terminalDocsLabel.getStyleClass().add("muted");
+        terminalDocsLabel.setWrapText(true);
+        VBox aiTitleBox = new VBox(2, aiKicker, aiTitle, aiSub, terminalDocsLabel);
         HBox aiHeader = new HBox(aiTitleBox);
         aiHeader.setAlignment(Pos.CENTER_LEFT);
         aiHeader.getStyleClass().add("panel-header");
@@ -6514,6 +6523,7 @@ public class NoturnoDesktop extends Application {
             if (epoch != workspaceEpoch) return;
             List<WorkspaceItemDto> items = parseWorkspaceItems(result);
             lastWorkspaceItems = items;
+            refreshTerminalProjectContext();
             String filterQ = explorerFilter == null ? "" : explorerFilter.trim().toLowerCase(Locale.ROOT);
             if (!filterQ.isEmpty()) {
                 List<WorkspaceItemDto> filtered = new ArrayList<WorkspaceItemDto>();
@@ -8386,6 +8396,59 @@ public class NoturnoDesktop extends Application {
     }
 
 
+
+    private void refreshTerminalProjectContext() {
+        List<String> paths = new ArrayList<String>();
+        List<WorkspaceItemDto> items = lastWorkspaceItems;
+        if (items != null) {
+            for (WorkspaceItemDto it : items) {
+                if (it == null || it.path == null) continue;
+                paths.add(it.path);
+            }
+        }
+        String root = getCurrentWorkspaceRootCached();
+        if (root != null && !root.trim().isEmpty()) {
+            // garante que o marcador na raiz seja considerado mesmo se a árvore não listar "."
+            File rf = new File(root);
+            File[] common = new File[] {
+                    new File(rf, "pom.xml"), new File(rf, "build.gradle"), new File(rf, "build.gradle.kts"),
+                    new File(rf, "package.json"), new File(rf, "pyproject.toml"), new File(rf, "requirements.txt"),
+                    new File(rf, "go.mod"), new File(rf, "Cargo.toml"), new File(rf, "composer.json")
+            };
+            for (File f : common) {
+                if (f.exists()) paths.add(f.getName());
+            }
+        }
+        com.noturno.util.TerminalProjectContext ctx = com.noturno.util.TerminalProjectContext.detect(paths);
+        terminalProjectContext = ctx;
+        final String label = ctx.getLabelText();
+        final List<String> actions = ctx.getQuickActions();
+        final String ctxLabel = "Contexto: " + (ctx.getLabels().isEmpty() ? "(não detectado)" : joinLabels(ctx.getLabels()))
+                + " \u00b7 Docs Noturno: consultadas na pergunta";
+        Runnable apply = () -> {
+            if (terminalContextLabel != null) terminalContextLabel.setText(label + "  (" + actions.size() + " ações)");
+            if (terminalDocsLabel != null) terminalDocsLabel.setText(ctxLabel);
+            if (terminalQuickCombo != null) {
+                String selected = terminalQuickCombo.getValue();
+                terminalQuickCombo.getItems().setAll(actions);
+                if (selected != null && actions.contains(selected)) {
+                    terminalQuickCombo.setValue(selected);
+                }
+            }
+        };
+        if (Platform.isFxApplicationThread()) apply.run();
+        else Platform.runLater(apply);
+    }
+
+    private static String joinLabels(List<String> labels) {
+        if (labels == null || labels.isEmpty()) return "(não detectado)";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < labels.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(labels.get(i));
+        }
+        return sb.toString();
+    }
     private void installTerminalInputHandlers() {
         if (terminalInput == null) return;
         terminalInput.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
@@ -8785,6 +8848,7 @@ public class NoturnoDesktop extends Application {
         if (root == null || root.trim().isEmpty()) return;
         boolean changed = (terminalCwd == null) || !terminalCwd.equals(root);
         terminalCwd = root;
+        refreshTerminalProjectContext();
         boolean running;
         synchronized (terminalLock) { running = terminalAlive && terminalProcess != null; }
         if (!running) return; // proximo startTerminalShell() ja vai usar o cwd do workspace
