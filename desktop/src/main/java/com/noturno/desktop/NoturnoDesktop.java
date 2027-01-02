@@ -8651,12 +8651,20 @@ public class NoturnoDesktop extends Application {
         final VBox thinkingBox = termChatMessages == null || termChatMessages.getChildren().isEmpty() ? null
                 : (VBox) termChatMessages.getChildren().get(termChatMessages.getChildren().size() - 1);
         final String cwd = terminalCwd == null ? getCurrentWorkspaceRootCached() : terminalCwd;
+        final com.noturno.util.TerminalProjectContext ctx = terminalProjectContext;
+        final String projectLabel = ctx == null ? "Projeto: (não detectado)" : ctx.getLabelText();
+        final String tags = ctx == null ? "" : ctx.getTagsCsv();
+        final String actions = ctx == null ? "" : joinActionsForPrompt(ctx.getQuickActions());
+        final String docs = fetchTerminalDocsContext(q);
         final String prompt = "Voce e um assistente de terminal integrado ao Noturno IDE.\n"
                 + "Responda em PT-BR, objetivo e seguro.\n"
                 + "Nao execute nada automaticamente. Quando sugerir comando, coloque em um bloco de codigo bash/powershell.\n"
                 + "Contexto:\n- SO: " + System.getProperty("os.name") + "\n- CWD: " + (cwd == null ? "" : cwd) + "\n"
-                + (explainMode ? "" : "- Ultimas linhas do terminal:\n" + terminalTail + "\n\n")
-                + "Pedido do usuario: " + q;
+                + "- " + projectLabel + (tags.isEmpty() ? "" : " (tags: " + tags + ")") + "\n"
+                + (actions.isEmpty() ? "" : "- Acoes rapidas do projeto: " + actions + "\n")
+                + (explainMode ? "" : "- Ultimas linhas do terminal:\n" + terminalTail + "\n")
+                + (docs.isEmpty() ? "" : "\n" + docs + "\n")
+                + "\nPedido do usuario: " + q;
         runAsync(null, new Task<String>() {
             @Override protected String call() throws Exception {
                 String payload = "{"
@@ -8706,6 +8714,65 @@ public class NoturnoDesktop extends Application {
         runTerminalAiQuestion(q, false);
     }
 
+
+    private String joinActionsForPrompt(List<String> actions) {
+        if (actions == null || actions.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder();
+        int max = Math.min(actions.size(), 12);
+        for (int i = 0; i < max; i++) {
+            if (i > 0) sb.append(" | ");
+            sb.append(actions.get(i));
+        }
+        return sb.toString();
+    }
+
+    private String fetchTerminalDocsContext(String question) {
+        try {
+            String q = question == null ? "" : question.trim();
+            if (q.isEmpty()) q = "comandos build test run";
+            String lang = terminalProjectContext == null ? "" : terminalProjectContext.getLang();
+            String ctx = terminalProjectContext == null ? "" : terminalProjectContext.getTagsCsv();
+            String url = apiBase() + "/docs/search?q=" + urlEnc(q)
+                    + "&lang=" + urlEnc(lang)
+                    + "&ctx=" + urlEnc(ctx)
+                    + "&limit=3";
+            String json = httpGet(url, true);
+            List<String> chunks = parseDocChunksForTerminal(json);
+            if (chunks.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            sb.append("DOCUMENTACAO NOTURNO (referencia, use se for relevante):\n");
+            int budget = 1800;
+            for (int i = 0; i < chunks.size(); i++) {
+                String c = chunks.get(i);
+                if (c == null) continue;
+                String t = c.trim().replaceAll("\\s+", " ");
+                if (t.length() > 700) t = t.substring(0, 700) + "...";
+                if (t.isEmpty()) continue;
+                if (budget - t.length() < 0) break;
+                budget -= t.length();
+                sb.append("- ").append(t).append("\n");
+            }
+            String out = sb.toString().trim();
+            // se só sobrou o cabeçalho
+            if (out.equals("DOCUMENTACAO NOTURNO (referencia, use se for relevante):")) return "";
+            return out;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private List<String> parseDocChunksForTerminal(String json) {
+        List<String> out = new ArrayList<String>();
+        if (json == null || json.isEmpty()) return out;
+        java.util.regex.Pattern p = java.util.regex.Pattern.compile("\"text\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+        java.util.regex.Matcher m = p.matcher(json);
+        while (m.find() && out.size() < 3) {
+            String raw = m.group(1);
+            String text = unescapeJsonString(raw);
+            if (text != null && !text.trim().isEmpty()) out.add(text.trim());
+        }
+        return out;
+    }
     private void addTermChatMessage(String role, String text) {
         if (termChatMessages == null) return;
         boolean user = "user".equals(role);
