@@ -253,6 +253,20 @@ public class NoturnoDesktop extends Application {
     private Thread terminalReaderThread;
     private volatile boolean terminalAlive = false;
     private final Object terminalLock = new Object();
+    // Terminal UX (historico/sugestoes/acoes rapidas)
+    private final List<String> terminalHistory = new ArrayList<String>();
+    private int terminalHistoryIndex = -1;
+    private String terminalHistoryDraft = "";
+    private ContextMenu terminalSuggestMenu;
+    private final List<String> terminalQuickActions = java.util.Arrays.asList(
+            "mvn -DskipTests clean install",
+            "mvn test",
+            "git status",
+            "git pull",
+            "git log --oneline -10",
+            "dir",
+            "cls"
+    );
 
     private static final String RECENTS_FILE = System.getProperty("user.home") + File.separator + ".noturno_recents.txt";
 
@@ -263,6 +277,7 @@ public class NoturnoDesktop extends Application {
     @Override
     public void start(Stage primaryStage) {
         loadUiPrefs();
+        loadTerminalHistory();
         primaryStage.setTitle("Noturno IDE");
         primaryStage.setMinWidth(1320);
         primaryStage.setMinHeight(820);
@@ -597,33 +612,42 @@ public class NoturnoDesktop extends Application {
     private void showBottomDock() {
         if (bottomDock == null) bottomDock = buildBottomDock();
         if (terminalModal == null) {
-            Label kicker = new Label("TERMINAL INTEGRADO");
+            Label kicker = new Label("SHELL LOCAL");
             kicker.getStyleClass().add("panel-kicker");
-            Label sub = new Label("Execute comandos do shell local no diret\u00f3rio do projeto. Sa\u00edda, problemas e logs aparecem nas abas ao lado.");
+            Label title = new Label("Terminal integrado");
+            title.getStyleClass().add("panel-title");
+            Label sub = new Label("Execute comandos no workspace, use ações rápidas e peça ajuda à IA (? ou Ctrl+I).");
             sub.getStyleClass().add("panel-sub");
             sub.setWrapText(true);
-            VBox titleBox = new VBox(2, kicker, sub);
+            VBox titleBox = new VBox(2, kicker, title, sub);
             HBox.setHgrow(titleBox, Priority.ALWAYS);
 
             HBox contentHeader = new HBox(12, titleBox);
             contentHeader.setAlignment(Pos.CENTER_LEFT);
             contentHeader.getStyleClass().add("panel-header");
+            contentHeader.setPadding(new Insets(10, 14, 10, 14));
 
             VBox.setVgrow(bottomDock, Priority.ALWAYS);
-            VBox content = new VBox(contentHeader, bottomDock);
-            content.getStyleClass().add("terminal-modal-root");
+            VBox card = new VBox(0, contentHeader, bottomDock);
+            card.getStyleClass().addAll("modal-card", "terminal-modal-root");
+            VBox.setVgrow(bottomDock, Priority.ALWAYS);
 
             terminalModal = new Stage();
             styleModalStage(terminalModal, "Terminal integrado");
             HBox titleBar = buildModalTitleBar(terminalModal, "Terminal integrado");
-            VBox root = new VBox(0, titleBar, content);
-            VBox.setVgrow(content, Priority.ALWAYS);
 
-            Scene scene = new Scene(root, 1020, 560);
+            StackPane shell = new StackPane(card);
+            shell.getStyleClass().add("modal-shell");
+            shell.setPadding(new Insets(10));
+
+            VBox root = new VBox(0, titleBar, shell);
+            VBox.setVgrow(shell, Priority.ALWAYS);
+
+            Scene scene = new Scene(root, 1180, 680);
             try { java.net.URL css = NoturnoDesktop.class.getResource("/style.css"); if (css != null) scene.getStylesheets().add(css.toExternalForm()); } catch (Exception ignored) {}
             terminalModal.setScene(scene);
-            terminalModal.setMinWidth(760);
-            terminalModal.setMinHeight(440);
+            terminalModal.setMinWidth(900);
+            terminalModal.setMinHeight(520);
         }
         terminalModal.show();
         terminalModal.toFront();
@@ -5216,8 +5240,10 @@ public class NoturnoDesktop extends Application {
         terminalArea.setWrapText(false);
         terminalArea.getStyleClass().add("terminal-area");
         terminalInput = new TextField();
-        terminalInput.setPromptText("Terminal real (shell local)  digite comandos e pressione Enter");
+        terminalInput.setPromptText("Comando do shell... (↑↓ histórico, Tab completa, ? pergunta à IA)");
         terminalInput.setOnAction(e -> runTerminalCommand());
+        installTerminalInputHandlers();
+
         Button runBtn = new Button("Enviar");
         runBtn.getStyleClass().add("primary-cta");
         runBtn.setOnAction(e -> runTerminalCommand());
@@ -5230,13 +5256,47 @@ public class NoturnoDesktop extends Application {
         Button stopTerm = new Button("Parar (Ctrl+C)");
         stopTerm.getStyleClass().add("ghost-btn");
         stopTerm.setOnAction(e -> interruptTerminal());
+        Button aiTerm = new Button("IA");
+        aiTerm.getStyleClass().add("ghost-btn");
+        aiTerm.setTooltip(new Tooltip("Perguntar à IA com contexto do terminal (ou use prefixo '? ')"));
+        aiTerm.setOnAction(e -> askTerminalAi());
+        Button explainErrBtn = new Button("Explicar erro");
+        explainErrBtn.getStyleClass().add("ghost-btn");
+        explainErrBtn.setTooltip(new Tooltip("Enviar as últimas linhas do terminal para a IA explicar o erro"));
+        explainErrBtn.setOnAction(e -> explainTerminalErrorWithAi());
+
+        ComboBox<String> quick = new ComboBox<String>();
+        quick.getItems().addAll(terminalQuickActions);
+        quick.setPromptText("Ações rápidas");
+        quick.getStyleClass().add("terminal-quick-actions");
+        quick.setOnAction(e -> {
+            String v = quick.getValue();
+            if (v == null || v.trim().isEmpty()) return;
+            terminalInput.setText(v);
+            terminalInput.requestFocus();
+            terminalInput.positionCaret(terminalInput.getText().length());
+        });
+
         Label promptMark = new Label("\u203a");
         promptMark.getStyleClass().add("prompt-mark");
-        HBox termRow = new HBox(8, promptMark, terminalInput, runBtn, clearTerm, restartTerm, stopTerm);
+
+        Label hint = new Label("Dica: \u2191\u2193 hist\u00f3rico \u00b7 Tab completa \u00b7 ? pergunta \u00e0 IA \u00b7 Ctrl+I assistente");
+        hint.getStyleClass().add("muted");
+
+        HBox termToolbar = new HBox(8, quick, aiTerm, explainErrBtn, clearTerm, restartTerm, stopTerm);
+        termToolbar.setAlignment(Pos.CENTER_LEFT);
+        termToolbar.getStyleClass().add("terminal-toolbar");
+
+        HBox termRow = new HBox(8, promptMark, terminalInput, runBtn);
         HBox.setHgrow(terminalInput, Priority.ALWAYS);
         termRow.setAlignment(Pos.CENTER_LEFT);
         termRow.getStyleClass().add("terminal-input-row");
-        VBox termBox = new VBox(0, terminalArea, termRow);
+
+        VBox bottomBar = new VBox(6, termToolbar, termRow, hint);
+        bottomBar.setPadding(new Insets(8, 10, 10, 10));
+        bottomBar.getStyleClass().add("terminal-bottom-bar");
+
+        VBox termBox = new VBox(0, terminalArea, bottomBar);
         VBox.setVgrow(terminalArea, Priority.ALWAYS);
         Tab termTab = new Tab("Terminal", termBox);
 
@@ -8232,16 +8292,25 @@ public class NoturnoDesktop extends Application {
         if (cmd == null) return;
         String trimmed = cmd.trim();
         if (trimmed.isEmpty()) {
-            // send empty line to shell to get prompt back
             ensureTerminalShell();
             sendToTerminal("");
             terminalInput.clear();
             return;
         }
+        // IA no terminal: prefixo "? " ou "ai:"
+        if (trimmed.startsWith("?") || trimmed.toLowerCase(Locale.ROOT).startsWith("ai:")) {
+            String question = trimmed.startsWith("?") ? trimmed.substring(1).trim() : trimmed.substring(3).trim();
+            terminalInput.clear();
+            rememberTerminalCommand(trimmed);
+            runTerminalAiQuestion(question, false);
+            return;
+        }
+
         terminalInput.clear();
+        rememberTerminalCommand(trimmed);
 
         // local convenience
-        String lower = trimmed.toLowerCase();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
         if (lower.equals("cls") || lower.equals("clear-screen")) {
             terminalArea.clear();
             return;
@@ -8251,6 +8320,328 @@ public class NoturnoDesktop extends Application {
         sendToTerminal(cmd);
     }
 
+
+    private void installTerminalInputHandlers() {
+        if (terminalInput == null) return;
+        terminalInput.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() == javafx.scene.input.KeyCode.UP) {
+                browseTerminalHistory(-1);
+                e.consume();
+            } else if (e.getCode() == javafx.scene.input.KeyCode.DOWN) {
+                browseTerminalHistory(1);
+                e.consume();
+            } else if (e.getCode() == javafx.scene.input.KeyCode.TAB) {
+                terminalAutocomplete();
+                e.consume();
+            } else if (e.getCode() == javafx.scene.input.KeyCode.I && e.isControlDown()) {
+                askTerminalAi();
+                e.consume();
+            }
+        });
+        terminalInput.textProperty().addListener((obs, o, n) -> {
+            // reset history browsing when user types a new draft
+            if (terminalHistoryIndex == -1) terminalHistoryDraft = n == null ? "" : n;
+        });
+    }
+
+    private void rememberTerminalCommand(String cmd) {
+        if (cmd == null) return;
+        String t = cmd.trim();
+        if (t.isEmpty()) return;
+        if (!terminalHistory.isEmpty() && t.equals(terminalHistory.get(terminalHistory.size() - 1))) {
+            terminalHistoryIndex = -1;
+            terminalHistoryDraft = "";
+            return;
+        }
+        terminalHistory.add(t);
+        if (terminalHistory.size() > 300) {
+            terminalHistory.subList(0, terminalHistory.size() - 300).clear();
+        }
+        terminalHistoryIndex = -1;
+        terminalHistoryDraft = "";
+        saveTerminalHistory();
+    }
+
+    private void browseTerminalHistory(int dir) {
+        if (terminalInput == null || terminalHistory.isEmpty()) return;
+        if (terminalHistoryIndex == -1) {
+            terminalHistoryDraft = terminalInput.getText() == null ? "" : terminalInput.getText();
+        }
+        int next = terminalHistoryIndex;
+        if (dir < 0) {
+            next = (terminalHistoryIndex == -1) ? terminalHistory.size() - 1 : Math.max(0, terminalHistoryIndex - 1);
+        } else {
+            if (terminalHistoryIndex == -1) return;
+            next = terminalHistoryIndex + 1;
+            if (next >= terminalHistory.size()) {
+                terminalHistoryIndex = -1;
+                terminalInput.setText(terminalHistoryDraft);
+                terminalInput.positionCaret(terminalInput.getText().length());
+                return;
+            }
+        }
+        terminalHistoryIndex = next;
+        String v = terminalHistory.get(terminalHistoryIndex);
+        terminalInput.setText(v);
+        terminalInput.positionCaret(v.length());
+    }
+
+    private void terminalAutocomplete() {
+        if (terminalInput == null) return;
+        String text = terminalInput.getText() == null ? "" : terminalInput.getText();
+        String prefix = text.trim();
+        if (prefix.isEmpty()) {
+            showTerminalSuggestions(buildTerminalSuggestions(""));
+            return;
+        }
+        List<String> suggestions = buildTerminalSuggestions(prefix);
+        if (suggestions.isEmpty()) {
+            status("Sem sugestoes para: " + prefix);
+            return;
+        }
+        if (suggestions.size() == 1) {
+            applyTerminalSuggestion(suggestions.get(0));
+            return;
+        }
+        // completa prefixo comum
+        String common = commonPrefix(suggestions);
+        if (common.length() > prefix.length()) {
+            applyTerminalSuggestion(common);
+            // se ainda ha varias, mostra menu
+            if (suggestions.size() > 1) showTerminalSuggestions(suggestions);
+        } else {
+            showTerminalSuggestions(suggestions);
+        }
+    }
+
+    private List<String> buildTerminalSuggestions(String prefix) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<String>();
+        String p = prefix == null ? "" : prefix;
+        String pl = p.toLowerCase(Locale.ROOT);
+        // 1) historico (mais recente primeiro)
+        for (int i = terminalHistory.size() - 1; i >= 0; i--) {
+            String h = terminalHistory.get(i);
+            if (h == null) continue;
+            if (pl.isEmpty() || h.toLowerCase(Locale.ROOT).startsWith(pl)) out.add(h);
+            if (out.size() >= 20) break;
+        }
+        // 2) acoes rapidas / comandos comuns
+        String[] common = new String[] {
+                "mvn -DskipTests clean install","mvn test","mvn clean package",
+                "git status","git add .","git commit -m \"\"","git pull","git push","git log --oneline -10","git diff",
+                "dir","cd ","cls","where ","java -version","mvn -version"
+        };
+        for (String c : common) {
+            if (pl.isEmpty() || c.toLowerCase(Locale.ROOT).startsWith(pl)) out.add(c);
+        }
+        // 3) caminhos do workspace (se parece caminho)
+        if (p.contains("\\") || p.contains("/") || p.toLowerCase(Locale.ROOT).startsWith("cd ") || p.toLowerCase(Locale.ROOT).startsWith("cat ") || p.toLowerCase(Locale.ROOT).startsWith("type ")) {
+            String arg = p;
+            int sp = p.lastIndexOf(' ');
+            String cmdPrefix = sp >= 0 ? p.substring(0, sp + 1) : "";
+            arg = sp >= 0 ? p.substring(sp + 1) : p;
+            List<WorkspaceItemDto> items = lastWorkspaceItems;
+            if (items != null) {
+                for (WorkspaceItemDto it : items) {
+                    if (it == null || it.path == null) continue;
+                    String path = it.path.replace('\\','/');
+                    String full = cmdPrefix + path;
+                    if (pl.isEmpty() || full.toLowerCase(Locale.ROOT).startsWith(pl) || path.toLowerCase(Locale.ROOT).startsWith(arg.toLowerCase(Locale.ROOT))) {
+                        out.add(full);
+                    }
+                    if (out.size() >= 30) break;
+                }
+            }
+        }
+        return new ArrayList<String>(out);
+    }
+
+    private void showTerminalSuggestions(List<String> suggestions) {
+        if (terminalInput == null) return;
+        if (terminalSuggestMenu != null) terminalSuggestMenu.hide();
+        terminalSuggestMenu = new javafx.scene.control.ContextMenu();
+        int count = 0;
+        for (final String s : suggestions) {
+            if (s == null) continue;
+            javafx.scene.control.MenuItem mi = new javafx.scene.control.MenuItem(s);
+            mi.setOnAction(e -> applyTerminalSuggestion(s));
+            terminalSuggestMenu.getItems().add(mi);
+            count++;
+            if (count >= 20) break;
+        }
+        if (!terminalSuggestMenu.getItems().isEmpty()) {
+            terminalSuggestMenu.show(terminalInput, javafx.geometry.Side.BOTTOM, 0, 0);
+        }
+    }
+
+    private void applyTerminalSuggestion(String value) {
+        if (terminalInput == null || value == null) return;
+        terminalInput.setText(value);
+        terminalInput.positionCaret(value.length());
+        if (terminalSuggestMenu != null) terminalSuggestMenu.hide();
+    }
+
+    private static String commonPrefix(List<String> values) {
+        if (values == null || values.isEmpty()) return "";
+        String first = values.get(0);
+        int len = first.length();
+        for (int i = 1; i < values.size(); i++) {
+            String v = values.get(i);
+            len = Math.min(len, v.length());
+            int j = 0;
+            while (j < len && Character.toLowerCase(first.charAt(j)) == Character.toLowerCase(v.charAt(j))) j++;
+            len = j;
+            if (len == 0) break;
+        }
+        return first.substring(0, len);
+    }
+
+    private void askTerminalAi() {
+        String draft = terminalInput == null ? "" : (terminalInput.getText() == null ? "" : terminalInput.getText().trim());
+        javafx.scene.control.TextInputDialog dlg = new javafx.scene.control.TextInputDialog(draft.startsWith("?") ? draft.substring(1).trim() : draft);
+        dlg.setTitle("Perguntar à IA (terminal)");
+        dlg.setHeaderText("A IA usa o contexto do terminal (últimas linhas) e responde com sugestão.");
+        dlg.setContentText("Pergunta/comando desejado:");
+        java.util.Optional<String> r = dlg.showAndWait();
+        if (!r.isPresent()) return;
+        String q = r.get().trim();
+        if (q.isEmpty()) return;
+        runTerminalAiQuestion(q, false);
+    }
+
+    private void explainTerminalErrorWithAi() {
+        String tail = tailTerminalOutput(120);
+        if (tail.trim().isEmpty()) {
+            showInfo("Terminal vazio. Execute um comando primeiro.");
+            return;
+        }
+        runTerminalAiQuestion("Explique o erro abaixo e sugira o comando/correção (responda em PT-BR). Se sugerir comando, coloque em um bloco `bash`.", true, tail);
+    }
+
+    private void runTerminalAiQuestion(final String question, boolean explainMode) {
+        runTerminalAiQuestion(question, explainMode, tailTerminalOutput(80));
+    }
+
+    private void runTerminalAiQuestion(final String question, boolean explainMode, final String terminalTail) {
+        final String q = question == null ? "" : question.trim();
+        if (q.isEmpty()) return;
+        appendTerminal("\n[IA] Pergunta: " + q + "\n[IA] pensando...\n");
+        final String cwd = terminalCwd == null ? getCurrentWorkspaceRootCached() : terminalCwd;
+        final String prompt = "Voce e um assistente de terminal integrado ao Noturno IDE.\n"
+                + "Responda em PT-BR, objetivo e seguro.\n"
+                + "Nao execute nada. Se sugerir comando, prefira um bloco de codigo bash/powershell.\n"
+                + "Contexto:\n- SO: " + System.getProperty("os.name") + "\n- CWD: " + (cwd == null ? "" : cwd) + "\n"
+                + "- Ultimas linhas do terminal:\n" + terminalTail + "\n\n"
+                + "Pedido do usuario: " + q;
+        runAsync(null, new Task<String>() {
+            @Override protected String call() throws Exception {
+                String payload = "{"
+                        + "\"message\":" + jsonQuote(prompt) + ","
+                        + "\"history\":[],"
+                        + "\"agentMode\":false,"
+                        + "\"workspaceRoot\":\"\"}";
+                return httpSend(apiBase() + "/chat", "POST", payload, true);
+            }
+        }, result -> {
+            String reply = extractJsonString(result, "response");
+            if (reply == null) reply = extractJsonStringLoose(result, "response");
+            if (reply == null) reply = result;
+            appendTerminal("[IA] " + reply + "\n");
+            // se houver comando em bloco, oferece colocar no input
+            String suggested = extractFirstCodeBlock(reply);
+            if (suggested != null && !suggested.trim().isEmpty()) {
+                final String cmd = suggested.trim();
+                if (terminalInput != null) {
+                    terminalInput.setText(cmd);
+                    terminalInput.positionCaret(cmd.length());
+                }
+                status("Sugestão da IA pronta no input (confirme com Enter)");
+            }
+        }, err -> {
+            String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
+            appendTerminal("[IA erro] " + msg + "\n");
+        });
+    }
+
+    private String tailTerminalOutput(int maxLines) {
+        if (terminalArea == null) return "";
+        String t = terminalArea.getText();
+        if (t == null || t.isEmpty()) return "";
+        String[] lines = t.replace("\r","").split("\n");
+        int from = Math.max(0, lines.length - maxLines);
+        StringBuilder sb = new StringBuilder();
+        for (int i = from; i < lines.length; i++) {
+            sb.append(lines[i]).append('\n');
+        }
+        String out = sb.toString();
+        if (out.length() > 6000) out = out.substring(out.length() - 6000);
+        return out;
+    }
+
+    private static String extractFirstCodeBlock(String text) {
+        if (text == null) return null;
+        int start = text.indexOf("```");
+        if (start < 0) return null;
+        int lineEnd = text.indexOf('\n', start);
+        if (lineEnd < 0) return null;
+        int end = text.indexOf("```", lineEnd + 1);
+        if (end < 0) return null;
+        String block = text.substring(lineEnd + 1, end).trim();
+        // evita blocos longos multi-comando inseguros; pega primeira linha útil
+        String[] lines = block.replace("\r","").split("\n");
+        for (String l : lines) {
+            String t = l.trim();
+            if (t.isEmpty()) continue;
+            if (t.startsWith("#") || t.startsWith("//")) continue;
+            return t;
+        }
+        return block;
+    }
+
+    private File terminalHistoryFile() {
+        return new File(System.getProperty("user.home"), ".noturno_terminal_history.txt");
+    }
+
+    private void loadTerminalHistory() {
+        File f = terminalHistoryFile();
+        if (!f.exists()) return;
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8));
+            String line;
+            terminalHistory.clear();
+            while ((line = r.readLine()) != null) {
+                String t = line.trim();
+                if (!t.isEmpty()) terminalHistory.add(t);
+            }
+            if (terminalHistory.size() > 300) {
+                List<String> tail = new ArrayList<String>(terminalHistory.subList(terminalHistory.size() - 300, terminalHistory.size()));
+                terminalHistory.clear();
+                terminalHistory.addAll(tail);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try { if (r != null) r.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private void saveTerminalHistory() {
+        File f = terminalHistoryFile();
+        java.io.Writer w = null;
+        try {
+            File parent = f.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            w = new java.io.OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8);
+            int start = Math.max(0, terminalHistory.size() - 300);
+            for (int i = start; i < terminalHistory.size(); i++) {
+                w.write(terminalHistory.get(i));
+                w.write("\n");
+            }
+        } catch (Exception ignored) {
+        } finally {
+            try { if (w != null) w.close(); } catch (Exception ignored) {}
+        }
+    }
     private void ensureTerminalShell() {
         synchronized (terminalLock) {
             if (terminalAlive && terminalProcess != null) {
