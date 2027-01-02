@@ -258,15 +258,6 @@ public class NoturnoDesktop extends Application {
     private int terminalHistoryIndex = -1;
     private String terminalHistoryDraft = "";
     private ContextMenu terminalSuggestMenu;
-    private final List<String> terminalQuickActions = java.util.Arrays.asList(
-            "mvn -DskipTests clean install",
-            "mvn test",
-            "git status",
-            "git pull",
-            "git log --oneline -10",
-            "dir",
-            "cls"
-    );
 
     // Terminal AI chat lateral
     private VBox termChatMessages;
@@ -5268,12 +5259,11 @@ public class NoturnoDesktop extends Application {
         Button stopTerm = new Button("Parar (Ctrl+C)");
         stopTerm.getStyleClass().add("ghost-btn");
         stopTerm.setOnAction(e -> interruptTerminal());
-        ComboBox<String> quick = new ComboBox<String>();
-        quick.getItems().addAll(terminalQuickActions);
-        quick.setPromptText("Ações rápidas");
-        quick.getStyleClass().add("terminal-quick-actions");
-        quick.setOnAction(e -> {
-            String v = quick.getValue();
+        terminalQuickCombo = new ComboBox<String>();
+        terminalQuickCombo.setPromptText("Ações rápidas (projeto)");
+        terminalQuickCombo.getStyleClass().add("terminal-quick-actions");
+        terminalQuickCombo.setOnAction(e -> {
+            String v = terminalQuickCombo.getValue();
             if (v == null || v.trim().isEmpty()) return;
             terminalInput.setText(v);
             terminalInput.requestFocus();
@@ -5283,10 +5273,14 @@ public class NoturnoDesktop extends Application {
         Label promptMark = new Label("\u203a");
         promptMark.getStyleClass().add("prompt-mark");
 
+        terminalContextLabel = new Label("Projeto: detectando contexto...");
+        terminalContextLabel.getStyleClass().add("muted");
+        terminalContextLabel.setWrapText(true);
+
         Label hint = new Label("Dica: \u2191\u2193 hist\u00f3rico \u00b7 Tab completa \u00b7 ? pergunta \u00e0 IA \u00b7 Ctrl+I assistente");
         hint.getStyleClass().add("muted");
 
-        HBox termToolbar = new HBox(8, quick, clearTerm, restartTerm, stopTerm);
+        HBox termToolbar = new HBox(8, terminalQuickCombo, clearTerm, restartTerm, stopTerm);
         termToolbar.setAlignment(Pos.CENTER_LEFT);
         termToolbar.getStyleClass().add("terminal-toolbar");
 
@@ -5295,7 +5289,7 @@ public class NoturnoDesktop extends Application {
         termRow.setAlignment(Pos.CENTER_LEFT);
         termRow.getStyleClass().add("terminal-input-row");
 
-        VBox bottomBar = new VBox(6, termToolbar, termRow, hint);
+        VBox bottomBar = new VBox(6, terminalContextLabel, termToolbar, termRow, hint);
         bottomBar.setPadding(new Insets(8, 10, 10, 10));
         bottomBar.getStyleClass().add("terminal-bottom-bar");
 
