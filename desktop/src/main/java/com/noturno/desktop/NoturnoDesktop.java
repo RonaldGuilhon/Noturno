@@ -268,6 +268,12 @@ public class NoturnoDesktop extends Application {
             "cls"
     );
 
+    // Terminal AI chat lateral
+    private VBox termChatMessages;
+    private ScrollPane termChatScroll;
+    private TextArea termChatInput;
+    private final java.util.List<String[]> termChatHistory = new ArrayList<String[]>();
+
     private static final String RECENTS_FILE = System.getProperty("user.home") + File.separator + ".noturno_recents.txt";
 
     private static final String PREFS_FILE = System.getProperty("user.home") + File.separator + ".noturno_prefs.properties";
@@ -5256,15 +5262,6 @@ public class NoturnoDesktop extends Application {
         Button stopTerm = new Button("Parar (Ctrl+C)");
         stopTerm.getStyleClass().add("ghost-btn");
         stopTerm.setOnAction(e -> interruptTerminal());
-        Button aiTerm = new Button("IA");
-        aiTerm.getStyleClass().add("ghost-btn");
-        aiTerm.setTooltip(new Tooltip("Perguntar à IA com contexto do terminal (ou use prefixo '? ')"));
-        aiTerm.setOnAction(e -> askTerminalAi());
-        Button explainErrBtn = new Button("Explicar erro");
-        explainErrBtn.getStyleClass().add("ghost-btn");
-        explainErrBtn.setTooltip(new Tooltip("Enviar as últimas linhas do terminal para a IA explicar o erro"));
-        explainErrBtn.setOnAction(e -> explainTerminalErrorWithAi());
-
         ComboBox<String> quick = new ComboBox<String>();
         quick.getItems().addAll(terminalQuickActions);
         quick.setPromptText("Ações rápidas");
@@ -5283,7 +5280,7 @@ public class NoturnoDesktop extends Application {
         Label hint = new Label("Dica: \u2191\u2193 hist\u00f3rico \u00b7 Tab completa \u00b7 ? pergunta \u00e0 IA \u00b7 Ctrl+I assistente");
         hint.getStyleClass().add("muted");
 
-        HBox termToolbar = new HBox(8, quick, aiTerm, explainErrBtn, clearTerm, restartTerm, stopTerm);
+        HBox termToolbar = new HBox(8, quick, clearTerm, restartTerm, stopTerm);
         termToolbar.setAlignment(Pos.CENTER_LEFT);
         termToolbar.getStyleClass().add("terminal-toolbar");
 
@@ -5298,7 +5295,75 @@ public class NoturnoDesktop extends Application {
 
         VBox termBox = new VBox(0, terminalArea, bottomBar);
         VBox.setVgrow(terminalArea, Priority.ALWAYS);
-        Tab termTab = new Tab("Terminal", termBox);
+
+        // Chat lateral de IA do terminal
+        Label aiKicker = new Label("ASSISTENTE");
+        aiKicker.getStyleClass().add("panel-kicker");
+        Label aiTitle = new Label("IA do Terminal");
+        aiTitle.getStyleClass().add("panel-title");
+        Label aiSub = new Label("Pergunte, gere comandos ou pe\u00e7a para explicar erros. Usa o contexto do terminal.");
+        aiSub.getStyleClass().add("panel-sub");
+        aiSub.setWrapText(true);
+        VBox aiTitleBox = new VBox(2, aiKicker, aiTitle, aiSub);
+        HBox aiHeader = new HBox(aiTitleBox);
+        aiHeader.setAlignment(Pos.CENTER_LEFT);
+        aiHeader.getStyleClass().add("panel-header");
+        aiHeader.setPadding(new Insets(10, 12, 8, 12));
+
+        termChatMessages = new VBox(8);
+        termChatMessages.getStyleClass().add("chat-messages");
+        termChatMessages.setPadding(new Insets(8, 8, 8, 8));
+        termChatScroll = new ScrollPane(termChatMessages);
+        termChatScroll.setFitToWidth(true);
+        termChatScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        termChatScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        termChatScroll.getStyleClass().add("chat-scroll");
+        VBox.setVgrow(termChatScroll, Priority.ALWAYS);
+        addTermChatMessage("assistant", "Posso sugerir comandos, explicar erros e ajudar com o shell do projeto. Use o bot\u00e3o \"Explicar erro\" ou pergunte aqui.");
+
+        termChatInput = new TextArea();
+        termChatInput.setPromptText("Pergunte \u00e0 IA sobre o terminal... (Enter envia, Shift+Enter nova linha)");
+        termChatInput.setWrapText(true);
+        termChatInput.setPrefRowCount(2);
+        termChatInput.getStyleClass().add("chat-input");
+        termChatInput.addEventFilter(javafx.scene.input.KeyEvent.KEY_PRESSED, e -> {
+            if (e.getCode() == javafx.scene.input.KeyCode.ENTER && !e.isShiftDown()) {
+                e.consume();
+                sendTermChat();
+            }
+        });
+
+        Button sendTermAi = new Button("Enviar");
+        sendTermAi.getStyleClass().add("primary-cta");
+        sendTermAi.setOnAction(e -> sendTermChat());
+        Button explainErrBtn2 = new Button("Explicar erro");
+        explainErrBtn2.getStyleClass().add("ghost-btn");
+        explainErrBtn2.setOnAction(e -> explainTerminalErrorWithAi());
+        Button useCmdBtn = new Button("Usar comando");
+        useCmdBtn.getStyleClass().add("ghost-btn");
+        useCmdBtn.setTooltip(new Tooltip("Copia o \u00faltimo comando sugerido pela IA para o input do terminal"));
+        useCmdBtn.setOnAction(e -> applyLastTermAiSuggestion());
+
+        HBox termAiActions = new HBox(8, explainErrBtn2, useCmdBtn, sendTermAi);
+        termAiActions.setAlignment(Pos.CENTER_RIGHT);
+        termAiActions.setPadding(new Insets(6, 0, 0, 0));
+
+        VBox termAiComposer = new VBox(6, termChatInput, termAiActions);
+        termAiComposer.setPadding(new Insets(8, 10, 10, 10));
+        termAiComposer.getStyleClass().add("terminal-ai-composer");
+
+        VBox termAiPanel = new VBox(0, aiHeader, termChatScroll, termAiComposer);
+        termAiPanel.getStyleClass().add("terminal-ai-panel");
+        termAiPanel.setMinWidth(280);
+        termAiPanel.setPrefWidth(420);
+        VBox.setVgrow(termChatScroll, Priority.ALWAYS);
+
+        SplitPane termSplit = new SplitPane(termBox, termAiPanel);
+        termSplit.setDividerPositions(0.68);
+        termSplit.getStyleClass().add("terminal-split");
+        VBox.setVgrow(termSplit, Priority.ALWAYS);
+
+        Tab termTab = new Tab("Terminal", termSplit);
 
         if (outputArea == null) {
             outputArea = new TextArea();
@@ -8497,16 +8562,9 @@ public class NoturnoDesktop extends Application {
     }
 
     private void askTerminalAi() {
-        String draft = terminalInput == null ? "" : (terminalInput.getText() == null ? "" : terminalInput.getText().trim());
-        javafx.scene.control.TextInputDialog dlg = new javafx.scene.control.TextInputDialog(draft.startsWith("?") ? draft.substring(1).trim() : draft);
-        dlg.setTitle("Perguntar à IA (terminal)");
-        dlg.setHeaderText("A IA usa o contexto do terminal (últimas linhas) e responde com sugestão.");
-        dlg.setContentText("Pergunta/comando desejado:");
-        java.util.Optional<String> r = dlg.showAndWait();
-        if (!r.isPresent()) return;
-        String q = r.get().trim();
-        if (q.isEmpty()) return;
-        runTerminalAiQuestion(q, false);
+        if (termChatInput != null) {
+            termChatInput.requestFocus();
+        }
     }
 
     private void explainTerminalErrorWithAi() {
@@ -8515,7 +8573,7 @@ public class NoturnoDesktop extends Application {
             showInfo("Terminal vazio. Execute um comando primeiro.");
             return;
         }
-        runTerminalAiQuestion("Explique o erro abaixo e sugira o comando/correção (responda em PT-BR). Se sugerir comando, coloque em um bloco `bash`.", true, tail);
+        runTerminalAiQuestion("Explique o erro abaixo e sugira o comando/corre\u00e7\u00e3o (responda em PT-BR). Se sugerir comando, coloque em um bloco `bash`.\n\nSa\u00edda do terminal:\n" + tail, true);
     }
 
     private void runTerminalAiQuestion(final String question, boolean explainMode) {
@@ -8525,13 +8583,16 @@ public class NoturnoDesktop extends Application {
     private void runTerminalAiQuestion(final String question, boolean explainMode, final String terminalTail) {
         final String q = question == null ? "" : question.trim();
         if (q.isEmpty()) return;
-        appendTerminal("\n[IA] Pergunta: " + q + "\n[IA] pensando...\n");
+        addTermChatMessage("user", q);
+        addTermChatMessage("assistant", "Pensando...");
+        final VBox thinkingBox = termChatMessages == null || termChatMessages.getChildren().isEmpty() ? null
+                : (VBox) termChatMessages.getChildren().get(termChatMessages.getChildren().size() - 1);
         final String cwd = terminalCwd == null ? getCurrentWorkspaceRootCached() : terminalCwd;
         final String prompt = "Voce e um assistente de terminal integrado ao Noturno IDE.\n"
                 + "Responda em PT-BR, objetivo e seguro.\n"
-                + "Nao execute nada. Se sugerir comando, prefira um bloco de codigo bash/powershell.\n"
+                + "Nao execute nada automaticamente. Quando sugerir comando, coloque em um bloco de codigo bash/powershell.\n"
                 + "Contexto:\n- SO: " + System.getProperty("os.name") + "\n- CWD: " + (cwd == null ? "" : cwd) + "\n"
-                + "- Ultimas linhas do terminal:\n" + terminalTail + "\n\n"
+                + (explainMode ? "" : "- Ultimas linhas do terminal:\n" + terminalTail + "\n\n")
                 + "Pedido do usuario: " + q;
         runAsync(null, new Task<String>() {
             @Override protected String call() throws Exception {
@@ -8546,8 +8607,8 @@ public class NoturnoDesktop extends Application {
             String reply = extractJsonString(result, "response");
             if (reply == null) reply = extractJsonStringLoose(result, "response");
             if (reply == null) reply = result;
-            appendTerminal("[IA] " + reply + "\n");
-            // se houver comando em bloco, oferece colocar no input
+            if (thinkingBox != null && termChatMessages != null) termChatMessages.getChildren().remove(thinkingBox);
+            addTermChatMessage("assistant", reply);
             String suggested = extractFirstCodeBlock(reply);
             if (suggested != null && !suggested.trim().isEmpty()) {
                 final String cmd = suggested.trim();
@@ -8555,12 +8616,72 @@ public class NoturnoDesktop extends Application {
                     terminalInput.setText(cmd);
                     terminalInput.positionCaret(cmd.length());
                 }
-                status("Sugestão da IA pronta no input (confirme com Enter)");
+                status("Sugest\u00e3o da IA pronta no input do terminal (Enter para executar)");
             }
         }, err -> {
             String msg = err == null || err.getMessage() == null ? "erro desconhecido" : err.getMessage();
-            appendTerminal("[IA erro] " + msg + "\n");
+            if (thinkingBox != null && termChatMessages != null) termChatMessages.getChildren().remove(thinkingBox);
+            addTermChatMessage("assistant", "Erro ao consultar IA: " + msg);
         });
+    }
+
+    private void sendTermChat() {
+        if (termChatInput == null) return;
+        String q = termChatInput.getText() == null ? "" : termChatInput.getText().trim();
+        if (q.isEmpty()) return;
+        termChatInput.clear();
+        // se o usuario digitou um comando direto com prefixo !, coloca no terminal
+        if (q.startsWith("!")) {
+            String cmd = q.substring(1).trim();
+            if (!cmd.isEmpty() && terminalInput != null) {
+                terminalInput.setText(cmd);
+                terminalInput.requestFocus();
+                terminalInput.positionCaret(cmd.length());
+            }
+            return;
+        }
+        runTerminalAiQuestion(q, false);
+    }
+
+    private void addTermChatMessage(String role, String text) {
+        if (termChatMessages == null) return;
+        boolean user = "user".equals(role);
+        String safe = text == null ? "" : text;
+        Label who = new Label(user ? "Voc\u00ea" : "IA");
+        who.getStyleClass().add(user ? "chat-role-user" : "chat-role-assistant");
+        Label body = new Label(safe);
+        body.setWrapText(true);
+        body.getStyleClass().add("chat-text");
+        body.setMaxWidth(360);
+        VBox bubble = new VBox(4, who, body);
+        bubble.getStyleClass().addAll("chat-bubble", user ? "chat-bubble-user" : "chat-bubble-assistant");
+        bubble.setFillWidth(true);
+        HBox row = new HBox(bubble);
+        row.setAlignment(user ? Pos.CENTER_RIGHT : Pos.CENTER_LEFT);
+        row.setFillHeight(false);
+        termChatMessages.getChildren().add(row);
+        if (termChatHistory != null) {
+            termChatHistory.add(new String[]{role, safe});
+            if (termChatHistory.size() > 100) termChatHistory.subList(0, termChatHistory.size() - 100).clear();
+        }
+        Platform.runLater(() -> { if (termChatScroll != null) termChatScroll.setVvalue(1.0); });
+    }
+
+    private void applyLastTermAiSuggestion() {
+        if (termChatHistory == null) return;
+        for (int i = termChatHistory.size() - 1; i >= 0; i--) {
+            String[] m = termChatHistory.get(i);
+            if (m == null || !"assistant".equals(m[0])) continue;
+            String cmd = extractFirstCodeBlock(m[1]);
+            if (cmd != null && !cmd.trim().isEmpty() && terminalInput != null) {
+                terminalInput.setText(cmd.trim());
+                terminalInput.requestFocus();
+                terminalInput.positionCaret(terminalInput.getText().length());
+                status("Comando sugerido colocado no terminal (confirme com Enter)");
+                return;
+            }
+        }
+        status("Nenhum comando sugerido pela IA encontrado");
     }
 
     private String tailTerminalOutput(int maxLines) {
